@@ -1,0 +1,588 @@
+/*
+ * Syok AI — 🧊 3D Studio: open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it with plain words, measure it in millimetres,
+ * download it (GLB/STL/OBJ), share it with the Team room (teammates open, edit and save new versions), and make a model
+ * from photos (exact silhouette carving on this device, or Microsoft TRELLIS on Hugging Face with the user's own token).
+ *
+ * How a prompt becomes an edit: the user's own AI (through Syok's normal /v1/chat routing) turns the sentence into a short
+ * JSON list of operations (see mesh3d-core.js); plain code applies them. The AI never touches the mesh, so edits are exact,
+ * instant, reversible (undo/redo) and identical on every device. Rendering uses three.js (MIT) loaded from jsdelivr on
+ * first use; nothing is uploaded anywhere unless the user presses Share.
+ */
+(function () {
+  "use strict";
+  const C = window.SyokMesh3DCore;
+  if (!C) return;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const THREE_VER = "0.186.1";
+  const THREE_BASE = `https://cdn.jsdelivr.net/npm/three@${THREE_VER}`;
+  const HF_KEY = "syok.hfToken";
+  const SHEET = "sheet-mesh";
+  // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-pro.js", "mesh3d-astra.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  const MAX_SHARE_BYTES = 12 * 1024 * 1024;
+  let App = {};
+  let T = null; // three.js namespace + addons, loaded on first use
+  const S = { hist: null, name: "", fileName: "", selected: null, busy: false, note: "", noteKind: "", log: [], shared: null, baseVersion: 0, photos: {}, hfBusy: false, view: "edit", source: null, lastReply: "" };
+  const MESH_EXT = /\.(glb|gltf|obj|stl|ply)$/i;
+  const setNote = (text, kind) => { S.note = text || ""; S.noteKind = kind || ""; const el = $("m3Msg"); if (el) { el.textContent = S.note; el.className = "note" + (kind ? " " + kind : ""); } };
+
+  // ---------------------------------------------------------------- three.js (lazy)
+  async function three() {
+    if (T) return T;
+    const [three, { OrbitControls }, { GLTFLoader }, { PLYLoader }, { GLTFExporter }] = await Promise.all([
+      import("three"), import("three/addons/controls/OrbitControls.js"), import("three/addons/loaders/GLTFLoader.js"), import("three/addons/loaders/PLYLoader.js"), import("three/addons/exporters/GLTFExporter.js"),
+    ]);
+    T = { ...three, OrbitControls, GLTFLoader, PLYLoader, GLTFExporter };
+    return T;
+  }
+
+  // ---------------------------------------------------------------- loading files → core model (mm)
+  async function readFile(file) {
+    const name = file.name || "model";
+    const ext = (name.match(MESH_EXT) || [""])[0].toLowerCase();
+    if (!ext) throw new Error("Please choose a 3D file: .glb, .gltf, .obj, .stl or .ply.");
+    if (file.size > 80 * 1024 * 1024) throw new Error("That file is over 80 MB — too big for the browser. Try a lighter export.");
+    const buf = await file.arrayBuffer();
+    let model;
+    if (ext === ".obj") model = C.parseOBJ(new TextDecoder().decode(buf));
+    else if (ext === ".stl") { model = C.parseSTL(buf); model.parts = model.parts.map((p) => C.weld(p)); }
+    else {
+      const t = await three();
+      if (ext === ".ply") { const g = new t.PLYLoader().parse(buf); model = fromGeometries([{ geom: g, name: "model", color: null }]); }
+      else {
+        const gltf = await new Promise((res, rej) => new t.GLTFLoader().parse(buf, "", res, rej));
+        const list = []; gltf.scene.updateMatrixWorld(true);
+        gltf.scene.traverse((o) => { if (o.isMesh && o.geometry) { const g = o.geometry.clone().applyMatrix4(o.matrixWorld); const mat = Array.isArray(o.material) ? o.material[0] : o.material; list.push({ geom: g, name: trueName(o) || o.name || (mat && mat.name) || "", color: mat && mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null, metal: mat && typeof mat.metalness === "number" ? mat.metalness : 0.1, rough: mat && typeof mat.roughness === "number" ? mat.roughness : 0.6, opacity: mat && mat.transparent ? mat.opacity : 1, map: window.SyokMesh3DPro && window.SyokMesh3DPro.grabMap ? window.SyokMesh3DPro.grabMap(mat) : null }); } });
+        model = fromGeometries(list);
+        for (const p of model.parts) for (let i = 0; i < p.pos.length; i++) p.pos[i] *= 1000; // glTF is in metres → mm
+      }
+    }
+    if (!model.parts.length || !model.parts.some((p) => p.pos.length)) throw new Error("No 3D shape was found in that file.");
+    const total = model.parts.reduce((n, p) => n + p.pos.length / 3, 0);
+    if (total > 2_000_000) throw new Error("That model has over 2 million points — too heavy to edit here. Export a lighter version (e.g. decimated) and try again.");
+    model.parts.forEach((p, i) => { if (!p.name) p.name = "part " + (i + 1); });
+    // same names twice → number them, so "the lid" is never ambiguous
+    const seen = new Map(); for (const p of model.parts) { const k = p.name.toLowerCase(); const n = (seen.get(k) || 0) + 1; seen.set(k, n); if (n > 1) p.name = p.name + " " + n; }
+    return model;
+  }
+  /** The part's real name. three.js turns spaces in names into underscores when it loads a GLB, so our own GLB files carry the exact name beside it (see toGlb). */
+  function trueName(o) { const n = o && o.userData && o.userData.syokName; return typeof n === "string" ? n.trim().slice(0, 200) : ""; } // not cut to 40: a saved edit must find the part by the whole name it was saved under
+  function fromGeometries(list) {
+    const parts = [];
+    for (const it of list) {
+      const g = it.geom; const pa = g.getAttribute("position"); if (!pa) continue;
+      const pos = new Float32Array(pa.array.length); pos.set(pa.array);
+      const idx = g.index ? new Uint32Array(g.index.array) : null;
+      let color = it.color;
+      if (!color) { const ca = g.getAttribute("color"); if (ca && ca.count) { let r = 0, gg = 0, b = 0; const n = Math.min(ca.count, 2000); for (let i = 0; i < n; i++) { r += ca.getX(i); gg += ca.getY(i); b += ca.getZ(i); } color = [r / n, gg / n, b / n]; } }
+      const p = C.newPart(it.name, pos, idx, color || undefined); if (it.metal !== undefined) { p.metal = it.metal; p.rough = it.rough; p.opacity = it.opacity; }
+      { const uvA = g.getAttribute("uv"); if (uvA && uvA.count === pos.length / 3 && it.map) { p.uv = new Float32Array(uvA.count * 2); for (let i = 0; i < uvA.count; i++) { p.uv[i * 2] = uvA.getX(i); p.uv[i * 2 + 1] = uvA.getY(i); } p.map = it.map; } }
+      parts.push(p);
+    }
+    return { parts };
+  }
+
+  // ---------------------------------------------------------------- the viewer
+  const V = { renderer: null, scene: null, camera: null, controls: null, group: null, meshes: [], raf: 0, host: null, grid: null, dirty: true, framed: false };
+  async function ensureViewer() {
+    const t = await three();
+    const host = $("m3View"); if (!host) return;
+    if (V.renderer && V.host === host) return;
+    const renderer = new t.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    host.querySelectorAll("canvas").forEach((c) => c.remove()); host.insertBefore(renderer.domElement, host.firstChild);
+    const scene = new t.Scene();
+    const camera = new t.PerspectiveCamera(45, 1, 0.1, 100000);
+    camera.position.set(180, 140, 220);
+    const controls = new t.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.dampingFactor = 0.12;
+    scene.add(new t.HemisphereLight(0xffffff, 0x334455, 1.1));
+    const key = new t.DirectionalLight(0xffffff, 1.6); key.position.set(200, 300, 150); scene.add(key);
+    const fill = new t.DirectionalLight(0xffffff, 0.5); fill.position.set(-200, 100, -150); scene.add(fill);
+    const group = new t.Group(); scene.add(group);
+    Object.assign(V, { renderer, scene, camera, controls, group, host, meshes: [], framed: false });
+    const ro = new ResizeObserver(() => sizeViewer()); ro.observe(host); V.ro = ro; sizeViewer();
+    renderer.domElement.addEventListener("pointerdown", (e) => { V.down = [e.clientX, e.clientY]; });
+    renderer.domElement.addEventListener("pointerup", (e) => { if (!V.down || Math.hypot(e.clientX - V.down[0], e.clientY - V.down[1]) > 6) return; pickAt(e); });
+    // Nothing is drawn while 3D Studio is closed or hidden (it used to redraw about 50 times a second for ever, draining the battery).
+    const shown = () => { const h = V.host; return !!(h && h.isConnected && h.clientWidth > 0 && getComputedStyle(h).visibility !== "hidden"); };
+    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); renderer.render(scene, camera); };
+    if (!V.raf) loop();
+  }
+  function sizeViewer() { if (!V.renderer || !V.host) return; const w = V.host.clientWidth || 300, h = V.host.clientHeight || 300; V.renderer.setSize(w, h, false); V.camera.aspect = w / h; V.camera.updateProjectionMatrix(); }
+  function rebuildScene(model, frame) {
+    if (!V.group) return;
+    const t = T;
+    for (const m of V.meshes) { V.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    V.meshes = [];
+    if (V.grid) { V.scene.remove(V.grid); V.grid = null; }
+    const box = C.modelBox(model);
+    for (const p of model.parts) {
+      const g = new t.BufferGeometry();
+      g.setAttribute("position", new t.BufferAttribute(p.pos, 3));
+      if (p.idx) g.setIndex(new t.BufferAttribute(p.idx, 1));
+      g.computeVertexNormals();
+      const sel = S.selected === p.name;
+      const mat = new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity, side: t.DoubleSide, emissive: new t.Color(sel ? 0x2a4bff : 0x000000), emissiveIntensity: sel ? 0.35 : 0 });
+      if (p.uv && p.uv.length === p.pos.length / 3 * 2) g.setAttribute("uv", new t.BufferAttribute(p.uv, 2));
+      const mesh = new t.Mesh(g, mat); mesh.userData.part = p.name; V.group.add(mesh); V.meshes.push(mesh);
+      if (window.SyokMesh3DPro && window.SyokMesh3DPro.decorate) window.SyokMesh3DPro.decorate(t, mat, mesh, p, api());
+    }
+    if (box) {
+      const span = Math.max(box.size[0], box.size[2], 10) * 2.2;
+      const step = span > 1000 ? 100 : span > 200 ? 10 : 1;
+      const grid = new t.GridHelper(Math.ceil(span / step) * step, Math.ceil(span / step), 0x8899aa, 0xccd3dd);
+      grid.position.y = box.min[1]; grid.material.opacity = 0.35; grid.material.transparent = true; V.scene.add(grid); V.grid = grid;
+      if (frame || !V.framed) frameModel(box);
+    }
+    if (window.SyokMesh3DPro && window.SyokMesh3DPro.afterScene) window.SyokMesh3DPro.afterScene(api());
+  }
+  function frameModel(box) {
+    const t = T; const c = new t.Vector3(...box.center); const r = Math.max(...box.size, 1);
+    V.controls.target.copy(c); V.camera.position.set(c.x + r * 1.3, c.y + r * 0.9, c.z + r * 1.6); V.camera.near = r / 200; V.camera.far = r * 100; V.camera.updateProjectionMatrix(); V.controls.update(); V.framed = true;
+  }
+  function pickAt(e) {
+    if (!V.renderer || !S.hist) return;
+    if (window.SyokMesh3DPro && window.SyokMesh3DPro.pick && window.SyokMesh3DPro.pick(e, api())) return;
+    const t = T; const rect = V.renderer.domElement.getBoundingClientRect();
+    const m = new t.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const rc = new t.Raycaster(); rc.setFromCamera(m, V.camera);
+    const hit = rc.intersectObjects(V.meshes, false)[0];
+    S.selected = hit && S.selected !== hit.object.userData.part ? hit.object.userData.part : null;
+    rebuildScene(S.hist.model, false); renderSide();
+  }
+
+  // ---------------------------------------------------------------- the sheet UI
+  function css() {
+    if ($("m3Css")) return;
+    const st = document.createElement("style"); st.id = "m3Css";
+    st.textContent = `
+#m3Root{display:flex;flex-direction:column;gap:8px;min-height:0}
+.m3-wrap{display:flex;gap:10px;min-height:0;flex:1}
+.m3-view{flex:1;min-width:0;min-height:320px;height:min(62vh,560px);border-radius:14px;background:radial-gradient(ellipse at 50% 30%,color-mix(in srgb,var(--panel) 70%,#8fb3ff 30%),var(--panel));position:relative;overflow:hidden;border:1px solid color-mix(in srgb,var(--icon) 18%,transparent)}
+.m3-view canvas{display:block;width:100%!important;height:100%!important;touch-action:none}
+.m3-hud{position:absolute;left:8px;top:8px;font-size:12px;background:color-mix(in srgb,var(--panel) 85%,transparent);padding:4px 8px;border-radius:8px;pointer-events:none;max-width:70%}
+.m3-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;font-size:13px;opacity:.85}
+.m3-side{width:300px;flex:none;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto}
+.m3-parts{max-height:150px;overflow:auto;font-size:12.5px}
+.m3-part{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:7px;cursor:pointer}
+.m3-part:hover{background:color-mix(in srgb,var(--icon) 10%,transparent)}
+.m3-part.on{background:var(--grad);color:#fff}
+.m3-sw{width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.25);flex:none}
+.m3-prompt{display:flex;gap:6px;align-items:flex-end}
+.m3-prompt textarea{flex:1;min-height:40px;max-height:110px;resize:vertical}
+.m3-log{font-size:12px;max-height:150px;overflow:auto;display:flex;flex-direction:column;gap:3px}
+.m3-log .u{opacity:.8}.m3-log .a{padding:3px 6px;border-radius:6px;background:color-mix(in srgb,var(--icon) 8%,transparent)}
+.m3-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.m3-row .btn{margin-top:0}
+.m3-chip{font-size:11.5px;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--icon) 12%,transparent)}
+.m3-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.m3-slot{aspect-ratio:1;border:1px dashed color-mix(in srgb,var(--icon) 40%,transparent);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;cursor:pointer;position:relative;overflow:hidden;background:repeating-conic-gradient(color-mix(in srgb,var(--icon) 8%,transparent) 0 25%,transparent 0 50%) 0 0/16px 16px}
+.m3-slot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.m3-slot b{position:absolute;left:4px;top:3px;font-size:11px;background:color-mix(in srgb,var(--panel) 85%,transparent);padding:1px 5px;border-radius:5px}
+.m3-slot .x{position:absolute;right:3px;top:2px;font-size:12px;background:color-mix(in srgb,var(--panel) 85%,transparent);border-radius:5px;padding:0 4px}
+.m3-ver{font-size:12px;display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px solid color-mix(in srgb,var(--icon) 12%,transparent)}
+@media (max-width:900px){.m3-wrap{flex-direction:column}.m3-side{width:auto}.m3-view{height:46vh;min-height:260px}.m3-parts{max-height:110px}}
+`;
+    document.head.appendChild(st);
+  }
+  function render() {
+    const r = $("m3Root"); if (!r) return;
+    css();
+    if (!r.dataset.built) {
+      r.dataset.built = "1";
+      r.innerHTML = (window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DPro.layout()) || `
+<div class="m3-row">
+  <button class="btn small" type="button" id="m3Open">📂 Open 3D file</button>
+  <button class="btn secondary small" type="button" id="m3PhotosBtn">📷 Photos → 3D</button>
+  <button class="btn secondary small" type="button" id="m3SharedBtn">👥 Team models</button>
+  <span class="m3-chip" id="m3Name" hidden></span>
+  <input type="file" id="m3File" accept=".glb,.gltf,.obj,.stl,.ply" hidden>
+</div>
+<p class="note" id="m3Msg"></p>
+<div class="m3-wrap">
+  <div class="m3-view" id="m3View"></div>
+  <div class="m3-side" id="m3Side"></div>
+</div>`;
+      $("m3Open").addEventListener("click", () => $("m3File").click());
+      $("m3File").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) openFile(f).catch((err) => setNote(err.message, "err")); });
+      $("m3PhotosBtn").addEventListener("click", () => { S.view = S.view === "photos" ? "edit" : "photos"; renderSide(); });
+      $("m3SharedBtn").addEventListener("click", () => { S.view = S.view === "shared" ? "edit" : "shared"; renderSide(); if (S.view === "shared") loadShared(); });
+      const view = $("m3View");
+      view.addEventListener("dragover", (e) => { e.preventDefault(); });
+      view.addEventListener("drop", (e) => { e.preventDefault(); const f = [...(e.dataTransfer?.files || [])][0]; if (f) openFile(f).catch((err) => setNote(err.message, "err")); });
+      if (window.SyokMesh3DPro && window.SyokMesh3DPro.afterBuild) window.SyokMesh3DPro.afterBuild(api());
+    }
+    const nm = $("m3Name"); nm.hidden = !S.name; nm.textContent = S.name + (S.shared ? ` · v${S.shared.version}` : "");
+    const view = $("m3View");
+    let empty = view.querySelector(".m3-empty");
+    if (!S.hist) { if (!empty) { empty = document.createElement("div"); empty.className = "m3-empty"; empty.innerHTML = "Drop a 3D file here (GLB, OBJ, STL, PLY), press <b>&nbsp;Open 3D file&nbsp;</b>, or make one from photos."; view.appendChild(empty); } }
+    else if (empty) empty.remove();
+    let hud = view.querySelector(".m3-hud");
+    if (S.hist) { if (!hud) { hud = document.createElement("div"); hud.className = "m3-hud"; view.appendChild(hud); } hud.textContent = C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it"); }
+    else if (hud) hud.remove();
+    renderSide();
+    if (S.hist) ensureViewer().then(() => rebuildScene(S.hist.model, false)).catch((e) => setNote("The 3D viewer could not start: " + e.message, "err"));
+  }
+  function renderSide() {
+    const side = $("m3Side"); if (!side) return;
+    if (window.SyokMesh3DPro && window.SyokMesh3DPro.renderSide && window.SyokMesh3DPro.renderSide(side, api())) return;
+    if (S.view === "photos") return renderPhotos(side);
+    if (S.view === "shared") return renderShared(side);
+    const m = S.hist ? S.hist.model : null;
+    let h = "";
+    if (m) {
+      h += `<div class="box"><h3>Parts <span class="m3-chip">${m.parts.length}</span></h3><div class="m3-parts">` + m.parts.map((p) => { const b = C.partBox(p); return `<div class="m3-part${S.selected === p.name ? " on" : ""}" data-part="${esc(p.name)}"><span class="m3-sw" style="background:${C.rgbToHex(p.color)}"></span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</span><span style="opacity:.75">${b ? b.size.map((v) => C.round(v, 0)).join("×") : ""}</span></div>`; }).join("") + `</div></div>`;
+    }
+    h += `<div class="box"><h3>Edit with words</h3>
+<div class="m3-prompt"><textarea id="m3Prompt" placeholder="${m ? "e.g. make it 150 mm tall · lengthen the handle by 20 mm · colour the top red" : "Open a file first"}" ${m ? "" : "disabled"}></textarea><button class="btn small" type="button" id="m3Go" ${m ? "" : "disabled"}>Apply</button></div>
+<div class="m3-log" id="m3Log">${S.log.map((l) => `<div class="${l.role === "u" ? "u" : "a"}">${l.role === "u" ? "🗣 " : ""}${esc(l.text)}</div>`).join("")}</div>
+<div class="m3-row" style="margin-top:6px"><button class="btn secondary small" type="button" id="m3Undo" ${S.hist && S.hist.ops.length ? "" : "disabled"}>↶ Undo</button><button class="btn secondary small" type="button" id="m3Redo" ${S.hist && S.hist.undone.length ? "" : "disabled"}>↷ Redo</button><button class="btn secondary small" type="button" id="m3Reset" ${S.hist && S.hist.ops.length ? "" : "disabled"}>Reset</button><span class="m3-chip" title="Edits so far">${S.hist ? S.hist.ops.length : 0} edits</span></div>
+<p class="note" style="margin-top:6px">Sizes are exact millimetres. If the file came in the wrong size, say e.g. “the total height is 120 mm”.</p></div>`;
+    h += `<div class="box"><h3>Save & share</h3><div class="m3-row">
+<button class="btn small" type="button" id="m3Glb" ${m ? "" : "disabled"}>⬇ GLB</button><button class="btn small" type="button" id="m3Stl" ${m ? "" : "disabled"}>⬇ STL (3D print)</button><button class="btn secondary small" type="button" id="m3Obj" ${m ? "" : "disabled"}>⬇ OBJ</button></div>
+<div class="m3-row" style="margin-top:6px"><button class="btn secondary small" type="button" id="m3Share" ${m ? "" : "disabled"}>${S.shared ? "💾 Save new version to team" : "👥 Share with team"}</button>${S.shared ? `<span class="m3-chip">shared · v${S.shared.version}</span>` : ""}</div>
+<p class="note" style="margin-top:6px">${S.shared ? "Teammates in your Team room can open this model, edit it and save versions. Each version keeps the full edit list." : "Sharing puts the file in your Team room (the owner’s own Cloudflare). Everyone in the room can open and edit it."}</p></div>`;
+    side.innerHTML = h;
+    side.querySelectorAll("[data-part]").forEach((el) => el.addEventListener("click", () => { S.selected = S.selected === el.dataset.part ? null : el.dataset.part; rebuildScene(S.hist.model, false); render(); }));
+    $("m3Go")?.addEventListener("click", () => runPrompt().catch((e) => setNote(e.message, "err")));
+    $("m3Prompt")?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runPrompt().catch((err) => setNote(err.message, "err")); } });
+    $("m3Undo")?.addEventListener("click", () => { S.hist.undo(); afterEdit("Undone."); });
+    $("m3Redo")?.addEventListener("click", () => { S.hist.redo(); afterEdit("Redone."); });
+    $("m3Reset")?.addEventListener("click", () => { S.hist.reset(); S.log.push({ role: "a", text: "Back to the original file." }); afterEdit(""); });
+    $("m3Glb")?.addEventListener("click", () => download("glb").catch((e) => setNote(e.message, "err")));
+    $("m3Stl")?.addEventListener("click", () => download("stl").catch((e) => setNote(e.message, "err")));
+    $("m3Obj")?.addEventListener("click", () => download("obj").catch((e) => setNote(e.message, "err")));
+    $("m3Share")?.addEventListener("click", () => share().catch((e) => setNote(e.message, "err")));
+    const log = $("m3Log"); if (log) log.scrollTop = log.scrollHeight;
+  }
+  function afterEdit(say) { if (say) S.log.push({ role: "a", text: say }); S.selected = S.hist.model.parts.some((p) => p.name === S.selected) ? S.selected : null; rebuildScene(S.hist.model, false); render(); }
+
+  /** Waits until the Pro screen's cutting engine has arrived (or has given up); returns at once when there is no Pro screen. */
+  const cuttingEngine = () => (window.SyokMesh3DPro && window.SyokMesh3DPro.engine ? window.SyokMesh3DPro.engine() : Promise.resolve(false));
+  const isCut = (op) => !!op && (op.op === "hole" || op.op === "boolean" || op.op === "hollow");
+  /** What went differently when the saved edits were replayed (S.replay), in words. */
+  function replayNote() {
+    const r = S.replay; if (!r) return ""; const bits = [];
+    if (r.left) bits.push(`${r.left} of its ${r.of} saved edits could not be replayed and ${r.left === 1 ? "was" : "were"} left out (${r.why})`);
+    if (r.renumbered) bits.push("it was cut and then split into pieces before 10 Dec 2026, so the pieces may be numbered differently now — check which piece each later edit landed on");
+    return bits.join("; ");
+  }
+  async function openFile(file, opts = {}) {
+    setNote("Opening " + (file.name || "file") + "…", "");
+    const model = await readFile(file);
+    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file;
+    V.framed = false;
+    setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}`, "ok");
+    // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
+    S.replay = null;
+    if (opts.ops && opts.ops.length) {
+      // Saved cuts are replayed with the same engine they are made with. If another file was opened while waiting for it,
+      // this one's edits must not land on that one.
+      const mine = S.hist; if (opts.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) return false;
+      let left = 0, why = "", cut = false, renumbered = false;
+      for (const op of opts.ops) {
+        // A list saved before 10 Dec 2026 (no version mark) that cuts a part and THEN splits it into pieces: the cutter has changed
+        // since, and the old numbering went by triangle counts, so "piece 1" and "piece 2" may have swapped. That cannot be
+        // repaired from here — it is said out loud instead.
+        if (op && (op.op === "hole" || op.op === "boolean" || op.op === "hollow")) cut = true; else if (op && op.op === "split_pieces" && !(op.v >= 2) && cut) renumbered = true;
+        try { S.hist.apply([op]); } catch (e) { left++; if (!why) why = e.message; }
+      }
+      if (left || renumbered) { S.replay = { left, of: opts.ops.length, why, renumbered }; setNote(replayNote(), "err"); }
+    }
+    render();
+    if (opts.open !== false) App.openSheet && App.openSheet(SHEET);
+  }
+
+  // ---------------------------------------------------------------- prompt → operations (the user's own AI)
+  async function runPrompt() {
+    const ta = $("m3Prompt"); const text = (ta && ta.value || "").trim();
+    if (!text || !S.hist || S.busy) return;
+    S.busy = true; ta.value = ""; S.log.push({ role: "u", text }); renderSide(); setNote("Thinking… (a free AI can take up to a minute)", "");
+    try {
+      const sys = C.systemPrompt(S.hist.model, S.selected);
+      let reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }]);
+      let parsed = C.parseReply(reply);
+      let errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
+      if (errs.length) { // one retry with the exact problems
+        reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }, { role: "assistant", content: reply }, { role: "user", content: "That JSON was not valid: " + errs.join("; ") + ". Reply again with ONLY the corrected JSON object." }]);
+        parsed = C.parseReply(reply); errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
+      }
+      if (!parsed) throw new Error("The AI did not answer with an edit list (it said: “" + String(reply).replace(/\s+/g, " ").slice(0, 140) + "…”). Try simpler words, e.g. “make it 20% bigger”.");
+      if (errs.length) throw new Error("Could not do that: " + errs[0].replace(/^#\d+: /, ""));
+      if (parsed.ops.length) { const mine = S.hist; if (parsed.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again."); S.hist.apply(C.stampNew(parsed.ops)); }
+      S.log.push({ role: "a", text: (parsed.say || (parsed.ops.length ? "Done." : "No change.")) + (parsed.ops.length ? ` (${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"})` : "") });
+      setNote(parsed.ops.length ? "✓ Applied — " + C.sizeLine(S.hist.model) : "", parsed.ops.length ? "ok" : "");
+      afterEdit("");
+    } finally { S.busy = false; renderSide(); }
+  }
+  async function ask(messages) {
+    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 150_000);
+    try {
+      const r = await App.api("/v1/chat", { method: "POST", signal: ctl.signal, body: JSON.stringify({ bare: true, privateChat: true, temperature: 0, messages }) });
+      if (!r || typeof r.text !== "string" || !r.text.trim()) throw new Error("The AI gave an empty reply. Check your providers and try again.");
+      return r.text;
+    } finally { clearTimeout(timer); }
+  }
+
+  // ---------------------------------------------------------------- download
+  async function toGlb(model) {
+    const t = await three(); const scene = new t.Scene();
+    for (const p of model.parts) {
+      const g = new t.BufferGeometry(); const pos = new Float32Array(p.pos.length); for (let i = 0; i < pos.length; i++) pos[i] = p.pos[i] / 1000; // mm → metres (glTF)
+      g.setAttribute("position", new t.BufferAttribute(pos, 3)); if (p.idx) g.setIndex(new t.BufferAttribute(p.idx, 1)); g.computeVertexNormals();
+      const mesh = new t.Mesh(g, new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity })); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // the exact name travels in the file (GLB "extras"): three.js changes spaces in `name` to underscores on loading
+    }
+    const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
+    return out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer;
+  }
+  async function download(kind) {
+    const m = S.hist.model; let blob, name = (S.name || "model").replace(/[^\w.-]+/g, "_");
+    if (kind === "glb") blob = new Blob([await toGlb(m)], { type: "model/gltf-binary" });
+    else if (kind === "stl") blob = new Blob([C.toSTL(m)], { type: "model/stl" });
+    else blob = new Blob([C.toOBJ(m)], { type: "text/plain" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${name}.${kind}`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    setNote(`Downloaded ${name}.${kind} (${kind === "stl" ? "millimetres, ready for a slicer" : kind === "glb" ? "metres, as glTF expects" : "millimetres"}).`, "ok");
+  }
+
+  // ---------------------------------------------------------------- team sharing (models live in the owner's Team room)
+  const room = () => (window.SyokTeam && window.SyokTeam.room ? window.SyokTeam.room() : null);
+  function needRoom() { const r = room(); if (!r || !r.ready()) throw new Error("Join your Team coding room first (AI Library → 👥 Team coding room), then share from here."); return r; }
+  const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
+  async function share() {
+    const r = needRoom(); if (!S.hist) return;
+    if (S.shared) { // a new version = the op log on the same base file (tiny)
+      // Opened with edits left out? Then what is on screen is not the whole saved version, and saving it would drop those edits from the newest version for everyone.
+      if (S.replay && S.replay.left && !confirm(`${S.replay.left} saved edit${S.replay.left === 1 ? "" : "s"} of this model could not be replayed when it was opened and ${S.replay.left === 1 ? "is" : "are"} not in what you see. A new version saved now will not contain ${S.replay.left === 1 ? "it" : "them"} (older versions keep ${S.replay.left === 1 ? "it" : "them"}). Save anyway?`)) { setNote("Not saved.", ""); return; }
+      const note = prompt("What changed in this version? (optional)", "") ?? "";
+      const res = await r.call("POST", `/models/${S.shared.id}/versions`, { ops: S.hist.ops, note, baseVersion: S.shared.version });
+      if (res.status === 409) { setNote("Someone saved a newer version first. Open it from 👥 Team models, then redo your change.", "err"); return; }
+      if (res.status !== 200) throw new Error((res.body && res.body.message) || "Could not save.");
+      S.shared = { id: S.shared.id, version: res.body.version.v }; setNote(`✓ Saved version ${res.body.version.v} to the team.`, "ok"); render(); return;
+    }
+    setNote("Packing the file…", "");
+    // The file that goes to the team must be the one the edit list starts from. S.source is that file only for a model opened
+    // from a file; a project started in the studio (New project, Astra) has no file, so its starting model is packed as a GLB.
+    const fromFile = !!(S.source && S.source.arrayBuffer && MESH_EXT.test(S.source.name || ""));
+    const packGlb = window.SyokMesh3DPro && window.SyokMesh3DPro.glb ? (m) => window.SyokMesh3DPro.glb(api(), m) : toGlb; // the Pro packer keeps picture textures
+    const bytes = fromFile ? await S.source.arrayBuffer() : await packGlb(S.hist.base);
+    if (bytes.byteLength > MAX_SHARE_BYTES) throw new Error("That file is over 12 MB — too big to share in the room. Export a lighter GLB first.");
+    const fname = fromFile ? S.source.name : (S.name || "model").replace(/[^\w .()\-]/g, "_") + ".glb";
+    const mime = /\.obj$/i.test(fname) ? "text/plain" : /\.stl$/i.test(fname) ? "model/stl" : /\.ply$/i.test(fname) ? "application/x-ply" : "model/gltf-binary";
+    const data = b64(bytes); const CH = 100_000; const chunks = Math.ceil(data.length / CH);
+    const c = await r.call("POST", "/models", { name: S.name, file: fname, mime, size: bytes.byteLength, chunks });
+    if (c.status !== 200) throw new Error((c.body && c.body.message) || "Could not start the upload.");
+    const id = c.body.model.id;
+    for (let i = 0; i < chunks; i++) { setNote(`Uploading… ${Math.round(((i + 1) / chunks) * 100)}%`, ""); const u = await r.call("PUT", `/models/${id}/chunk/${i}`, { b64: data.slice(i * CH, (i + 1) * CH) }); if (u.status !== 200) throw new Error((u.body && u.body.message) || "Upload failed."); }
+    const done = await r.call("POST", `/models/${id}/commit`, { ops: S.hist.ops });
+    if (done.status !== 200) throw new Error((done.body && done.body.message) || "Could not finish the upload.");
+    S.shared = { id, version: done.body.model.versions.length };
+    try { await r.call("POST", "/chat", { text: `🧊 Shared a 3D model: “${S.name}” — open it in 3D Studio: #3d:${id}` }); } catch { /* chat is a courtesy */ }
+    setNote(`✓ Shared with the team as “${S.name}”.`, "ok"); render();
+  }
+  async function loadShared() {
+    const side = $("m3Side"); try { const r = needRoom(); const res = await r.call("GET", "/models"); S.sharedList = res.status === 200 ? res.body.models : []; S.sharedErr = res.status === 200 ? "" : (res.body && res.body.message) || "Could not load."; } catch (e) { S.sharedList = []; S.sharedErr = e.message; }
+    if (side && S.view === "shared") renderShared(side);
+  }
+  function renderShared(side) {
+    const list = S.sharedList;
+    side.innerHTML = `<div class="box"><h3>👥 Team models</h3>${S.sharedErr ? `<p class="note err">${esc(S.sharedErr)}</p>` : ""}${list === undefined ? `<p class="note">Loading…</p>` : list.length ? list.map((m) => `<div class="m3-ver"><span><b>${esc(m.name)}</b><br><span style="opacity:.75">${esc(m.file)} · ${(m.size / 1024).toFixed(0)} KB · v${m.versions} · by ${esc(m.createdBy)}</span></span><span><button class="btn small" type="button" data-open="${esc(m.id)}">Open</button> ${m.canDelete ? `<button class="btn secondary small" type="button" data-del="${esc(m.id)}" title="Delete">🗑</button>` : ""}</span></div>`).join("") : `<p class="note">No shared models yet. Open a file and press “Share with team”.</p>`}
+<div class="m3-row" style="margin-top:8px"><button class="btn secondary small" type="button" id="m3Back">← Back</button><button class="btn secondary small" type="button" id="m3Refresh">Refresh</button></div></div>`;
+    $("m3Back").addEventListener("click", () => { S.view = "edit"; renderSide(); });
+    $("m3Refresh").addEventListener("click", () => { S.sharedList = undefined; renderShared(side); loadShared(); });
+    side.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openShared(b.dataset.open).catch((e) => setNote(e.message, "err"))));
+    side.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Delete this shared model for everyone?")) return; const r = needRoom(); await r.call("DELETE", `/models/${b.dataset.del}`); if (S.shared && S.shared.id === b.dataset.del) S.shared = null; loadShared(); }));
+  }
+  async function openShared(id, version) {
+    const r = needRoom(); setNote("Downloading from the team room…", "");
+    const meta = await r.call("GET", `/models/${id}`); if (meta.status !== 200) throw new Error((meta.body && meta.body.message) || "No such model.");
+    const m = meta.body.model; let data = "";
+    for (let i = 0; i < m.chunks; i++) { const c = await r.call("GET", `/models/${id}/chunk/${i}`); if (c.status !== 200) throw new Error("Download failed."); data += c.body.b64; setNote(`Downloading… ${Math.round(((i + 1) / m.chunks) * 100)}%`, ""); }
+    const ver = m.versions[(version ? version : m.versions.length) - 1] || { v: 0, ops: [] };
+    const file = new File([unb64(data)], m.file, { type: m.mime });
+    if ((await openFile(file, { shared: { id, version: ver.v }, ops: ver.ops })) === false) return; // another file was opened meanwhile
+    S.name = m.name; S.versions = m.versions; render();
+    if (S.replay) setNote(`Opened “${m.name}” v${ver.v}, but ${replayNote()}. The version stored in the Team room is unchanged.`, "err");
+    else setNote(`Opened “${m.name}” v${ver.v}${ver.note ? " — " + ver.note : ""} (${m.versions.length} version${m.versions.length === 1 ? "" : "s"}).`, "ok");
+  }
+
+  // ---------------------------------------------------------------- photos → 3D
+  const VIEWS = ["front", "back", "left", "right", "top", "bottom"];
+  function renderPhotos(side) {
+    const hf = (() => { try { return localStorage.getItem(HF_KEY) || ""; } catch { return ""; } })();
+    side.innerHTML = `<div class="box"><h3>📷 Photos → 3D</h3>
+<p class="note" style="margin:0 0 6px">Add photos of the object. Front + one side is the minimum; all six views give the best shape. Plain background helps.</p>
+<div class="m3-photos">${VIEWS.map((v) => { const p = S.photos[v]; return `<div class="m3-slot" data-slot="${v}"><b>${v}</b>${p ? `<img src="${p.url}" alt=""><span class="x" data-x="${v}">✕</span>` : "<span>+ add</span>"}</div>`; }).join("")}</div>
+<input type="file" id="m3Photo" accept="image/*" hidden>
+<div class="m3-row" style="margin-top:8px"><button class="btn secondary small" type="button" id="m3Cut" ${Object.keys(S.photos).length ? "" : "disabled"}>✂️ Remove backgrounds</button><span class="m3-chip">${Object.values(S.photos).filter((p) => p.cut).length}/${Object.keys(S.photos).length} cut out</span></div>
+</div>
+<div class="box"><h3>Exact shape (on this device, free)</h3>
+<p class="note" style="margin:0 0 6px">Carves the shape from the silhouettes, so proportions match the photos exactly. Type one real measurement:</p>
+<div class="m3-row"><label style="margin:0">Height <input type="number" id="m3Hmm" value="${S.hmm || 100}" min="1" step="0.1" style="width:90px"> mm</label><button class="btn small" type="button" id="m3Hull" ${Object.keys(S.photos).length ? "" : "disabled"}>Build shape</button></div>
+</div>
+<div class="box"><h3>AI shape (Microsoft TRELLIS, free on Hugging Face)</h3>
+<p class="note" style="margin:0 0 6px">Guesses a full textured model from the photos (1–3 minutes). Needs a free Hugging Face token (huggingface.co → Settings → Access Tokens → “Read”). It stays in this browser only.</p>
+<div class="m3-row"><input type="password" id="m3Hf" placeholder="hf_…" value="${esc(hf)}" style="flex:1;min-width:120px" autocomplete="off"><button class="btn small" type="button" id="m3Gen" ${Object.keys(S.photos).length && !S.hfBusy ? "" : "disabled"}>${S.hfBusy ? "Working…" : "Make 3D with AI"}</button></div>
+<p class="note" id="m3GenMsg" style="margin-top:6px">${esc(S.genMsg || "")}</p>
+</div>
+<div class="box"><h3>AI shape (Tencent Hunyuan 3D)</h3>
+<p class="note" style="margin:0 0 6px">Makes a textured model from a short description, or from your first photo when the box is empty. It uses the free credits of your own Tencent Cloud account (<a href="#" id="m3TcSetup">connect it here</a>). Fast ≈ 1–2 minutes; Better quality can take several.</p>
+<div class="m3-row"><input id="m3TcPrompt" maxlength="200" placeholder="e.g. a small wooden chair (optional)" value="${esc(S.tcPrompt || "")}" style="flex:1;min-width:140px" autocomplete="off"><select id="m3TcMode"><option value="rapid"${S.tcMode === "pro" ? "" : " selected"}>Fast</option><option value="pro"${S.tcMode === "pro" ? " selected" : ""}>Better quality</option></select><button class="btn small" type="button" id="m3TcGen" ${S.tcBusy ? "disabled" : ""}>${S.tcBusy ? "Working…" : "Make 3D with Tencent"}</button></div>
+<p class="note" id="m3TcMsg" style="margin-top:6px">${esc(S.tcMsg || "")}</p>
+</div>
+<div class="m3-row"><button class="btn secondary small" type="button" id="m3Back">← Back to editing</button></div>`;
+    side.querySelectorAll("[data-slot]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.dataset.x) { delete S.photos[e.target.dataset.x]; renderPhotos(side); return; } S.slot = el.dataset.slot; $("m3Photo").click(); }));
+    $("m3Photo").addEventListener("change", async (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f || !S.slot) return; try { S.photos[S.slot] = await loadPhoto(f); } catch (err) { setNote(err.message, "err"); } renderPhotos(side); });
+    $("m3Cut").addEventListener("click", () => cutAll().catch((e) => setNote(e.message, "err")));
+    $("m3Hull").addEventListener("click", () => buildHull().catch((e) => setNote(e.message, "err")));
+    $("m3Hf").addEventListener("change", (e) => { try { localStorage.setItem(HF_KEY, e.target.value.trim()); } catch { /* ok */ } });
+    $("m3Gen").addEventListener("click", () => generateAI().catch((e) => { S.genMsg = e.message; S.hfBusy = false; renderPhotos(side); }));
+    $("m3TcPrompt").addEventListener("input", (e) => { S.tcPrompt = e.target.value; });
+    $("m3TcMode").addEventListener("change", (e) => { S.tcMode = e.target.value; });
+    $("m3TcSetup").addEventListener("click", (e) => { e.preventDefault(); if (window.SyokTencent) window.SyokTencent.open(); });
+    $("m3TcGen").addEventListener("click", () => generateTencent().catch((e) => { S.tcBusy = false; S.tcMsg = e.message; renderPhotos(side); }));
+    $("m3Back").addEventListener("click", () => { S.view = "edit"; renderSide(); });
+    if (window.SyokMesh3DPro && window.SyokMesh3DPro.afterPhotos) window.SyokMesh3DPro.afterPhotos(side, api());
+  }
+  function loadPhoto(file) {
+    return new Promise((res, rej) => { const url = URL.createObjectURL(file); const img = new Image(); img.onload = () => { const max = 768; const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res({ canvas: c, url: c.toDataURL("image/png"), cut: false }); }; img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Could not open that picture (save it as JPG or PNG).")); }; img.src = url; });
+  }
+  let cutPipe = null;
+  async function cutAll() {
+    if (!App.loadTjs) throw new Error("Background removal is not available in this build.");
+    const side = $("m3Side"); S.genMsg = ""; setNote("✂️ Cutting out… (first time: downloading the 115 MB BiRefNet model to this device)", "");
+    const tjs = await App.loadTjs();
+    if (!cutPipe) { try { cutPipe = await tjs.pipeline("background-removal", "onnx-community/BiRefNet_lite-ONNX", { dtype: "fp16", device: navigator.gpu ? "webgpu" : "wasm" }); } catch { cutPipe = await tjs.pipeline("background-removal", "onnx-community/BiRefNet_lite-ONNX", { dtype: "fp32", device: "wasm" }); } }
+    for (const [v, p] of Object.entries(S.photos)) {
+      if (p.cut) continue;
+      const out = await cutPipe(p.url); const img = Array.isArray(out) ? out[0] : out; // RawImage RGBA
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const ctx = c.getContext("2d"); const id = ctx.createImageData(img.width, img.height);
+      if (img.channels === 4) id.data.set(img.data); else { for (let i = 0, j = 0; i < img.width * img.height; i++, j += img.channels) { id.data[i * 4] = img.data[j]; id.data[i * 4 + 1] = img.data[j + 1]; id.data[i * 4 + 2] = img.data[j + 2]; id.data[i * 4 + 3] = 255; } }
+      ctx.putImageData(id, 0, 0);
+      S.photos[v] = { canvas: c, url: c.toDataURL("image/png"), cut: true };
+      if (side) renderPhotos(side);
+    }
+    setNote("✓ Backgrounds removed.", "ok");
+  }
+  function alphaOf(p) {
+    const c = p.canvas, ctx = c.getContext("2d"), d = ctx.getImageData(0, 0, c.width, c.height).data; const a = new Uint8Array(c.width * c.height);
+    if (p.cut) { for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3]; }
+    else { // no cut-out yet: treat near-white / near-uniform border colour as background
+      const bg = [d[0], d[1], d[2]]; for (let i = 0; i < a.length; i++) { const dr = d[i * 4] - bg[0], dg = d[i * 4 + 1] - bg[1], db = d[i * 4 + 2] - bg[2]; a[i] = Math.sqrt(dr * dr + dg * dg + db * db) > 40 ? 255 : 0; } }
+    return { w: c.width, h: c.height, alpha: a };
+  }
+  async function buildHull() {
+    const hmm = Number($("m3Hmm").value) || 100; S.hmm = hmm;
+    const views = Object.entries(S.photos).map(([view, p]) => ({ view, ...alphaOf(p) }));
+    if (!views.some((v) => v.view === "front" || v.view === "back")) throw new Error("Add at least the front (or back) photo.");
+    const boxes = {}; for (const v of views) { const mb = C.maskBox(v.alpha, v.w, v.h); if (!mb) throw new Error(`The ${v.view} photo looks empty after cut-out.`); boxes[v.view] = mb; }
+    // proportions from the silhouettes: height from front/side, width from front/top, depth from side/top
+    const f = boxes.front || boxes.back, s = boxes.left || boxes.right, t = boxes.top || boxes.bottom;
+    const pxPerMm = f.h / hmm; const x = f.w / pxPerMm; let z = s ? (s.w / s.h) * hmm : t ? (t.h / t.w) * x : x * 0.6;
+    setNote("Carving the shape… (a few seconds)", "");
+    await new Promise((r) => setTimeout(r, 30));
+    const model = C.visualHull(views, { x, y: hmm, z }, 128);
+    const file = new File([C.toSTL(model)], "from-photos.stl", { type: "model/stl" });
+    await openFile(file, { open: false }); S.name = "from photos"; S.view = "edit"; render();
+    setNote(`✓ Shape built from ${views.length} photo${views.length === 1 ? "" : "s"}: ${C.sizeLine(model)}. Fine-tune it with words, or download the STL.`, "ok");
+  }
+  async function generateAI() {
+    const token = ($("m3Hf").value || "").trim(); if (!/^hf_/.test(token)) throw new Error("Paste your Hugging Face token first (it starts with hf_).");
+    try { localStorage.setItem(HF_KEY, token); } catch { /* ok */ }
+    const side = $("m3Side"); S.hfBusy = true; S.genMsg = "Uploading photos…"; renderPhotos(side);
+    const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
+    const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token } });
+    const session = Math.random().toString(36).slice(2, 13);
+    const entries = Object.entries(S.photos);
+    const files = [];
+    for (const [v, p] of entries) { const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("files", blob, v + ".png"); const r = await hf("upload", { method: "POST", body: fd }); const j = await r.json(); if (!r.ok || !Array.isArray(j)) throw new Error("Upload to Hugging Face failed (" + r.status + "). Check the token."); files.push({ path: j[0], orig_name: v + ".png", mime_type: "image/png", size: blob.size, meta: { _type: "gradio.FileData" } }); }
+    const call = async (fn, data) => {
+      const r = await hf("call/" + fn, { method: "POST", body: JSON.stringify({ data, session_hash: session }) }); const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.event_id) throw new Error(`Hugging Face refused ${fn} (${r.status}): ${j.detail || j.message || "try again in a minute"}`);
+      const s = await hf(`call/${fn}/${j.event_id}`); const txt = await s.text();
+      const lines = txt.split("\n"); let ev = "", out = null;
+      for (const ln of lines) { if (ln.startsWith("event:")) ev = ln.slice(6).trim(); else if (ln.startsWith("data:")) { const d = ln.slice(5).trim(); if (ev === "complete") { out = JSON.parse(d); } else if (ev === "error") throw new Error("Hugging Face error: " + (d && d !== "null" ? d.slice(0, 200) : "the Space is busy or out of free GPU time — try again later")); } }
+      if (!out) throw new Error("No result from Hugging Face (" + fn + ").");
+      return out;
+    };
+    await call("start_session", []);
+    S.genMsg = "Preparing photos (background removal on the Space)…"; renderPhotos(side);
+    let single = null, multi = [];
+    if (files.length === 1) { single = (await call("preprocess_image", [files[0]]))[0]; }
+    else { const g = await call("preprocess_images", [files.map((f) => ({ image: f, caption: null }))]); multi = g[0].map((x) => ({ image: x.image || x, caption: null })); }
+    S.genMsg = "Generating the model (1–3 min; a queue on the free GPU adds waiting)…"; renderPhotos(side);
+    const out = await call("generate_and_extract_glb", [single, multi, Math.floor(Math.random() * 1e6), 7.5, 12, 3.0, 12, "multidiffusion", 0.95, 1024]);
+    const glb = out[2] || out[1]; const p = glb && (glb.path || glb.url || glb);
+    if (!p) throw new Error("The Space returned no GLB.");
+    S.genMsg = "Downloading the model…"; renderPhotos(side);
+    const r = await hf("file=" + (typeof p === "string" && p.startsWith("http") ? new URL(p).pathname.replace(/^\/gradio_api\/file=/, "") : p));
+    if (!r.ok) throw new Error("Could not download the GLB (" + r.status + ").");
+    const buf = await r.arrayBuffer();
+    S.hfBusy = false; S.genMsg = "";
+    await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false }); S.name = "AI from photos"; S.view = "edit"; render();
+    setNote("✓ AI model ready. Type the real height (e.g. “the height is 120 mm”) so measurements are exact — AI guesses the shape, not the size.", "ok");
+  }
+
+  /** Tencent Hunyuan 3D with the user's OWN Tencent account (through their Worker: /v1/tencent/3d). */
+  async function generateTencent() {
+    const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
+    const side = $("m3Side");
+    const tc = async (path, init = {}) => {
+      const r = await fetch(base + "/v1/tencent/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body ? { "Content-Type": "application/json" } : {}) } });
+      return r;
+    };
+    const jsonOf = async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.message || ("Tencent step failed (" + r.status + ").")); e.code = j.error; throw e; } return j; };
+    const prompt = ($("m3TcPrompt").value || "").trim(); S.tcPrompt = prompt;
+    const mode = $("m3TcMode").value === "pro" ? "pro" : "rapid"; S.tcMode = mode;
+    let imageBase64 = "";
+    if (!prompt) {
+      const p = S.photos.front || Object.values(S.photos)[0];
+      if (!p) throw new Error("Type a short description, or add a photo first.");
+      imageBase64 = p.canvas.toDataURL("image/png").split(",")[1];
+    }
+    S.tcBusy = true; S.tcMsg = "Checking your Tencent account…"; renderPhotos(side);
+    const st = await jsonOf(await tc("status")).catch((e) => { throw new Error(e.code === "not_found" ? "Your personal Worker is still updating (about 4 minutes after a new version). Sign in again and retry." : e.message); });
+    if (!st.account) { if (window.SyokTencent) window.SyokTencent.open(); throw new Error("Connect your Tencent Cloud account first (the setup page just opened)."); }
+    S.tcMsg = "Sending to Tencent…"; renderPhotos(side);
+    const sub = await jsonOf(await tc("3d", { method: "POST", body: JSON.stringify(imageBase64 ? { mode, imageBase64 } : { mode, prompt }) }));
+    const t0 = Date.now();
+    let files = null;
+    for (;;) {
+      await new Promise((res) => setTimeout(res, 4000));
+      if (Date.now() - t0 > 12 * 60 * 1000) throw new Error("Tencent is taking longer than 12 minutes. Try again later (the free plan can queue).");
+      const q = await jsonOf(await tc("3d/" + encodeURIComponent(sub.jobId) + "?mode=" + mode));
+      if (q.status === "fail") throw new Error(q.error || "Tencent could not make this model.");
+      if (q.status === "done") { files = q.files || []; break; }
+      S.tcMsg = (q.status === "run" ? "Tencent is building your model…" : "Waiting in Tencent's queue…") + " (" + Math.round((Date.now() - t0) / 1000) + " s)"; const m = $("m3TcMsg"); if (m) m.textContent = S.tcMsg;
+    }
+    const pick = files.find((f) => f.type === "GLB") || files.find((f) => f.type === "OBJ" && !/\.zip(\?|$)/i.test(f.url)) || files.find((f) => f.type === "STL");
+    if (!pick) throw new Error("Tencent finished, but sent a format 3D Studio can't open yet (" + (files.map((f) => f.type).join(", ") || "none") + ").");
+    S.tcMsg = "Downloading the model…"; renderPhotos(side);
+    const r = await tc("3d/file?u=" + encodeURIComponent(pick.url));
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "Could not download the model (" + r.status + ").");
+    const buf = await r.arrayBuffer();
+    S.tcBusy = false; S.tcMsg = "";
+    const ext = pick.type.toLowerCase();
+    await openFile(new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), { open: false }); S.name = "Tencent Hunyuan 3D"; S.view = "edit"; render();
+    setNote("✓ Tencent model ready. AI guesses the shape, not the size — type the real height (e.g. “the height is 120 mm”) so measurements are exact.", "ok");
+  }
+
+  // ---------------------------------------------------------------- Playground hooks
+  const JOB = /\b(3d (model|file|print|object|shape)|\.(glb|gltf|obj|stl|ply)\b|edit (my|the|this) (3d|model|mesh)|(make|turn) .* (into|to) (a )?3d)\b/i;
+  function looksLikeMeshJob(text) { return JOB.test(String(text || "")); }
+  function chatIntro() { return "🧊 **3D Studio** opened. Drop in a GLB / OBJ / STL / PLY file (or photos), then type what to change — e.g. “make it 150 mm tall”, “lengthen the handle by 20 mm”, “colour the top red”. Sizes are exact millimetres; download as GLB or STL, or share it with your Team room."; }
+
+  const api = () => ({ S, V, C, App, T: () => T, three, toGlb, setNote, render, renderSide, renderPhotos, renderShared, loadShared, rebuildScene, frameModel, afterEdit, openFile, download, share, runPrompt, readFile, esc, $ });
+  window.SyokMesh3D = {
+    api,
+    init(bridge) { App = bridge || {}; },
+    onOpen() { render(); S.sharedList = undefined; },
+    openFile: (f) => openFile(f),
+    openShared: (id) => { App.openSheet && App.openSheet(SHEET); render(); return openShared(id); },
+    isMeshFile: (name) => MESH_EXT.test(String(name || "")),
+    looksLikeMeshJob, chatIntro,
+    _state: () => S,
+  };
+})();
