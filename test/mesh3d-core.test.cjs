@@ -203,5 +203,57 @@ console.log(`mesh3d-core: all ${n} checks passed`);
   const fresh = [{ op: "add_model", kind: "text", text: "A" }, { op: "split_pieces", target: { part: "text" } }, { op: "move", y: 2 }, { op: "add_model", kind: "stairs", v: 1 }];
   assert.strictEqual(C.stampNew(fresh), fresh); assert.deepStrictEqual(fresh.map((o) => o.v), [C.SHAPE_VERSION, C.SHAPE_VERSION, undefined, 1]);
   assert.strictEqual(C.SHAPE_VERSION, 2); assert.doesNotThrow(() => C.stampNew(null));
+  // rounding edges is marked the same way: a step made now carries the method's version, one saved earlier keeps whatever it had (nothing, or an older mark)
+  const rounds = C.stampNew([{ op: "round_edges", target: { part: "a" }, radius: 1 }, { op: "round_edges", target: { part: "a" }, radius: 1, v: 1 }, { op: "color", target: { part: "a" }, hex: "#fff" }]);
+  assert.deepStrictEqual(rounds.map((o) => o.v), [C.ROUND_VERSION, 1, undefined]); assert.strictEqual(C.ROUND_VERSION, 4);
   console.log(" ✓ new add_model / split_pieces steps are marked with the shape version; other steps and saved marks are left alone");
+})();
+
+// Signed in, the app shell (html.sx-on) sets p/label/button/… to 14px; sxText gives 3D Studio's own text sizes back, scoped and stronger.
+(function () {
+  const S = "html.sx-on:not(#m3sx)";
+  const css = `.m3p-mb{height:32px;font:inherit;font-size:12.5px;font-weight:600}
+/* .gone{font-size:30px} */
+.m3p-bx h3,.m3p-acc>summary{margin:0;font-size:13.5px}
+.m3p-x{width:22px;color:red}
+#m3Tip{position:fixed;font:12px/1.35 system-ui,sans-serif}
+@media (max-width:900px){.m3p-rail{font-size:30px}.m3p-y{color:red}}
+:root[data-theme="light"] .m3p-bar{font-size:9px}`;
+  assert.deepStrictEqual(C.sxText(css).split("\n"), [
+    S + " .m3p-mb{font-size:12.5px;line-height:inherit;}",
+    S + " .m3p-acc>summary{font-size:13.5px;}",
+    S + " .m3p-bx h3{font-size:13.5px!important;}",
+    S + " #m3Tip{font-size:12px;line-height:1.35;}",
+    "@media (max-width:900px){" + S + " .m3p-rail{font-size:30px;}}",
+    S + '[data-theme="light"] .m3p-bar{font-size:9px;}'], "sizes and line heights only; headings !important; comments and rules without a size skipped; @media kept around its rules; :root joined to the scope");
+  assert.strictEqual(C.sxText(""), ""); assert.strictEqual(C.sxText(null), ""); assert.deepStrictEqual(C.sxCheck(css), []);
+  console.log(" ✓ sxText: 3D Studio's own text sizes, re-scoped to win over the signed-in app shell's 14px");
+
+  const t = (src) => C.sxText(src).split("\n");
+  assert.deepStrictEqual(t('.a::after{content:"}";font-size:12px}.b{content:"{;,";font-size:11px}'), [S + " .a::after{font-size:12px;}", S + " .b{font-size:11px;}"], "a } { ; or , inside a string does not cut the rule");
+  assert.deepStrictEqual(t(".a{background:url(x}y.png);font-size:12px}.b{font-size:11px}"), [S + " .a{font-size:12px;}", S + " .b{font-size:11px;}"], "nor inside url(…)");
+  assert.deepStrictEqual(t('@import url("x.css");@charset "utf-8";.a{font-size:12px}'), [S + " .a{font-size:12px;}"], "@import and @charset do not swallow the next rule");
+  assert.deepStrictEqual(t(".a :is(b,i),.c:where(.d,.e) h3{font-size:12px}"), [S + " .a :is(b,i){font-size:12px;}", S + " .c:where(.d,.e) h3{font-size:12px!important;}"], "commas inside :is()/:where() stay in their selector");
+  assert.deepStrictEqual(t(".a{font-size:12px !important;line-height:1.3}"), [S + " .a{font-size:12px!important;line-height:1.3;}"], "!important in the source is kept");
+  assert.deepStrictEqual(t(".a{font:600 clamp(11px, 1vw, 13px)/1.4 Inter}.b{font:bold small sans-serif}.c{font:italic 0.8rem x}.d{font:var(--w) calc(10px + 2px)/var(--lh) x}.e{font:revert}"), [
+    S + " .a{font-size:clamp(11px, 1vw, 13px);line-height:1.4;}", S + " .b{font-size:small;line-height:normal;}", S + " .c{font-size:0.8rem;line-height:normal;}",
+    S + " .d{font-size:calc(10px + 2px);line-height:var(--lh);}", S + " .e{font-size:revert;line-height:revert;}"], "font: shorthand with clamp(), keywords, rem, var() around a calc() size, revert");
+  // what cannot be carried over is reported by sxCheck (and the rules after it still come through)
+  const bad = '.n{color:red;.m{font-size:9px}}.ok{font-size:12px}.v{font:var(--f)}.s{font:menu}@layer x{.l{font-size:9px}}@keyframes k{to{font-size:9px}}';
+  assert.deepStrictEqual(t(bad), [S + " .ok{font-size:12px;}"]);
+  const probs = C.sxCheck(bad); assert.strictEqual(probs.length, 5, JSON.stringify(probs));
+  [/^nested rule inside \.n /, /^font: var\(--f\) in \.v .*cannot be told/, /^font: menu in \.s /, /^text size inside @layer /, /^text size inside @keyframes /].forEach((re, k) => assert.ok(re.test(probs[k]), probs[k]));
+  assert.ok(C.sxCheck(".a{font-size:12px").length && C.sxCheck(".a}").length, "an unfinished or stray brace is reported");
+  console.log(" ✓ sxText reads strings, url(), :is() lists, @import, !important and font: shorthands correctly; sxCheck names what it cannot carry over");
+
+  // 3D Studio's own style sheets must stay readable by sxText: if a future edit adds nesting, an unreadable font: shorthand or a size
+  // inside @layer, this fails (otherwise that size would silently fall back to the shell's 14px when signed in).
+  const fs = require("fs"), path = require("path"), app = path.join(process.env.M3_ROOT ? path.resolve(process.env.M3_ROOT) : path.join(__dirname, ".."), "app");
+  const sheets = { "mesh3d.js": /st\.textContent = `([\s\S]*?)`;/, "mesh3d-pro.js": /const CSS = `([\s\S]*?)`;/, "mesh3d-astra.js": /const CSS = `([\s\S]*?)`;/ };
+  for (const [file, re] of Object.entries(sheets)) {
+    const m = fs.readFileSync(path.join(app, file), "utf8").match(re); assert.ok(m, file + ": its style sheet was found"); assert.ok(!m[1].includes("${"), file + ": the style sheet is plain text");
+    assert.deepStrictEqual(C.sxCheck(m[1]), [], file + ": every rule can be carried over"); assert.ok(C.sxText(m[1]).split("\n").length >= 8, file + ": its text sizes come back");
+    assert.ok(/textContent\s*\+?=[^;\n]*C\.sxText\(/.test(fs.readFileSync(path.join(app, file), "utf8")), file + " adds sxText's rules to its style sheet");
+  }
+  console.log(" ✓ 3D Studio's three style sheets are fully readable by sxText, and each one adds its sizes back");
 })();

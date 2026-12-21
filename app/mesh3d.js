@@ -149,10 +149,26 @@
     const rc = new t.Raycaster(); rc.setFromCamera(m, V.camera);
     const hit = rc.intersectObjects(V.meshes, false)[0];
     S.selected = hit && S.selected !== hit.object.userData.part ? hit.object.userData.part : null;
-    rebuildScene(S.hist.model, false); renderSide();
+    rebuildScene(S.hist.model, false); renderSide(); paintHud();
   }
+  // the line on the 3D view ("size · selected: X"): one place builds it, and everything that changes the selection without a full render() repaints it
+  function hudText() { return C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it"); }
+  function paintHud() { const hud = S.hist && $("m3View") && $("m3View").querySelector(".m3-hud"); if (hud) hud.textContent = hudText(); }
 
   // ---------------------------------------------------------------- the sheet UI
+  // Signed in, the app shell (html.sx-on, app/shell.css) sets the body to 14px/21px and p, li, label, button, input, .note, .btn,
+  // h3 and h4 to 14px. Inside 3D Studio the owner's rule is: normal text at most 13.5px. Each 3D Studio style sheet adds its own sizes
+  // back with C.sxText(); this base covers the text that has no size of its own: it takes the compact look's sizes again (body
+  // 13.5px/1.45, buttons 12.5px, boxes 13px, notes 12.5px, headings 13.5px), the look 3D Studio was drawn for. Scoped to the 3D Studio
+  // sheet and its AR window; app/shell.css itself is not changed.
+  const SX_BASE = [
+    "html.sx-on:not(#m3sx) #m3Root,html.sx-on:not(#m3sx) .m3p-modal{font-size:13.5px;line-height:1.45}",
+    "html.sx-on body :where(#m3Root,.m3p-modal) :is(p,li,label,td,th,button,summary){font-size:inherit;line-height:inherit}",
+    "html.sx-on body :where(#m3Root,.m3p-modal) :is(input,select,textarea){font-size:13px}",
+    "html.sx-on body :where(#m3Root,.m3p-modal) :is(.btn,.chip-btn){font-size:12.5px}",
+    "html.sx-on body :where(#m3Root,.m3p-modal) .note{font-size:12.5px;line-height:inherit}",
+    "html.sx-on body :where(#m3Root,.m3p-modal) :is(.item,.seg){font-size:13px;line-height:inherit}",
+    "html.sx-on body :where(#m3Root,.m3p-modal) :is(h3,h4){font-size:13.5px!important;line-height:1.45!important}"].join("\n");
   function css() {
     if ($("m3Css")) return;
     const st = document.createElement("style"); st.id = "m3Css";
@@ -184,6 +200,7 @@
 .m3-ver{font-size:12px;display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px solid color-mix(in srgb,var(--icon) 12%,transparent)}
 @media (max-width:900px){.m3-wrap{flex-direction:column}.m3-side{width:auto}.m3-view{height:46vh;min-height:260px}.m3-parts{max-height:110px}}
 `;
+    st.textContent += (C.sxText ? "\n" + C.sxText(st.textContent) : "") + "\n" + SX_BASE;
     document.head.appendChild(st);
   }
   function render() {
@@ -219,7 +236,7 @@
     if (!S.hist) { if (!empty) { empty = document.createElement("div"); empty.className = "m3-empty"; empty.innerHTML = "Drop a 3D file here (GLB, OBJ, STL, PLY), press <b>&nbsp;Open 3D file&nbsp;</b>, or make one from photos."; view.appendChild(empty); } }
     else if (empty) empty.remove();
     let hud = view.querySelector(".m3-hud");
-    if (S.hist) { if (!hud) { hud = document.createElement("div"); hud.className = "m3-hud"; view.appendChild(hud); } hud.textContent = C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it"); }
+    if (S.hist) { if (!hud) { hud = document.createElement("div"); hud.className = "m3-hud"; view.appendChild(hud); } hud.textContent = hudText(); }
     else if (hud) hud.remove();
     renderSide();
     if (S.hist) ensureViewer().then(() => rebuildScene(S.hist.model, false)).catch((e) => setNote("The 3D viewer could not start: " + e.message, "err"));
@@ -260,12 +277,13 @@
 
   /** Waits until the Pro screen's cutting engine has arrived (or has given up); returns at once when there is no Pro screen. */
   const cuttingEngine = () => (window.SyokMesh3DPro && window.SyokMesh3DPro.engine ? window.SyokMesh3DPro.engine() : Promise.resolve(false));
-  const isCut = (op) => !!op && (op.op === "hole" || op.op === "boolean" || op.op === "hollow");
+  const isCut = (op) => !!op && (op.op === "hole" || op.op === "boolean" || op.op === "hollow" || op.op === "round_edges" || (op.op === "pattern" && op.join === true)); // the steps made by the cutting engine (a joined pattern is a join: it waits for the engine too)
   /** What went differently when the saved edits were replayed (S.replay), in words. */
   function replayNote() {
     const r = S.replay; if (!r) return ""; const bits = [];
     if (r.left) bits.push(`${r.left} of its ${r.of} saved edits could not be replayed and ${r.left === 1 ? "was" : "were"} left out (${r.why})`);
     if (r.renumbered) bits.push("it was cut and then split into pieces before 10 Dec 2026, so the pieces may be numbered differently now — check which piece each later edit landed on");
+    if (r.rerounded) bits.push("its rounded edges were made with an earlier version of Round edges and have been worked out again, so they may differ slightly from before");
     return bits.join("; ");
   }
   async function openFile(file, opts = {}) {
@@ -280,15 +298,17 @@
       // Saved cuts are replayed with the same engine they are made with. If another file was opened while waiting for it,
       // this one's edits must not land on that one.
       const mine = S.hist; if (opts.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) return false;
-      let left = 0, why = "", cut = false, renumbered = false;
+      let left = 0, why = "", cut = false, renumbered = false, rerounded = false;
       for (const op of opts.ops) {
         // A list saved before 10 Dec 2026 (no version mark) that cuts a part and THEN splits it into pieces: the cutter has changed
         // since, and the old numbering went by triangle counts, so "piece 1" and "piece 2" may have swapped. That cannot be
         // repaired from here — it is said out loud instead.
         if (op && (op.op === "hole" || op.op === "boolean" || op.op === "hollow")) cut = true; else if (op && op.op === "split_pieces" && !(op.v >= 2) && cut) renumbered = true;
-        try { S.hist.apply([op]); } catch (e) { left++; if (!why) why = e.message; }
+        // A rounding saved before 15 Dec 2026 (no version mark): made again with today's method, which can give slightly different triangles. Said, not hidden.
+        const oldRound = !!op && op.op === "round_edges" && !(op.v >= C.ROUND_VERSION);
+        try { S.hist.apply([op]); if (oldRound) rerounded = true; } catch (e) { left++; if (!why) why = e.message; }
       }
-      if (left || renumbered) { S.replay = { left, of: opts.ops.length, why, renumbered }; setNote(replayNote(), "err"); }
+      if (left || renumbered || rerounded) { S.replay = { left, of: opts.ops.length, why, renumbered, rerounded }; setNote(left || renumbered ? replayNote() : "Note: " + replayNote() + ".", left || renumbered ? "err" : "ok"); } // (rounded edges worked out again is something to know, not something that went wrong)
     }
     render();
     if (opts.open !== false) App.openSheet && App.openSheet(SHEET);
@@ -300,19 +320,28 @@
     if (!text || !S.hist || S.busy) return;
     S.busy = true; ta.value = ""; S.log.push({ role: "u", text }); renderSide(); setNote("Thinking… (a free AI can take up to a minute)", "");
     try {
-      const sys = C.systemPrompt(S.hist.model, S.selected);
+      let roundNote = ""; const sys = C.systemPrompt(S.hist.model, S.selected);
       let reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }]);
       let parsed = C.parseReply(reply);
+      // Checking a cut means making it: wait for the engine that will make it for real before checking (a joined pattern checked
+      // on the built-in cutter while the engine was still loading was refused as "too detailed").
+      const engineFirst = async (r) => { if (!(r && Array.isArray(r.ops) && r.ops.some(isCut))) return; const h = S.hist; await cuttingEngine(); if (S.hist !== h) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again.");
+        // (rounding edges can take a second or two, during which the page cannot draw: say so and let that reach the screen first.
+        // A visible tab always waits for its frame, however late it comes on a slow computer; only a tab in the background,
+        // which draws no frames, is started by a timer.)
+        if (r.ops.some((op) => op && op.op === "round_edges")) { setNote("Working… rounding the edges. This can take a few seconds.", ""); await new Promise((res) => { let gone = false; const go = () => { if (!gone) { gone = true; res(); } }, fallback = () => { if (gone) return; if (document.hidden) go(); else setTimeout(fallback, 200); }; requestAnimationFrame(() => setTimeout(go, 20)); setTimeout(fallback, 200); }); if (S.hist !== h) throw new Error("The model was changed just as the rounding was starting, so this edit was not made. Please ask again."); }
+      };
+      await engineFirst(parsed);
       let errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
       if (errs.length) { // one retry with the exact problems
         reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }, { role: "assistant", content: reply }, { role: "user", content: "That JSON was not valid: " + errs.join("; ") + ". Reply again with ONLY the corrected JSON object." }]);
-        parsed = C.parseReply(reply); errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
+        parsed = C.parseReply(reply); await engineFirst(parsed); errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
       }
       if (!parsed) throw new Error("The AI did not answer with an edit list (it said: “" + String(reply).replace(/\s+/g, " ").slice(0, 140) + "…”). Try simpler words, e.g. “make it 20% bigger”.");
       if (errs.length) throw new Error("Could not do that: " + errs[0].replace(/^#\d+: /, ""));
-      if (parsed.ops.length) { const mine = S.hist; if (parsed.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again."); S.hist.apply(C.stampNew(parsed.ops)); }
+      if (parsed.ops.length) { const mine = S.hist; if (parsed.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again."); const P0 = window.SyokMesh3DPro; if (P0 && P0.takeRoundNotice) P0.takeRoundNotice(); S.hist.apply(C.stampNew(parsed.ops)); roundNote = P0 && P0.takeRoundNotice && parsed.ops.some((o) => o && o.op === "round_edges") ? P0.takeRoundNotice() : ""; }
       S.log.push({ role: "a", text: (parsed.say || (parsed.ops.length ? "Done." : "No change.")) + (parsed.ops.length ? ` (${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"})` : "") });
-      setNote(parsed.ops.length ? "✓ Applied — " + C.sizeLine(S.hist.model) : "", parsed.ops.length ? "ok" : "");
+      setNote(parsed.ops.length ? "✓ Applied — " + C.sizeLine(S.hist.model) + (roundNote ? ". " + roundNote : "") : "", parsed.ops.length ? "ok" : "");
       afterEdit("");
     } finally { S.busy = false; renderSide(); }
   }
@@ -403,7 +432,9 @@
     const file = new File([unb64(data)], m.file, { type: m.mime });
     if ((await openFile(file, { shared: { id, version: ver.v }, ops: ver.ops })) === false) return; // another file was opened meanwhile
     S.name = m.name; S.versions = m.versions; render();
-    if (S.replay) setNote(`Opened “${m.name}” v${ver.v}, but ${replayNote()}. The version stored in the Team room is unchanged.`, "err");
+    // (edits left out, or pieces that may be numbered differently, are a warning; rounded edges worked out again is only something to know)
+    if (S.replay && (S.replay.left || S.replay.renumbered)) setNote(`Opened “${m.name}” v${ver.v}, but ${replayNote()}. The version stored in the Team room is unchanged.`, "err");
+    else if (S.replay) setNote(`Opened “${m.name}” v${ver.v}. Note: ${replayNote()}. The version stored in the Team room is unchanged.`, "ok");
     else setNote(`Opened “${m.name}” v${ver.v}${ver.note ? " — " + ver.note : ""} (${m.versions.length} version${m.versions.length === 1 ? "" : "s"}).`, "ok");
   }
 
@@ -574,7 +605,7 @@
   function looksLikeMeshJob(text) { return JOB.test(String(text || "")); }
   function chatIntro() { return "🧊 **3D Studio** opened. Drop in a GLB / OBJ / STL / PLY file (or photos), then type what to change — e.g. “make it 150 mm tall”, “lengthen the handle by 20 mm”, “colour the top red”. Sizes are exact millimetres; download as GLB or STL, or share it with your Team room."; }
 
-  const api = () => ({ S, V, C, App, T: () => T, three, toGlb, setNote, render, renderSide, renderPhotos, renderShared, loadShared, rebuildScene, frameModel, afterEdit, openFile, download, share, runPrompt, readFile, esc, $ });
+  const api = () => ({ S, V, C, App, T: () => T, three, toGlb, setNote, render, renderSide, renderPhotos, renderShared, loadShared, rebuildScene, paintHud, frameModel, afterEdit, openFile, download, share, runPrompt, readFile, esc, $ });
   window.SyokMesh3D = {
     api,
     init(bridge) { App = bridge || {}; },

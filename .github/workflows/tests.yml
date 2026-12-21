@@ -1,0 +1,41 @@
+name: tests
+# Runs every 3D Studio test on every pull request and on every change to main.
+# This repository is public, so these runs cost nothing. The live app (syok-ai.com) only takes 3D Studio code whose exact
+# files passed here on main: its own build checks that its copy matches this repository's main and that this workflow passed.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # jsdom and Playwright in ONE command: a second `npm install --no-save` removes what the first one put in.
+      - run: npm install --no-save --no-audit --no-fund jsdom playwright
+      - run: npx playwright install --with-deps chromium
+      # The Pro browser test shows 3D Studio the way the signed-in app does, with the app page's own styles and the app shell.
+      # Those three files are part of the public site, not of this repository: take the live copies.
+      - name: Fetch the app page and shell from syok-ai.com
+        run: |
+          set -e
+          curl -fsSL https://syok-ai.com/app/ -o app/index.html
+          curl -fsSL https://syok-ai.com/app/shell.css -o app/shell.css
+          curl -fsSL https://syok-ai.com/app/shell.js -o app/shell.js
+          grep -q 'id="sheet-mesh"' app/index.html
+      # REQUIRE_BROWSER: a browser test that cannot find Playwright fails instead of skipping itself.
+      # M3_ALL: run the cutting checks on both engines (the built-in cutter and Manifold).
+      - env:
+          REQUIRE_BROWSER: "1"
+          M3_ALL: "1"
+        run: |
+          rc=0
+          for f in test/mesh3d-core.test.cjs test/mesh3d-browser.test.cjs test/mesh3d-pro-browser.test.cjs test/mesh3d-pro-core.test.cjs; do
+            echo "== $f"; node "$f" || rc=1
+          done
+          exit $rc

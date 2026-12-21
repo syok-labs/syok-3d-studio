@@ -11,7 +11,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const A = () => window.SyokMesh3D.api();
   const TRIPO_KEY = "syok.tripoKey";
-  const st = { tab: "edit", lib: "gear", libP: {}, tool: null, mpts: [], sculpt: { mode: "push", radius: 0, strength: 5 }, wire: false, grid: true, spin: false, playing: true, t0: performance.now(), clicks: {}, bed: "220,250,220", check: null, flag: [], open: { hole: true }, pickFor: null, stroke: null, hole: { shape: "cylinder", axis: "y" }, busy: "" };
+  const st = { tab: "edit", lib: "gear", libP: {}, tool: null, mpts: [], sculpt: { mode: "push", radius: 0, strength: 5 }, wire: false, grid: true, spin: false, playing: true, t0: performance.now(), clicks: {}, bed: "220,250,220", check: null, flag: [], open: { hole: true }, pickFor: null, stroke: null, hole: { shape: "cylinder", axis: "y" }, pat: { mode: "line", axis: "x", count: "3", spacing: "", angle: "360", x: "", y: "", z: "", join: false }, round: { radius: 2, mode: "round" }, rounding: false, busy: "" };
 
   // ------------------------------------------------------------------ look & feel
   const CSS = `
@@ -23,6 +23,7 @@
 .m3p-mb:hover,.m3p-mb:focus-visible,.m3p-mb[aria-expanded="true"]{outline:none;background:rgba(124,58,237,.2);border-color:rgba(168,85,247,.6);box-shadow:0 0 16px rgba(124,58,237,.5)}
 .m3p-dd{position:absolute;top:calc(100% + 6px);left:0;min-width:230px;max-width:86vw;padding:6px;border-radius:16px;border:1px solid rgba(139,92,246,.35);background:rgba(18,14,33,.96);box-shadow:0 20px 44px -16px rgba(0,0,0,.8),0 0 24px rgba(124,58,237,.25)}
 .m3p-dd[hidden]{display:none}
+.m3p-bar:has(.m3p-dd:not([hidden])){z-index:40}.m3p-dd{z-index:2}
 .m3p-it{display:flex;align-items:center;gap:9px;width:100%;margin:0;padding:8px 10px;border:0;border-radius:10px;background:none;color:inherit;font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
 .m3p-it:hover,.m3p-it:focus-visible{outline:none;background:rgba(124,58,237,.22);box-shadow:inset 0 0 0 1px rgba(168,85,247,.5)}
 .m3p-it small{margin-left:auto;opacity:.6;font-size:11px}
@@ -80,6 +81,7 @@
 .m3p-sw{width:13px;height:13px;border-radius:4px;border:1px solid rgba(255,255,255,.3);flex:none}
 .m3p-step{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:9px;font-size:12px;border-bottom:1px solid rgba(139,92,246,.15)}
 .m3p-step span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m3p-step.m3p-wrap span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.35}
 .m3p-x{width:22px;height:22px;padding:0;margin:0;border-radius:7px;border:1px solid rgba(248,113,113,.4);background:transparent;color:#fca5a5;cursor:pointer}
 .m3p-x:hover{box-shadow:0 0 12px rgba(248,113,113,.6)}
 .m3p-iss{display:flex;gap:8px;padding:7px 9px;margin-top:6px;border-radius:12px;font-size:12px;border:1px solid rgba(139,92,246,.25);background:rgba(255,255,255,.04)}
@@ -91,15 +93,15 @@
 :root[data-theme="light"] .m3p-dd,:root[data-theme="light"] .m3p-modal>div{background:#fff;color:#241a3d}
 :root[data-theme="light"] .m3p input,:root[data-theme="light"] .m3p select,:root[data-theme="light"] .m3p textarea{background:#fff}
 `;
-  function ensureCss() { if ($("m3pCss")) return; const s = document.createElement("style"); s.id = "m3pCss"; s.textContent = CSS; document.head.appendChild(s); }
+  function ensureCss() { if ($("m3pCss")) return; const s = document.createElement("style"); s.id = "m3pCss"; s.textContent = CSS + (C.sxText ? "\n" + C.sxText(CSS) : ""); document.head.appendChild(s); }
 
   // ------------------------------------------------------------------ the menu bar and the rail
-  const RAIL = [["edit", "✏️", "Edit — parts, words, sizes, history"], ["look", "🎨", "Look — colours and materials"], ["tools", "🧰", "Tools — holes, combine, sculpt, measure"], ["library", "➕", "Library — gears, bolts, text and more"], ["animate", "🎬", "Animate — move, spin, click effects"], ["check", "✅", "Print check — find problems before printing"], ["astra", "🤖", "Astra — AI director: idea to parts plan to 3D"], ["generate", "✨", "Generate — photos or AI to 3D"], ["team", "👥", "Team — share and open versions"], ["export", "📤", "Export & share — files, AR, render"]];
+  const RAIL = [["edit", "✏️", "Edit — parts, words, sizes, history"], ["look", "🎨", "Look — colours and materials"], ["tools", "🧰", "Tools — holes, combine, round edges, copies, sculpt, measure"], ["library", "➕", "Library — gears, bolts, text and more"], ["animate", "🎬", "Animate — move, spin, click effects"], ["check", "✅", "Print check — find problems before printing"], ["astra", "🤖", "Astra — AI director: idea to parts plan to 3D"], ["generate", "✨", "Generate — photos or AI to 3D"], ["team", "👥", "Team — share and open versions"], ["export", "📤", "Export & share — files, AR, render"]];
   const MENUS = [
     ["File", [["m3Open", "📂 Open 3D file…", ""], ["new", "🆕 New project (flat base)", ""], ["m3SharedBtn", "👥 Team models…", ""], ["share", "💾 Share / save version to team", ""], ["sep"], ["reset", "↺ Back to the original file", ""]]],
     ["Edit", [["undo", "↶ Undo", "Ctrl+Z"], ["redo", "↷ Redo", "Ctrl+Y"], ["history", "🕘 Edit history…", ""], ["sep"], ["dup", "⧉ Duplicate selected part", ""], ["del", "🗑 Delete selected part", ""], ["floor", "⤓ Centre on the floor", ""], ["desel", "▢ Deselect", "Esc"]]],
-    ["Add", [["lib:rounded_box", "▢ Rounded box", ""], ["lib:gear", "⚙️ Gear", ""], ["lib:bolt", "🔩 Bolt", ""], ["lib:nut", "⬡ Nut", ""], ["lib:text", "🔤 3D text", ""], ["lib:tube", "⭕ Pipe / ring", ""], ["lib:star", "★ Star", ""], ["sep"], ["tab:library", "➕ All shapes…", ""]]],
-    ["Tools", [["tool:hole", "🕳 Hole / cut…", ""], ["tool:combine", "➕ Combine parts…", ""], ["tool:hollow", "🥚 Hollow out…", ""], ["tool:split", "✂️ Split…", ""], ["tool:sculpt", "🖌 Sculpt…", ""], ["tool:measure", "📏 Measure…", ""], ["sep"], ["tab:check", "✅ Print check…", ""]]],
+    ["Add", [["lib:rounded_box", "▢ Rounded box", ""], ["lib:gear", "⚙️ Gear", ""], ["lib:bolt", "🔩 Bolt", ""], ["lib:nut", "⬡ Nut", ""], ["lib:thread", "🌀 Screw thread", ""], ["lib:text", "🔤 3D text", ""], ["lib:tube", "⭕ Pipe / ring", ""], ["lib:star", "★ Star", ""], ["sep"], ["tab:library", "➕ All shapes…", ""]]],
+    ["Tools", [["tool:hole", "🕳 Hole / cut…", ""], ["tool:combine", "➕ Combine parts…", ""], ["tool:hollow", "🥚 Hollow out…", ""], ["tool:round", "🔘 Round edges…", ""], ["tool:split", "✂️ Split…", ""], ["tool:pattern", "🔁 Repeat copies…", ""], ["tool:sculpt", "🖌 Sculpt…", ""], ["tool:measure", "📏 Measure…", ""], ["sep"], ["tab:check", "✅ Print check…", ""]]],
     ["Generate", [["tab:astra", "🤖 Ask Astra (AI director)…", ""], ["m3PhotosBtn", "📷 Photos → 3D…", ""], ["gen:tripo", "✨ Tripo AI…", ""], ["gen:trellis", "🧠 TRELLIS (free)…", ""], ["gen:tencent", "☁️ Tencent Hunyuan 3D…", ""]]],
     ["Export", [["x:glb", "⬇ GLB (web, AR)", ""], ["x:stl", "⬇ STL (3D print)", ""], ["x:3mf", "⬇ 3MF (modern slicers)", ""], ["x:obj", "⬇ OBJ", ""], ["x:ply", "⬇ PLY", ""], ["sep"], ["x:embed", "🌐 Interactive web page (.html)", ""], ["x:ar", "📱 View in AR…", ""], ["x:blender", "🅱️ Send to Blender (+script)", ""], ["sep"], ["x:shot", "📷 Screenshot (PNG)", ""], ["x:turn", "🎞 Turntable video", ""], ["x:render", "🖼 Studio render (PNG)", ""]]],
     ["View", [["v:wire", "◫ Wireframe", ""], ["v:grid", "▦ Grid", ""], ["v:spin", "⟳ Auto-spin", ""], ["v:cam", "🎯 Reset camera", ""], ["v:full", "⛶ Full screen", ""]]],
@@ -121,9 +123,13 @@
     Pro.engine(); // start fetching the cutting engine as soon as 3D Studio is on screen
     const root = $("m3Pro"); if (!root || root.dataset.bound) return; root.dataset.bound = "1";
     const closeAll = () => root.querySelectorAll(".m3p-dd").forEach((d) => { d.hidden = true; d.parentNode.querySelector(".m3p-mb").setAttribute("aria-expanded", "false"); });
-    root.querySelectorAll(".m3p-mb").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const dd = b.parentNode.querySelector(".m3p-dd"), was = dd.hidden; closeAll(); dd.hidden = !was; b.setAttribute("aria-expanded", String(was)); }));
+    root.querySelectorAll(".m3p-mb").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const dd = b.parentNode.querySelector(".m3p-dd"), was = dd.hidden; closeAll(); dd.hidden = !was; b.setAttribute("aria-expanded", String(was)); if (was) { fitMenu(dd); if (window.SyokAstra && window.SyokAstra.hideTip) window.SyokAstra.hideTip(); } }));
+    // a menu near the right edge (View, Export, Tools on a phone) used to run past the screen and made the panel scroll sideways: slide it left to fit
+    const fitMenu = (dd) => { dd.style.left = ""; const r = dd.getBoundingClientRect(), lim = Math.min(innerWidth - 8, root.getBoundingClientRect().right), shift = Math.max(0, Math.min(r.right - lim, r.left - 8)); if (shift > 0) dd.style.left = -Math.round(shift) + "px"; };
     root.querySelectorAll(".m3p-dd .m3p-it").forEach((b) => b.addEventListener("click", () => closeAll()));
     document.addEventListener("click", (e) => { if (!root.contains(e.target) || !e.target.closest(".m3p-menu")) closeAll(); });
+    // a menu is open: Escape only closes the menu. The app's own Escape (close the whole 3D Studio panel, app/index.html) must not also run, so stop it here, before it, wherever the focus is.
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && root.isConnected && root.querySelector(".m3p-dd:not([hidden])")) { closeAll(); e.stopPropagation(); } }, true);
     root.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeAll(); if (st.tool) setTool(null); else { const a = A(); if (a.S.selected) { a.S.selected = null; a.rebuildScene(a.S.hist.model, false); a.render(); } } } });
     root.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) act(b.dataset.act); const t = e.target.closest(".m3p-rb"); if (t) go(t.dataset.tab); });
     window.addEventListener("keydown", (e) => { const sh = $("sheet-mesh"); if (!sh || !sh.classList.contains("open") || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "")) return; const a = A(); if (!a.S.hist) return; if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); act("undo"); } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); act("redo"); } });
@@ -164,29 +170,36 @@
     return enginePromise;
   };
   const ENGINE_WAIT_MS = (window.SyokMesh3DOptions && +window.SyokMesh3DOptions.engineWaitMs) || 20000; // (the option exists for the tests)
-  const CUTS = ["hole", "boolean", "hollow"]; let waiting = 0; // waiting: edits held back until the engine has arrived
+  const CUTS = ["hole", "boolean", "hollow", "round_edges"], isCut = (o) => CUTS.includes(o.op) || (o.op === "pattern" && o.join === true); let waiting = 0; // waiting: edits held back until the engine has arrived
+  const ENGINE_ONLY = ["round_edges"]; // steps with no built-in fallback: without the engine they are refused in plain words
 
   // ------------------------------------------------------------------ actions (menus, rail, buttons)
   const needModel = () => { const a = A(); if (!a.S.hist) { a.setNote("Open a 3D file or start a New project first (File menu).", "err"); return null; } return a; };
   function run(ops, say) {
     const a = needModel(); if (!a) return false;
-    const errs = C.validateOps(ops, a.S.hist.model); if (errs.length) { a.setNote("Could not do that: " + errs[0].replace(/^#\d+: /, ""), "err"); return false; }
+    // Rounding edges can only be made by the cutting engine. While that is still arriving, such a step is checked for its
+    // settings only (a wrong radius is said at once); it then waits below and is tried out properly once the engine is there.
+    if (Pro.engineState === "loading" && ops.some((o) => ENGINE_ONLY.includes(o.op))) { const early = ops.filter((o) => ENGINE_ONLY.includes(o.op)).map((o) => C.validateOp(o, a.S.hist.model)).filter(Boolean); if (early.length) { a.setNote("Could not do that: " + early[0].replace(/^#\d+: /, ""), "err"); return false; } }
     // A cut asked for in the first moment, while the cutting engine is still arriving: it is made as soon as the engine is there
     // (or has failed to load), so the same cut gives the same result whenever it is asked for.
     // Every edit made while one is waiting waits behind it, so the steps are applied in the order they were asked for.
-    if (Pro.engineState === "loading" && (waiting || ops.some((o) => CUTS.includes(o.op)))) {
+    if (Pro.engineState === "loading" && (waiting || ops.some(isCut))) {
       const h = a.S.hist; waiting++; a.setNote("Getting the cutting engine ready…", "");
       Pro.engine().then(() => { waiting--; if (A().S.hist === h) run(ops, say); else A().setNote("That step was not made: the model was changed while the cutting engine was loading. Please do it again.", "err"); });
       return true;
     }
-    try { a.S.hist.apply(C.stampNew(ops)); } catch (e) { a.setNote(e.message, "err"); return false; }
+    // Checked only now: checking a cut means making it, and that must be done by the engine that will make it for real (a joined
+    // pattern checked on the built-in cutter while the engine was still loading was refused as "too detailed").
+    const errs = C.validateOps(ops, a.S.hist.model); if (errs.length) { a.setNote("Could not do that: " + errs[0].replace(/^#\d+: /, ""), "err"); return false; }
+    Pro.takeRoundNotice(); try { a.S.hist.apply(C.stampNew(ops)); } catch (e) { a.setNote(e.message, "err"); return false; }
+    const roundNote = ops.some((o) => o.op === "round_edges") ? Pro.takeRoundNotice() : "";
     a.S.log.push({ role: "a", text: say }); a.afterEdit(""); st.check = null;
     // After a cut or a join, look at the result instead of promising: say so plainly when it is not one closed solid.
-    const cut = ops.filter((o) => CUTS.includes(o.op)), leaky = [];
+    const cut = ops.filter(isCut), leaky = [];
     // (only the named part that was cut is looked at, never an untouched one)
     for (const o of cut) for (const p of (o.target && o.target.part && o.target.part !== "all" ? C.findParts(a.S.hist.model, o.target.part) : [])) { if (leaky.includes(p.name)) continue; const e = Pro.edgeStats(p); if (e.open || e.nonManifold) leaky.push(p.name); }
     if (leaky.length) a.setNote("✓ " + say + " But “" + leaky[0] + "” is not one closed solid (it has gaps in its surface), so a 3D printer may reject it. Undo (Ctrl+Z) and make the cut a fraction of a millimetre to one side, or open Print check to see where the gaps are. — " + C.sizeLine(a.S.hist.model), "err");
-    else a.setNote("✓ " + say + " — " + C.sizeLine(a.S.hist.model), "ok");
+    else a.setNote("✓ " + say + " — " + C.sizeLine(a.S.hist.model) + (roundNote ? ". " + roundNote : ""), "ok");
     return true;
   }
   const tgt = () => { const a = A(); return a.S.selected ? { part: a.S.selected } : { part: "all" }; };
@@ -194,8 +207,8 @@
   function act(name) {
     const a = A(); const [k, v] = name.split(":");
     try {
-      if (k === "tab") return go(v);
-      if (k === "lib") { st.lib = v; return go("library"); }
+      if (k === "tab") { if (v === "library" && !a.S.hist) newProject(); return go(v); } // no model yet: start a new project first, so the Library has something to add to
+      if (k === "lib") { if (!a.S.hist) newProject(); st.lib = v; return go("library"); }
       if (k === "tool") { st.tab = "tools"; st.open = { [v]: true }; if (v === "sculpt" || v === "measure") { go("tools"); return setTool(v); } return go("tools"); }
       if (k === "gen") { go("generate"); setTimeout(() => { const el = $("m3pTripoBox"); if (el && v === "tripo") el.scrollIntoView({ block: "start", behavior: "smooth" }); }, 50); return; }
       if (k === "x") return exportAs(v);
@@ -276,23 +289,25 @@
   function tabTools(a, m) {
     const sel = a.S.selected ? m.parts.find((p) => p.name === a.S.selected) : null, others = m.parts.filter((p) => p !== sel), mb = C.modelBox(m), maxd = mb ? Math.max(...mb.size) : 100;
     if (!st.sculpt.radius) st.sculpt.radius = Math.max(1, +(maxd * 0.06).toFixed(1));
-    const hh = st.hole;
+    const hh = st.hole, pt = st.pat;
     const stats = sel ? Pro.partStats(sel) : null;
     return `<p class="note" style="margin:0 2px">Working on: <b>${esc(sel ? sel.name : "nothing selected — tap a part")}</b></p>`
       + acc("hole", "🕳 Hole / cut", `<div class="m3p-row"><label>Shape<select id="m3pHsh"><option value="cylinder"${hh.shape === "cylinder" ? " selected" : ""}>Round hole</option><option value="box"${hh.shape === "box" ? " selected" : ""}>Square notch</option><option value="sphere"${hh.shape === "sphere" ? " selected" : ""}>Ball dent</option></select></label><label>Direction<select id="m3pHax"><option value="y"${hh.axis === "y" ? " selected" : ""}>Top → bottom</option><option value="x"${hh.axis === "x" ? " selected" : ""}>Left → right</option><option value="z"${hh.axis === "z" ? " selected" : ""}>Front → back</option></select></label></div><div class="m3p-row">${fld("Radius mm", "m3pHr", 3, 'type="number" step="0.1" min="0.1"')}${fld("Width", "m3pHw", 10, 'type="number" step="0.1"')}${fld("Height", "m3pHh", 10, 'type="number" step="0.1"')}${fld("Depth", "m3pHd", 10, 'type="number" step="0.1"')}</div><div class="m3p-row">${fld("X", "m3pHx", "", 'type="number" step="0.1" placeholder="middle"')}${fld("Y", "m3pHy", "", 'type="number" step="0.1" placeholder="middle"')}${fld("Z", "m3pHz", "", 'type="number" step="0.1" placeholder="middle"')}</div><div class="m3p-row"><button type="button" class="m3p-btn alt sm${st.pickFor === "hole" ? " on" : ""}" id="m3pHpick">📍 Pick spot on model</button><button type="button" class="m3p-btn sm" id="m3pHgo">Cut it</button></div><p class="note">Round = radius. Square = width/height/depth. Leave X/Y/Z empty to cut through the middle, or tap “Pick spot” then tap the model. Round holes go right through.</p>`)
       + acc("combine", "➕ Combine parts", `<div class="m3p-row"><label>With part<select id="m3pBw">${others.map((p) => `<option>${esc(p.name)}</option>`).join("") || "<option value=''>(add another part first)</option>"}</select></label><label>How<select id="m3pBm"><option value="union">Join into one</option><option value="subtract">Cut it out of the selected part</option><option value="intersect">Keep only the overlap</option></select></label></div><div class="m3p-row"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="m3pBk"> keep the other part</label><button type="button" class="m3p-btn sm" id="m3pBgo" ${others.length ? "" : "disabled"}>Combine</button></div><p class="note">Pick the part to change (tap it), then the part to combine with. The result is checked after every cut and join, and you are told at once if it is not one closed solid.</p>`)
       + acc("hollow", "🥚 Hollow out", `<div class="m3p-row">${fld("Wall mm", "m3pHow", 2, 'type="number" step="0.1" min="0.2"')}${fld("Drain hole radius", "m3pHod", 0, 'type="number" step="0.1" min="0"')}<button type="button" class="m3p-btn sm" id="m3pHogo">Hollow</button></div><p class="note">Saves material when printing. Works best on simple solid shapes; the thinner the wall, the more fragile.</p>`)
+      + acc("round", "🔘 Round edges", `<div class="m3p-row">${fld("Radius mm", "m3pRr", st.round.radius, 'type="number" step="0.1" min="0.1"')}<label>Style<select id="m3pRm"><option value="round"${st.round.mode === "round" ? " selected" : ""}>Rounded</option><option value="chamfer"${st.round.mode === "chamfer" ? " selected" : ""}>Flat cut (chamfer)</option></select></label><button type="button" class="m3p-btn sm" id="m3pRgo">Round edges</button></div><p class="note">Rounds every sharp outside edge and corner of the selected part by the radius you type, so it feels smooth and prints better. Flat faces, holes and inside corners stay as they are. The radius must be smaller than half the thinnest wall.</p>`)
       + acc("split", "✂️ Split", `<div class="m3p-row"><button type="button" class="m3p-btn alt sm" id="m3pSp1">Separate loose pieces</button></div><div class="m3p-row"><label>Cut across<select id="m3pSax"><option value="x">Width (left | right)</option><option value="y" selected>Height (bottom | top)</option><option value="z">Depth (back | front)</option></select></label>${fld("At % of length", "m3pSat", 50, 'type="number" min="1" max="99" step="1"')}<button type="button" class="m3p-btn sm" id="m3pSp2">Cut in two</button></div><p class="note">“Separate loose pieces” turns a one-lump file into selectable parts. “Cut in two” slices the selected part at a flat plane.</p>`)
+      + acc("pattern", "🔁 Repeat copies", `<div class="m3p-row"><label>Lay out<select id="m3pPm"><option value="line"${pt.mode === "line" ? " selected" : ""}>In a row</option><option value="circle"${pt.mode === "circle" ? " selected" : ""}>Round a circle</option></select></label><label>${pt.mode === "circle" ? "Turn around" : "Along"}<select id="m3pPa">${[["x", "Left-right (x)"], ["y", "Up-down (y)"], ["z", "Front-back (z)"]].map(([v, l]) => `<option value="${v}"${pt.axis === v ? " selected" : ""}>${l}</option>`).join("")}</select></label></div><div class="m3p-row">${fld("How many in all", "m3pPn", pt.count, 'type="number" step="1" min="2" max="100"')}${pt.mode === "circle" ? fld("Total angle °", "m3pPg", pt.angle, 'type="number" step="1" min="1" max="360"') : fld("Distance mm (centre to centre)", "m3pPs", pt.spacing, 'type="number" step="0.1" placeholder="auto"')}</div>${pt.mode === "circle" ? `<div class="m3p-row">${fld("Centre X", "m3pPx", pt.x, 'type="number" step="0.1" placeholder="middle"')}${fld("Centre Y", "m3pPy", pt.y, 'type="number" step="0.1" placeholder="middle"')}${fld("Centre Z", "m3pPz", pt.z, 'type="number" step="0.1" placeholder="middle"')}</div>` : ""}<div class="m3p-row"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="m3pPj"${pt.join ? " checked" : ""}> join them into one part</label><button type="button" class="m3p-btn sm" id="m3pPgo">Make copies</button></div><p class="note">${pt.mode === "circle" ? "The copies are spread evenly round the centre (empty = the middle of the whole model). 360° = a full ring." : "Empty distance = the part's own length plus 5 mm, so the copies do not touch."} The number counts the part you picked too.</p>`)
       + acc("sculpt", "🖌 Sculpt", `<div class="m3p-row"><label>Brush<select id="m3pSm">${["push|Raise", "pull|Dent", "smooth|Smooth", "flatten|Flatten", "inflate|Inflate"].map((x) => { const [k, l] = x.split("|"); return `<option value="${k}"${st.sculpt.mode === k ? " selected" : ""}>${l}</option>`; }).join("")}</select></label>${fld("Size mm", "m3pSr", st.sculpt.radius, 'type="number" step="0.5" min="0.5"')}<label>Strength <span id="m3pSsV">${st.sculpt.strength}</span><input type="range" id="m3pSs" min="1" max="10" step="1" value="${st.sculpt.strength}"></label></div><div class="m3p-row"><button type="button" class="m3p-btn${st.tool === "sculpt" ? " on" : ""}" id="m3pScGo">${st.tool === "sculpt" ? "● Sculpting — tap to stop" : "Start sculpting"}</button></div><p class="note">Select a part, press Start, then drag over it. Each drag is one step you can undo. Best on parts with lots of triangles (smooth surfaces).</p>`)
       + acc("measure", "📏 Measure", `<div class="m3p-row"><button type="button" class="m3p-btn${st.tool === "measure" ? " on" : ""}" id="m3pMeGo">${st.tool === "measure" ? "● Measuring — tap to stop" : "Start measuring"}</button><button type="button" class="m3p-btn alt sm" id="m3pMeClr">Clear</button></div><p class="note">Tap two spots on the model to see the exact distance in millimetres.</p>${stats ? `<div class="m3p-iss"><span>${esc(sel.name)}: ${stats.size.map((v) => C.round(v, 2)).join(" × ")} mm · volume ${C.round(stats.volume_mm3 / 1000, 2)} cm³ · surface ${C.round(stats.area_mm2 / 100, 1)} cm² · ${stats.triangles} triangles · ${stats.closed ? "solid ✓" : "has open edges"}</span></div>` : ""}`);
   }
-  const PARAMS = { rounded_box: [["width", 40], ["height", 20], ["depth", 30], ["radius", 3]], gear: [["teeth", 16], ["radius", 20], ["thickness", 6], ["bore", 3]], nut: [["width", 13], ["thickness", 6], ["bore", 3.5]], bolt: [["width", 13], ["thickness", 5], ["radius", 3], ["length", 25]], tube: [["radius", 15], ["bore", 12], ["height", 30]], torus: [["radius", 20], ["tube", 5]], pyramid: [["width", 30], ["depth", 30], ["height", 30]], star: [["points", 5], ["radius", 20], ["inner", 9], ["thickness", 6]], stairs: [["steps", 5], ["width", 30], ["depth", 10], ["height", 6]], text: [["text", "SYOK"], ["height", 12], ["depth", 3]], box: [["width", 20], ["height", 20], ["depth", 20]], cylinder: [["radius", 10], ["height", 20]], sphere: [["radius", 10]], cone: [["radius", 10], ["height", 20]] };
-  const LIB_IC = { rounded_box: "▢", gear: "⚙️", nut: "⬡", bolt: "🔩", tube: "⭕", torus: "🍩", pyramid: "🔺", star: "★", stairs: "🪜", text: "🔤", box: "🧊", cylinder: "🥫", sphere: "⚽", cone: "🔻" };
-  const LIB_LABEL = { rounded_box: "Rounded box", gear: "Gear", nut: "Nut", bolt: "Bolt", tube: "Pipe / ring", torus: "Donut", pyramid: "Pyramid", star: "Star", stairs: "Stairs", text: "3D text", box: "Box", cylinder: "Cylinder", sphere: "Ball", cone: "Cone" };
+  const PARAMS = { rounded_box: [["width", 40], ["height", 20], ["depth", 30], ["radius", 3]], gear: [["teeth", 16], ["radius", 20], ["thickness", 6], ["bore", 3]], nut: [["width", 13], ["thickness", 6], ["bore", 3.5]], bolt: [["width", 13], ["thickness", 5], ["radius", 3], ["length", 25]], tube: [["radius", 15], ["bore", 12], ["height", 30]], torus: [["radius", 20], ["tube", 5]], pyramid: [["width", 30], ["depth", 30], ["height", 30]], star: [["points", 5], ["radius", 20], ["inner", 9], ["thickness", 6]], stairs: [["steps", 5], ["width", 30], ["depth", 10], ["height", 6]], text: [["text", "SYOK"], ["height", 12], ["depth", 3]], thread: [["radius", 4], ["pitch", 2], ["length", 20], ["depth", ""]], box: [["width", 20], ["height", 20], ["depth", 20]], cylinder: [["radius", 10], ["height", 20]], sphere: [["radius", 10]], cone: [["radius", 10], ["height", 20]] };
+  const LIB_IC = { rounded_box: "▢", gear: "⚙️", nut: "⬡", bolt: "🔩", tube: "⭕", torus: "🍩", pyramid: "🔺", star: "★", stairs: "🪜", text: "🔤", thread: "🌀", box: "🧊", cylinder: "🥫", sphere: "⚽", cone: "🔻" };
+  const LIB_LABEL = { rounded_box: "Rounded box", gear: "Gear", nut: "Nut", bolt: "Bolt", tube: "Pipe / ring", torus: "Donut", pyramid: "Pyramid", star: "Star", stairs: "Stairs", text: "3D text", thread: "Screw thread", box: "Box", cylinder: "Cylinder", sphere: "Ball", cone: "Cone" };
   function tabLibrary(a, m) {
     const k = st.lib, pr = PARAMS[k] || [];
     return bx("Shape library", `<div class="m3p-grid">${Object.keys(PARAMS).map((x) => `<button type="button" class="m3p-tile${x === k ? " on" : ""}" data-lib="${x}"><i>${LIB_IC[x]}</i>${LIB_LABEL[x]}</button>`).join("")}</div>`)
-      + bx(`${LIB_IC[k]} ${LIB_LABEL[k]} <span class="m3-chip">mm</span>`, `<div class="m3p-row">${pr.map(([n, d]) => fld(n, "m3pL_" + n, (st.libP[k] || {})[n] ?? d, n === "text" ? 'maxlength="30"' : 'type="number" step="0.1"')).join("")}</div><div class="m3p-row">${fld("X", "m3pLx", "", 'type="number" step="0.1" placeholder="beside"')}${fld("Y", "m3pLy", "", 'type="number" step="0.1" placeholder="floor"')}${fld("Z", "m3pLz", "", 'type="number" step="0.1" placeholder="middle"')}</div><div class="m3p-row"><label>Colour<input type="color" id="m3pLc" value="#a78bfa" style="padding:2px;height:32px"></label><button type="button" class="m3p-btn" id="m3pLgo">Add to model</button></div><p class="note">The shape appears with its bottom centre at X / Y / Z (empty = on the floor next to your model). Then cut holes in it or combine it with other parts.</p>`);
+      + bx(`${LIB_IC[k]} ${LIB_LABEL[k]} <span class="m3-chip">mm</span>`, `<div class="m3p-row">${pr.map(([n, d]) => fld(n, "m3pL_" + n, (st.libP[k] || {})[n] ?? d, n === "text" ? 'maxlength="30"' : 'type="number" step="0.1"' + (d === "" ? ' placeholder="auto"' : ""))).join("")}</div><div class="m3p-row">${fld("X", "m3pLx", "", 'type="number" step="0.1" placeholder="beside"')}${fld("Y", "m3pLy", "", 'type="number" step="0.1" placeholder="floor"')}${fld("Z", "m3pLz", "", 'type="number" step="0.1" placeholder="middle"')}</div><div class="m3p-row"><label>Colour<input type="color" id="m3pLc" value="#a78bfa" style="padding:2px;height:32px"></label><button type="button" class="m3p-btn" id="m3pLgo">Add to model</button></div>${k === "thread" ? '<p class="note">A thread with a small pitch (under about 1.5 mm) has ridges thinner than most printers can make. Print check will tell you.</p>' : ""}<p class="note">The shape appears with its bottom centre at X / Y / Z (empty = on the floor next to your model). Then cut holes in it or combine it with other parts.</p>`);
   }
   function animList(sel) { return (sel && sel.anim ? sel.anim : []).map((x, i) => `<div class="m3p-step"><span>${i + 1}. ${esc(x.prop)} ${esc(x.axis)} ${+x.from.toFixed(2)}→${+x.to.toFixed(2)} · ${x.duration}s${x.loop ? " · loop" : ""}${x.pingpong ? " · back&forth" : ""}${x.trigger === "click" ? " · on click" : ""}</span></div>`).join(""); }
   function tabAnimate(a, m) {
@@ -301,10 +316,46 @@
       + bx("Preview", `<div class="m3p-row"><button type="button" class="m3p-btn alt sm" id="m3pPlay">${st.playing ? "⏸ Pause" : "▶ Play"}</button><button type="button" class="m3p-btn alt sm" id="m3pRestart">⏮ Restart</button><button type="button" class="m3p-btn sm" id="m3pEmbed" ${any ? "" : "disabled"}>🌐 Make interactive page</button></div><p class="note">${any ? "The exported page spins, plays your animations and reacts to taps. Share it as a file or put it on any website." : "Add an animation to a part first."}</p>`);
   }
   const BEDS = [["220,250,220", "Ender 3 / similar (220×250×220)"], ["256,256,256", "Bambu Lab (256×256×256)"], ["250,210,210", "Prusa MK4 (250×210×210)"], ["180,180,180", "Small printer (180³)"], ["300,300,400", "Large printer (300×300×400)"]];
+  const mm1 = (v) => Number(v).toFixed(1);
+  /** Millimetres in words, never "0.0 mm": anything that would round to it reads "under 0.1 mm". */
+  const mmw = (v) => (Number(v) < 0.05 ? "under 0.1 mm" : `${mm1(v)} mm`);
+  /** Plain words for one part's wall thickness from the print check. */
+  function wallWords(w) {
+    if (!w) return "";
+    if (w.skipped) return w.skipped === "too detailed" ? "Walls: skipped, too detailed" : w.skipped === "not a closed solid" ? "Walls: not measured (the surface has holes)" : "Walls: could not be measured";
+    // runs_out (from the check): "sharp" — the material narrows to a sharp edge; "pinch" — to almost nothing in places
+    if (w.low == null) return w.runs_out ? `Walls: no flat walls, tapers to a thin, sharp edge (typical ${mmw(w.median)})` : `Walls: solid all through, no thin walls (typical ${mmw(w.median)})`;
+    const end = w.runs_out === "sharp" ? ", narrowing to a sharp edge" : w.runs_out === "pinch" ? ", narrowing to almost nothing in places" : w.min < w.low - 0.05 ? ` (one spot ${mmw(w.min)})` : "";
+    return `Walls: thinnest ${mmw(w.low)}, typical ${mmw(w.median)}${end}`;
+  }
+  /** Plain words for how two parts meet. */
+  function meetWords(c) {
+    const a = `“${esc(c.a)}”`, b = `“${esc(c.b)}”`;
+    if (c.kind === "floating") return `🎈 ${a} floats ${mmw(c.distance_mm)} above the bottom of the model and touches nothing that holds it up`;
+    if (c.kind === "overlapping") return c.inside ? `🔗 “${esc(c.inside)}” is completely inside ${c.inside === c.a ? b : a}` : `🔗 ${a} and ${b} overlap (they share ${c.estimated ? "about " : ""}${C.round(c.overlap_mm3, 1)} mm³)`;
+    if (c.kind === "touching") return `🤝 ${a} and ${b} touch`;
+    if (c.kind === "small gap") return `⚠️ ${a} and ${b} have a small gap: ${C.round(c.distance_mm, 2)} mm — may fuse when printed`;
+    return `${a} and ${b} are apart`;
+  }
+  const MEET_ROWS = 12; // more rows than this are summed up in one line
+  /** The numbers part of the print check: wall thickness per part, then how the parts meet. Rows wrap; nothing is cut off. */
+  function checkNumbers(r) {
+    const row = (flag, html) => `<div class="m3p-step m3p-wrap" role="button" tabindex="0" data-flag="${esc(flag)}" style="cursor:pointer"><span>${html}</span></div>`;
+    const walls = (r.parts || []).filter((p) => p.wall).map((p) => row(p.name, `<b>${esc(p.name)}</b> · ${esc(wallWords(p.wall))}`)).join("");
+    let out = walls ? `<div id="m3pWalls"><p class="note" style="margin:6px 0 2px"><b>Wall thickness</b> (how thick the material is, in mm)</p>${walls}</div>` : "";
+    if ((r.parts || []).length > 1) {
+      const all = r.contacts || [], list = all.filter((c) => c.kind !== "apart"), apart = all.length - list.length, shown = list.slice(0, MEET_ROWS), rest = list.slice(MEET_ROWS);
+      const count = (k) => rest.filter((c) => c.kind === k).length, restWords = ["overlapping", "touching", "small gap", "floating"].map((k) => [k, count(k)]).filter(([, n]) => n).map(([k, n]) => `${n} ${k === "small gap" ? "with a small gap" : k}`).join(", ");
+      out += `<div id="m3pMeet"><p class="note" style="margin:8px 0 2px"><b>How parts meet</b></p>${shown.map((c) => row(c.a, meetWords(c))).join("")}${rest.length ? `<p class="note" style="margin:2px 0 0">…and ${rest.length} more pair${rest.length === 1 ? "" : "s"} (${restWords}).</p>` : ""}${apart ? `<p class="note" style="margin:2px 0 0">${apart} pair${apart === 1 ? " is" : "s are"} well apart (more than 0.5 mm).</p>` : ""}${r.contacts_note ? `<p class="note" style="margin:2px 0 0">${esc(r.contacts_note)}</p>` : ""}${!list.length && !apart && !r.contacts_note ? '<p class="note" style="margin:2px 0 0">Nothing to compare.</p>' : ""}</div>`;
+    }
+    return out;
+  }
+  /** The heading over the result: ready, printable with warnings, or problems. */
+  const checkTitle = (r) => (!r.ok ? `⚠️ ${r.errors} problem${r.errors === 1 ? "" : "s"}, ${r.warnings} warning${r.warnings === 1 ? "" : "s"}` : r.warnings ? `🟡 Printable, but check ${r.warnings} warning${r.warnings === 1 ? "" : "s"}` : "✅ Ready to print");
   function tabCheck(a, m) {
     const r = st.check;
-    return bx("Print check", `<p class="note" style="margin-top:0">Looks for holes in the surface, inside-out faces, thin walls and models that are too big or floating.</p><div class="m3p-row"><label style="flex:2">My printer<select id="m3pBed">${BEDS.map(([v, l]) => `<option value="${v}"${v === st.bed ? " selected" : ""}>${l}</option>`).join("")}</select></label><button type="button" class="m3p-btn" id="m3pChk">Check now</button></div>`)
-      + (r ? bx(r.ok ? "✅ Ready to print" : `⚠️ ${r.errors} problem${r.errors === 1 ? "" : "s"}, ${r.warnings} warning${r.warnings === 1 ? "" : "s"}`, `<p class="note" style="margin-top:0">Size ${r.size.join(" × ")} mm</p>${r.issues.map((i) => `<div class="m3p-iss ${i.level}" ${i.part ? `data-flag="${esc(i.part)}" style="cursor:pointer"` : ""}><span>${i.level === "error" ? "⛔" : i.level === "warn" ? "⚠️" : "ℹ️"}</span><span>${esc(i.text)}</span></div>`).join("") || '<p class="note ok">No problems found.</p>'}<div class="m3p-row"><button type="button" class="m3p-btn alt sm" data-act="floor">⤓ Centre on floor</button></div><p class="note">Tap a problem to find the part. Fix open surfaces by combining/cutting with the Tools, or export as 3MF and let your slicer repair it.</p>`) : "");
+    return bx("Print check", `<p class="note" style="margin-top:0">Looks for holes in the surface, inside-out faces, thin walls, parts that overlap, nearly touch or float, and models that are too big. Shows wall thickness in millimetres.</p><div class="m3p-row"><label style="flex:2">My printer<select id="m3pBed">${BEDS.map(([v, l]) => `<option value="${v}"${v === st.bed ? " selected" : ""}>${l}</option>`).join("")}</select></label><button type="button" class="m3p-btn" id="m3pChk">Check now</button></div>`)
+      + (r ? bx(checkTitle(r), `<p class="note" style="margin-top:0">Size ${r.size.join(" × ")} mm</p>${checkNumbers(r)}${r.issues.map((i) => `<div class="m3p-iss ${i.level}" ${i.part ? `data-flag="${esc(i.part)}" style="cursor:pointer"` : ""}><span>${i.level === "error" ? "⛔" : i.level === "warn" ? "⚠️" : "ℹ️"}</span><span>${esc(i.text)}</span></div>`).join("") || '<p class="note ok">No problems found.</p>'}<div class="m3p-row"><button type="button" class="m3p-btn alt sm" data-act="floor">⤓ Centre on floor</button></div><p class="note">Tap a problem to find the part. Fix open surfaces by combining/cutting with the Tools, or export as 3MF and let your slicer repair it.</p>`) : "");
   }
   function tabExport(a, m) {
     const row = (items) => `<div class="m3p-grid">${items.map(([act, ic, lab]) => `<button type="button" class="m3p-tile" data-act="x:${act}"><i>${ic}</i>${lab}</button>`).join("")}</div>`;
@@ -345,8 +396,33 @@
     });
     $("m3pBgo")?.addEventListener("click", () => { if (!needSel("Tap the part to change first, then choose what to combine it with.")) return; const w = $("m3pBw").value, md = $("m3pBm").value; run([{ op: "boolean", target: tgt(), mode: md, with: w, keep_tool: $("m3pBk").checked }], (md === "union" ? "Joined " : md === "subtract" ? "Cut " + w + " out of " : "Kept the overlap of ") + a.S.selected + (md === "union" ? " and " + w : "") + "."); });
     $("m3pHogo")?.addEventListener("click", () => { if (needSel("Tap the part to hollow first.")) run([{ op: "hollow", target: tgt(), wall: num("m3pHow", 2), drain: num("m3pHod", 0) || undefined }], "Hollowed out with " + num("m3pHow", 2) + " mm walls."); });
+    $("m3pRr")?.addEventListener("change", (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) st.round.radius = v; }); $("m3pRm")?.addEventListener("change", (e) => { st.round.mode = e.target.value; });
+    $("m3pRgo")?.addEventListener("click", () => {
+      if (!needSel("Tap the part whose edges you want to round first.")) return; const r = num("m3pRr", NaN), mode = $("m3pRm").value === "chamfer" ? "chamfer" : "round";
+      if (!(r > 0)) { a.setNote("Type a radius greater than 0 (in mm) first.", "err"); return; } if (st.rounding) return; st.round = { radius: r, mode };
+      // Rounding can take a second or two, and the page cannot draw while it works: so first say "Working…", let the browser
+      // put that on screen (one drawn frame), and only then start. A second click meanwhile is ignored.
+      // If the model is replaced in that moment the step is dropped — and said so, so “Working…” never stays on screen with nothing working.
+      const ops = [{ op: "round_edges", target: tgt(), radius: r, mode }], say = mode === "chamfer" ? "Cut the sharp edges of " + a.S.selected + " flat, " + r + " mm in from each edge." : "Rounded the sharp edges of " + a.S.selected + " with a " + r + " mm radius.", h = a.S.hist;
+      st.rounding = true; a.setNote("Working… " + (mode === "chamfer" ? "cutting" : "rounding") + " the edges of " + a.S.selected + ". This can take a few seconds.", "");
+      let gone = false; const go = () => { if (gone) return; gone = true; st.rounding = false; if (A().S.hist === h) run(ops, say); else A().setNote("The edges were not " + (mode === "chamfer" ? "cut" : "rounded") + ": the model was changed just as that was starting. Please do it again.", "err"); }; requestAnimationFrame(() => setTimeout(go, 20));
+      // A tab in the background draws no frames, so there a timer starts the work instead. A visible tab always waits for its
+      // frame: on a slow or busy computer that first frame can take longer than any fixed timer, and starting early would freeze
+      // the page before "Working…" was ever drawn.
+      const fallback = () => { if (gone) return; if (document.hidden) go(); else setTimeout(fallback, 200); }; setTimeout(fallback, 200);
+    });
     $("m3pSp1")?.addEventListener("click", () => { if (needSel("Tap the part to split first.")) run([{ op: "split_pieces", target: tgt() }], "Split into separate pieces."); });
     $("m3pSp2")?.addEventListener("click", () => { if (needSel("Tap the part to cut first.")) run([{ op: "split_plane", target: tgt(), axis: $("m3pSax").value, at_fraction: clampN(num("m3pSat", 50), 1, 99) / 100 }], "Cut in two."); });
+    // what is typed in the Repeat copies box is kept, so switching the layout (which redraws the box) loses nothing
+    for (const [id, k] of [["m3pPn", "count"], ["m3pPs", "spacing"], ["m3pPg", "angle"], ["m3pPx", "x"], ["m3pPy", "y"], ["m3pPz", "z"]]) $(id)?.addEventListener("input", (e) => { st.pat[k] = e.target.value; });
+    $("m3pPj")?.addEventListener("change", (e) => { st.pat.join = e.target.checked; });
+    $("m3pPm")?.addEventListener("change", (e) => { st.pat.mode = e.target.value; st.pat.axis = e.target.value === "circle" ? "y" : "x"; a.renderSide(); });
+    $("m3pPa")?.addEventListener("change", (e) => { st.pat.axis = e.target.value; });
+    $("m3pPgo")?.addEventListener("click", () => {
+      if (!needSel("Tap the part you want to copy first.")) return; const circle = st.pat.mode === "circle", n = Math.round(num("m3pPn", 3)), op = { op: "pattern", target: tgt(), mode: st.pat.mode, count: n, axis: $("m3pPa").value, join: $("m3pPj").checked };
+      if (circle) { op.angle = num("m3pPg", 360); for (const [k, id] of [["x", "m3pPx"], ["y", "m3pPy"], ["z", "m3pPz"]]) { const v = numOrU(id); if (v !== undefined) op[k] = v; } } else { const v = numOrU("m3pPs"); if (v !== undefined) op.spacing = v; }
+      run([op], (op.join ? "Made " + n + " joined copies of " : "Made " + n + " of ") + a.S.selected + (circle ? " round a circle." : " in a row."));
+    });
     $("m3pSm")?.addEventListener("change", (e) => { st.sculpt.mode = e.target.value; }); $("m3pSr")?.addEventListener("change", (e) => { st.sculpt.radius = Math.max(0.5, parseFloat(e.target.value) || 5); });
     $("m3pSs")?.addEventListener("input", (e) => { st.sculpt.strength = +e.target.value; $("m3pSsV").textContent = e.target.value; });
     $("m3pScGo")?.addEventListener("click", () => { if (st.tool !== "sculpt" && !needSel("Tap the part you want to sculpt first.")) return; setTool("sculpt"); });
@@ -354,7 +430,7 @@
     // library
     side.querySelectorAll("[data-lib]").forEach((b) => b.addEventListener("click", () => { st.lib = b.dataset.lib; a.renderSide(); }));
     $("m3pLgo")?.addEventListener("click", () => {
-      const k = st.lib, o = {}; st.libP[k] = {}; for (const [n, d] of PARAMS[k]) { const e = $("m3pL_" + n); const raw = e ? e.value : String(d); if (n === "text") { o[n] = raw; } else { const v = parseFloat(raw); o[n] = Number.isFinite(v) ? v : d; } st.libP[k][n] = e ? e.value : d; }
+      const k = st.lib, o = {}; st.libP[k] = {}; for (const [n, d] of PARAMS[k]) { const e = $("m3pL_" + n); const raw = e ? e.value : String(d); if (n === "text") { o[n] = raw; } else { const v = parseFloat(raw); if (Number.isFinite(v)) o[n] = v; else if (d !== "") o[n] = d; } st.libP[k][n] = e ? e.value : d; }
       for (const [kk, id] of [["x", "m3pLx"], ["y", "m3pLy"], ["z", "m3pLz"]]) { const v = numOrU(id); if (v !== undefined) o[kk] = v; }
       const hex = $("m3pLc").value; let op;
       if (["box", "cylinder", "sphere", "cone"].includes(k)) { op = { op: "add_shape", shape: k, hex, ...o }; const b = C.modelBox(a.S.hist.model); const h = k === "sphere" ? o.radius : o.height || 20; if (op.x === undefined) op.x = b ? b.max[0] + (o.width || o.radius || 10) + 10 : 0; if (op.y === undefined) op.y = (b ? b.min[1] : 0) + (k === "sphere" ? o.radius : h / 2); if (op.z === undefined) op.z = b ? b.center[2] : 0; }
@@ -369,8 +445,8 @@
     $("m3pEmbed")?.addEventListener("click", () => exportAs("embed"));
     // check
     $("m3pBed")?.addEventListener("change", (e) => { st.bed = e.target.value; });
-    $("m3pChk")?.addEventListener("click", () => { const bed = st.bed.split(",").map(Number); a.setNote("Checking…", ""); setTimeout(() => { st.check = Pro.printCheck(m, { bed }); st.flag = st.check.issues.filter((i) => i.part).map((i) => i.part); a.rebuildScene(m, false); a.renderSide(); a.setNote(st.check.ok ? "✓ Print check passed." : "Print check found problems.", st.check.ok ? "ok" : "err"); }, 30); });
-    side.querySelectorAll("[data-flag]").forEach((el) => el.addEventListener("click", () => { a.S.selected = el.dataset.flag; a.rebuildScene(m, false); a.render(); }));
+    $("m3pChk")?.addEventListener("click", () => { const bed = st.bed.split(",").map(Number); a.setNote("Checking…", ""); setTimeout(() => { st.check = Pro.printCheck(m, { bed }); st.flag = st.check.issues.filter((i) => i.part && i.level !== "info").map((i) => i.part); a.rebuildScene(m, false); a.renderSide(); a.setNote(!st.check.ok ? "Print check found problems." : st.check.warnings ? `Print check: printable, but check ${st.check.warnings} warning${st.check.warnings === 1 ? "" : "s"}.` : "✓ Print check passed.", !st.check.ok ? "err" : st.check.warnings ? "" : "ok"); }, 30); });
+    side.querySelectorAll("[data-flag]").forEach((el) => { const go = () => { a.S.selected = el.dataset.flag; a.rebuildScene(m, false); a.render(); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }); });
   }
   const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 

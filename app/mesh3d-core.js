@@ -544,9 +544,102 @@ Current model: ${JSON.stringify(describe(model))}`;
    * keeps the old shapes, so its later steps ("split into pieces", "colour piece 6") still find the same pieces.
    */
   const SHAPE_VERSION = 2;
-  function stampNew(ops) { if (Array.isArray(ops)) for (const o of ops) if (o && (o.op === "add_model" || o.op === "split_pieces") && o.v === undefined) o.v = SHAPE_VERSION; return ops; }
+  // "round_edges" is marked too. Its method changed on 15 Dec 2026 (inside corners, rims over curved surfaces, tidier triangles):
+  // a step saved before that carries no mark, and one saved between then and the next change carries an older number. It is replayed with the method of today — the result is the same rounding to the
+  // eye, but not the same triangles — and whoever opens the list is told that the rounded edges were worked out again.
+  // (3 since 16 Dec 2026: a slightly dented face beside an edge no longer stops the ball early — the library's rounded box.)
+  // (4 since 16 Dec 2026: the 58° and 72° ridges of the rounded box are blended instead of stepping, gentle creases beside a sharp edge are rounded, and arcs are drawn finer — a saved v 3 rounding is worked out again and may differ by a few hundredths of a millimetre.)
+  const ROUND_VERSION = 4;
+  function stampNew(ops) { if (Array.isArray(ops)) for (const o of ops) { if (o && (o.op === "add_model" || o.op === "split_pieces") && o.v === undefined) o.v = SHAPE_VERSION; else if (o && o.op === "round_edges" && o.v === undefined) o.v = ROUND_VERSION; } return ops; }
 
-  const api = { OPS, AXES, findParts, sameName, stampNew, SHAPE_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
+  /**
+   * Text sizes when the app shell is on (html.sx-on, app/shell.css): the shell sets p, li, label, button, input … to 14px with
+   * selectors that beat 3D Studio's own class rules, so 3D Studio's sizes were lost. sxText(css) reads 3D Studio's own style sheet and
+   * gives back the same font sizes and line heights again, scoped as "html.sx-on:not(#m3sx) <selector>" (the :not(#id) adds one id to
+   * the weight without needing a parent, so it also reaches pieces placed on <body>). A selector that starts at :root or html gets the
+   * scope joined onto that first part (":root[data-theme=light] .x" → "html.sx-on:not(#m3sx)[data-theme=light] .x"). Rules inside
+   * @media/@supports/@container come back inside the same block. Headings get !important (the shell's h3/h4 rule has it), and so does
+   * any size that was !important in the source. The reader respects strings, url(…), brackets and comments, so a "}" or "," inside
+   * them does not cut a rule or a selector. What it cannot carry over is listed by sxCheck(css) (a unit test keeps that list empty for
+   * 3D Studio's own sheets): nested rules, sizes inside @layer/@keyframes/@font-face, and a font: shorthand whose size cannot be told.
+   */
+  const SX_SIZE = /^(?:[-+]?(?:\d*\.)?\d+(?:px|em|rem|%|pt|pc|cm|mm|in|q|ex|ch|lh|rlh|vw|vh|vmin|vmax|svh|dvh|lvh|svw|dvw|lvw|cqw|cqh|cqi|cqb)|xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger|(?:calc|clamp|min|max)\(.*\))$/i;
+  const SX_WIDE = /^(?:inherit|initial|unset|revert|revert-layer)$/i;
+  // Index of the first character from `stops` at bracket depth 0 (not inside a string, ( ) or [ ]), from i; s.length if none.
+  function sxFind(s, i, stops) {
+    let par = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === "\\") { i += 2; continue; }
+      if (c === '"' || c === "'") { i++; while (i < s.length && s[i] !== c) { if (s[i] === "\\") i++; i++; } i++; continue; }
+      if (c === "(" || c === "[") par++; else if ((c === ")" || c === "]") && par) par--; else if (!par && stops.includes(c)) return i;
+      i++;
+    }
+    return s.length;
+  }
+  function sxSplit(s, stops) { const out = []; let i = 0; while (i <= s.length) { const j = sxFind(s, i, stops); out.push(s.slice(i, j)); i = j + 1; } return out.map((x) => x.trim()).filter(Boolean); }
+  function sxClose(s, ob) { // the "}" that closes the "{" at ob
+    let d = 0, i = ob;
+    while (i < s.length) { const j = sxFind(s, i, "{}"); if (j >= s.length) return s.length; if (s[j] === "{") d++; else if (!--d) return j; i = j + 1; }
+    return s.length;
+  }
+  function sxNoComments(s) { // comments out, strings kept
+    let out = "", i = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '"' || c === "'") { const st = i++; while (i < s.length && s[i] !== c) { if (s[i] === "\\") i++; i++; } out += s.slice(st, ++i); continue; }
+      if (c === "/" && s[i + 1] === "*") { const e = s.indexOf("*/", i + 2); i = e < 0 ? s.length : e + 2; out += " "; continue; }
+      out += c; i++;
+    }
+    return out;
+  }
+  // { size, lh } from a font: shorthand, or null when the size cannot be told (a system font keyword, or only var()).
+  function sxFont(v) {
+    if (SX_WIDE.test(v)) return { size: v, lh: v };
+    const t = sxSplit(v.replace(/\//g, " / "), " \t\n"); // (a "/" inside a bracket is not split: sxSplit keeps brackets whole)
+    const slash = t.indexOf("/");
+    if (slash > 0 && t[slash + 1]) return { size: t[slash - 1], lh: t[slash + 1] };
+    const k = t.findIndex((x) => SX_SIZE.test(x));
+    return k >= 0 ? { size: t[k], lh: "normal" } : null;
+  }
+  function sxRead(css, scope) {
+    const src = sxNoComments(String(css || "")), out = [], problems = [];
+    const scoped = (sel) => { const m = sel.match(/^(?::root|html)(?![\w-])/i); return m ? scope + sel.slice(m[0].length) : scope + " " + sel; };
+    let i = 0;
+    while (i < src.length) {
+      const j = sxFind(src, i, "{};"), pre = src.slice(i, j).trim();
+      if (j >= src.length) { if (pre) problems.push("unfinished rule: " + pre.slice(0, 60)); break; }
+      if (src[j] === ";") { if (pre && !/^@(?:import|charset|namespace|layer)\b/i.test(pre)) problems.push("stray text: " + pre.slice(0, 60)); i = j + 1; continue; }
+      if (src[j] === "}") { problems.push("stray }"); i = j + 1; continue; }
+      const cb = sxClose(src, j), body = src.slice(j + 1, cb); i = cb + 1;
+      if (cb >= src.length) problems.push("unclosed { after " + pre.slice(0, 60));
+      if (pre.startsWith("@")) {
+        if (/^@(?:media|supports|container)\b/i.test(pre)) { const inner = sxRead(body, scope); problems.push(...inner.problems); if (inner.text) out.push(pre + "{" + inner.text + "}"); }
+        else if (/(?:^|[;{\s])font(?:-size)?\s*:/i.test(body)) problems.push("text size inside " + pre.split(/[\s(]/)[0] + " is not carried over");
+        continue;
+      }
+      if (sxFind(body, 0, "{") < body.length) { problems.push("nested rule inside " + pre.slice(0, 60) + " is not carried over"); continue; }
+      let size = null, lh = null;
+      for (const d of sxSplit(body, ";")) {
+        const k = sxFind(d, 0, ":"); if (k >= d.length) continue;
+        const prop = d.slice(0, k).trim().toLowerCase(); let v = d.slice(k + 1).trim(); const imp = /!\s*important$/i.test(v); v = v.replace(/\s*!\s*important$/i, "");
+        if (prop === "font-size") size = { v, imp };
+        else if (prop === "line-height") lh = { v, imp };
+        else if (prop === "font") { const f = sxFont(v); if (f) { size = { v: f.size, imp }; lh = { v: f.lh, imp }; } else problems.push("font: " + v + " in " + pre.slice(0, 60) + " — its size cannot be told"); }
+      }
+      if (!size && !lh) continue;
+      const sels = sxSplit(pre, ","); if (!sels.length) continue;
+      const head = sels.filter((x) => /(?:^|[\s>+~(,])h[1-6](?![\w-])/i.test(x)), rest = sels.filter((x) => !head.includes(x));
+      const decl = (all) => (size ? "font-size:" + size.v + (all || size.imp ? "!important" : "") + ";" : "") + (lh ? "line-height:" + lh.v + (all || lh.imp ? "!important" : "") + ";" : "");
+      if (rest.length) out.push(rest.map(scoped).join(",") + "{" + decl(false) + "}");
+      if (head.length) out.push(head.map(scoped).join(",") + "{" + decl(true) + "}");
+    }
+    return { text: out.join("\n"), problems };
+  }
+  function sxText(css, scope = "html.sx-on:not(#m3sx)") { return sxRead(css, scope).text; }
+  function sxCheck(css) { return sxRead(css, "html.sx-on:not(#m3sx)").problems; }
+
+  const api = { OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SyokMesh3DCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
