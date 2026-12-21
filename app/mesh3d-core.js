@@ -451,26 +451,110 @@ Current model: ${JSON.stringify(describe(model))}`;
    * res: voxels along the longest axis. Returns a model (one part) in mm.
    */
   const VIEW_AXES = { front: ["x", "y", 1, 1], back: ["x", "y", -1, 1], left: ["z", "y", -1, 1], right: ["z", "y", 1, 1], top: ["x", "z", 1, -1], bottom: ["x", "z", 1, 1] };
-  function visualHull(views, size, res = 96) {
+  /** Coverage grid of one view: for every cell of the (horizontal × vertical) voxel grid, the FRACTION (0..1) of the photo area under that cell that is object.
+   *  Exact box sums from an integral image (so a cell half-covered by the outline reads 0.5), which is what lets the carved surface sit between voxels. */
+  /** A silhouette mask as 0..1 values with its jagged edge ironed out: the alpha is blurred (two box passes ≈ a Gaussian) with a radius of 1.2% of the picture's height
+   *  (at least 1 px), so JPEG noise and threshold steps of ±2 px along the outline vanish instead of being extruded through the depth as ridges. v.soft = false keeps the raw 0/1 mask. */
+  function softMask(v) {
+    const W = v.w, H = v.h, a = new Float32Array(W * H); for (let i = 0; i < a.length; i++) a[i] = v.alpha[i] > 127 ? 1 : 0;
+    if (v.soft === false) return a;
+    const r = Math.max(1, Math.round(0.012 * H)), tmp = new Float32Array(W * H), box = (src, dst, horizontal) => {
+      const L = horizontal ? W : H, O = horizontal ? H : W, st = horizontal ? 1 : W, os = horizontal ? W : 1, k = 2 * r + 1;
+      for (let o = 0; o < O; o++) { const base = o * os; let acc = 0; for (let i = -r; i <= r; i++) acc += src[base + Math.max(0, Math.min(L - 1, i)) * st]; for (let i = 0; i < L; i++) { dst[base + i * st] = acc / k; acc += src[base + Math.min(L - 1, i + r + 1) * st] - src[base + Math.max(0, i - r) * st]; } }
+    };
+    for (let pass = 0; pass < 2; pass++) { box(a, tmp, true); box(tmp, a, false); }
+    return a;
+  }
+  function coverGrid(v, nH, nV) {
+    const W = v.w, H = v.h, S = new Float64Array((W + 1) * (H + 1)), m = softMask(v);
+    for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += m[y * W + x]; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + row; } }
+    const at = (x, y) => { x = Math.max(0, Math.min(W, x)); y = Math.max(0, Math.min(H, y)); const x0 = Math.min(W - 1, Math.floor(x)), y0 = Math.min(H - 1, Math.floor(y)), fx = x - x0, fy = y - y0, i = y0 * (W + 1) + x0;
+      return S[i] * (1 - fx) * (1 - fy) + S[i + 1] * fx * (1 - fy) + S[i + W + 1] * (1 - fx) * fy + S[i + W + 2] * fx * fy; };
+    const bw = v.x1 - v.x0, bh = v.y1 - v.y0, g = new Float32Array(nH * nV);
+    for (let j = 0; j < nV; j++) { const ya = v.y0 + (j / nV) * bh, yb = v.y0 + ((j + 1) / nV) * bh;
+      for (let i = 0; i < nH; i++) { const xa = v.x0 + (i / nH) * bw, xb = v.x0 + ((i + 1) / nH) * bw; g[j * nH + i] = (at(xb, yb) - at(xa, yb) - at(xb, ya) + at(xa, ya)) / ((xb - xa) * (yb - ya)); } }
+    return g;
+  }
+  /** The coverage field of a silhouette carve: a Float32Array (nx·ny·nz, x fastest) of 0..1 values, 0.5 = the surface.
+   *  opts.section = n (2..10) also fills every height slice with a ROUND cross-section instead of the full rectangle the front and side allow:
+   *  a superellipse |dx/a|^n + |dz/b|^n ≤ 1 inscribed in that slice's x-range (from the front/back view) and z-range (from the side view). n = 2 is an ellipse, big n is a box. */
+  function hullField(views, size, res, opts = {}) {
     const sx = size.x, sy = size.y, sz = size.z; const mx = Math.max(sx, sy, sz);
     const nx = Math.max(4, Math.round((res * sx) / mx)), ny = Math.max(4, Math.round((res * sy) / mx)), nz = Math.max(4, Math.round((res * sz) / mx));
-    const occ = new Uint8Array(nx * ny * nz).fill(1);
+    const N = { x: nx, y: ny, z: nz }, occ = new Float32Array(nx * ny * nz).fill(1); let gF = null, gS = null;
     for (const v of views) {
       const spec = VIEW_AXES[v.view]; if (!spec) continue;
       if (v.x1 === undefined) { const mb = maskBox(v.alpha, v.w, v.h); if (!mb) continue; v.x0 = mb.x0; v.y0 = mb.y0; v.x1 = mb.x1; v.y1 = mb.y1; }
-      const [ha, va, hs, vs] = spec, HA = AX[ha], VA = AX[va];
+      const [ha, va, hs, vs] = spec, nH = N[ha], nV = N[va], cov = coverGrid(v, nH, nV), gv = new Float32Array(nH * nV);
+      // the same grid in voxel index order (u along the horizontal axis, w up the vertical axis)
+      for (let w = 0; w < nV; w++) for (let u = 0; u < nH; u++) gv[w * nH + u] = cov[(vs > 0 ? nV - 1 - w : w) * nH + (hs < 0 ? nH - 1 - u : u)];
+      if (ha === "x" && va === "y" && !gF) gF = gv; else if (ha === "z" && va === "y" && !gS) gS = gv;
+      // the photo shows the object filling its own bounding box: the box's extent in the photo = the object's silhouette box. A voxel is as much "inside" as the share of its photo footprint that is object; the shape is the minimum over the views.
       for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
-        const i = x + nx * (y + ny * z); if (!occ[i]) continue;
-        const c = [(x + 0.5) / nx, (y + 0.5) / ny, (z + 0.5) / nz]; // 0..1 in the box
-        let u = c[HA], w = c[VA]; if (hs < 0) u = 1 - u; if (vs < 0) w = 1 - w;
-        // the photo shows the object filling its own bounding box: the box's extent in the photo = the object's silhouette box (precomputed)
-        const px = Math.min(v.w - 1, Math.floor(v.x0 + u * (v.x1 - v.x0))), py = Math.min(v.h - 1, Math.floor(v.y0 + (1 - w) * (v.y1 - v.y0)));
-        if (v.alpha[py * v.w + px] <= 127) occ[i] = 0;
+        const i = x + nx * (y + ny * z); if (occ[i] === 0) continue;
+        const u = ha === "x" ? x : ha === "y" ? y : z, w = va === "x" ? x : va === "y" ? y : z, c = gv[w * nH + u]; if (c < occ[i]) occ[i] = c;
       }
     }
-    const { pos, idx } = marchingCubes(occ, nx, ny, nz);
+    if (opts.section && gF && gS) {
+      const n = Math.max(2, Math.min(10, opts.section)), ext = (g, nH, y) => { let i0 = -1, i1 = -1; for (let i = 0; i < nH; i++) if (g[y * nH + i] > 0.5) { if (i0 < 0) i0 = i; i1 = i; } if (i0 < 0) return null; return [i0 - (i0 > 0 ? g[y * nH + i0 - 1] : 0), i1 + 1 + (i1 + 1 < nH ? g[y * nH + i1 + 1] : 0)]; };
+      for (let y = 0; y < ny; y++) {
+        const ex = ext(gF, nx, y), ez = ext(gS, nz, y);
+        for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+          const i = x + nx * (y + ny * z); if (occ[i] === 0) continue;
+          if (!ex || !ez) { occ[i] = 0; continue; }
+          const a = Math.max(0.5, (ex[1] - ex[0]) / 2), b = Math.max(0.5, (ez[1] - ez[0]) / 2), dx = Math.abs(x + 0.5 - (ex[0] + ex[1]) / 2) / a, dz = Math.abs(z + 0.5 - (ez[0] + ez[1]) / 2) / b;
+          const f = Math.pow(dx, n) + Math.pow(dz, n), g = 1 - Math.pow(f, 1 / n), c = Math.max(0, Math.min(1, 0.5 + g * Math.min(a, b))); if (c < occ[i]) occ[i] = c;
+        }
+      }
+    }
+    return { occ, nx, ny, nz };
+  }
+  function visualHull(views, size, res = 96, opts = {}) {
+    const sx = size.x, sy = size.y, sz = size.z, { occ, nx, ny, nz } = hullField(views, size, res, opts);
+    // one empty voxel all round, so an object touching the edge of its box still gets a closed skin (without it the surface had slits there)
+    const px = nx + 2, py = ny + 2, pz = nz + 2, pad = new Float32Array(px * py * pz);
+    for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) pad[x + 1 + px * (y + 1 + py * (z + 1))] = occ[x + nx * (y + ny * z)];
+    const { pos, idx } = marchingCubes(pad, px, py, pz);
+    for (let i = 0; i < pos.length; i++) pos[i] -= 1;
     for (let i = 0; i < pos.length; i += 3) { pos[i] = (pos[i] / nx) * sx - sx / 2; pos[i + 1] = (pos[i + 1] / ny) * sy; pos[i + 2] = (pos[i + 2] / nz) * sz - sz / 2; }
     return { parts: [newPart("model", pos, idx, [0.8, 0.8, 0.82])] };
+  }
+  /** Which cross-section roundness n (2 = ellipse … 10 = nearly a box) makes the carve's silhouette, seen from 45° to either side, best match the sheet's
+   *  angled pictures (masks {w,h,alpha}). Compares at the same height, the picture mirrored or not (a left/right turn cannot be told from a silhouette).
+   *  Returns { n, iou, scores }; with no angled picture n = 2.5 and iou = null. */
+  function fitSection(views, size, angles, res = 48) {
+    const cands = [2, 2.5, 3, 4, 6, 10], dflt = { n: 2.5, iou: null, scores: {} };
+    const ang = (angles || []).map((a) => ({ a, mb: maskBox(a.alpha, a.w, a.h) })).filter((q) => q.mb); if (!ang.length) return dflt;
+    const scores = {}; let best = null;
+    for (const n of cands) {
+      const f = hullField(views, size, res, { section: n }), { occ, nx, ny, nz } = f, cs = Math.max(size.x / nx, size.y / ny, size.z / nz) * 1.5; let tot = 0;
+      for (const { a, mb } of ang) {
+        const s = mb.h / size.y; let top = 0;
+        for (const A of [Math.PI / 4, -Math.PI / 4]) {
+          const c = Math.cos(A), sn = Math.sin(A), pts = []; let hmin = 1e9, hmax = -1e9;
+          for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (occ[x + nx * (y + ny * z)] > 0.5) { const h = ((x + 0.5) / nx * size.x - size.x / 2) * c - ((z + 0.5) / nz * size.z - size.z / 2) * sn; pts.push(h, (y + 0.5) / ny * size.y); if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
+          if (!pts.length) continue;
+          const cx = (hmin + hmax) / 2, half = Math.max((hmax - hmin) / 2, mb.w / s / 2) + cs, Wc = Math.ceil((2 * half) / cs), Hc = Math.ceil(size.y / cs), g = new Uint8Array(Wc * Hc);
+          for (let k = 0; k < pts.length; k += 2) { const col = Math.floor((pts[k] - cx + half) / cs), row = Hc - 1 - Math.min(Hc - 1, Math.floor(pts[k + 1] / cs)); if (col >= 0 && col < Wc) g[row * Wc + col] = 1; }
+          for (const flip of [1, -1]) { let I = 0, U = 0; for (let r = 0; r < Hc; r++) for (let q = 0; q < Wc; q++) { const hh = -half + (q + 0.5) * cs, px = Math.floor((mb.x0 + mb.x1) / 2 + flip * hh * s), py = Math.floor(mb.y0 + (r + 0.5) * cs * s), on = px >= mb.x0 && px < mb.x1 && py >= mb.y0 && py < mb.y1 && a.alpha[py * a.w + px] > 127, m = g[r * Wc + q]; if (on && m) I++; if (on || m) U++; } const iou = U ? I / U : 0; if (iou > top) top = iou; }
+        }
+        tot += top;
+      }
+      const iou = tot / ang.length; scores[n] = Math.round(iou * 1000) / 1000; if (!best || iou > best.iou + 1e-9) best = { n, iou };
+    }
+    return { n: best.n, iou: best.iou, scores };
+  }
+  /** Taubin smoothing of an indexed triangle surface ({pos, idx}, changed in place and returned): each round moves every vertex a fraction `lambda`
+   *  towards the average of its neighbours, then back out by `mu` (negative, a little bigger), so the voxel staircase of a carved shape is ironed
+   *  out without the model shrinking. Defaults: 20 rounds, lambda 0.5, mu -0.53. Neighbours are the vertices sharing a triangle edge. */
+  function taubin(geom, iters = 20, lambda = 0.5, mu = -0.53) {
+    const pos = geom.pos, idx = geom.idx, n = pos.length / 3; if (!n || !idx.length) return geom;
+    const nb = Array.from({ length: n }, () => new Set());
+    for (let t = 0; t < idx.length; t += 3) { const a = idx[t], b = idx[t + 1], c = idx[t + 2]; nb[a].add(b); nb[a].add(c); nb[b].add(a); nb[b].add(c); nb[c].add(a); nb[c].add(b); }
+    const adj = nb.map((s) => Int32Array.from(s)), tmp = new Float32Array(pos.length);
+    const step = (f) => { for (let i = 0; i < n; i++) { const a = adj[i], m = a.length; if (!m) { tmp[3 * i] = pos[3 * i]; tmp[3 * i + 1] = pos[3 * i + 1]; tmp[3 * i + 2] = pos[3 * i + 2]; continue; } let x = 0, y = 0, z = 0; for (let k = 0; k < m; k++) { const j = 3 * a[k]; x += pos[j]; y += pos[j + 1]; z += pos[j + 2]; } tmp[3 * i] = pos[3 * i] + f * (x / m - pos[3 * i]); tmp[3 * i + 1] = pos[3 * i + 1] + f * (y / m - pos[3 * i + 1]); tmp[3 * i + 2] = pos[3 * i + 2] + f * (z / m - pos[3 * i + 2]); } pos.set(tmp); };
+    for (let it = 0; it < iters; it++) { step(lambda); step(mu); }
+    return geom;
   }
   /** Silhouette bounding box of a mask (so the hull box maps onto the object, not the whole photo). */
   function maskBox(alpha, w, h) {
@@ -655,7 +739,177 @@ Current model: ${JSON.stringify(describe(model))}`;
   function sxText(css, scope = "html.sx-on:not(#m3sx)") { return sxRead(css, scope).text; }
   function sxCheck(css) { return sxRead(css, "html.sx-on:not(#m3sx)").problems; }
 
-  const api = { OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
+  // ---------------------------------------------------------------- character / turnaround sheets: find the views in ONE picture
+  // Proven approach (as used by turnaround-sheet splitters): estimate the background colour from the picture's border, mark every pixel that differs
+  // from it, label connected blobs, fill holes, drop specks, then lay the main blobs out in rows/columns. Views are told apart by silhouette facts:
+  // front/back are left-right symmetric, a straight side view is not, a 3/4 view is in between, and a top view is the odd one out in size.
+  const SHEET_MAXSIDE = 900; // bigger pictures are averaged down by a whole factor first (boxes are scaled back)
+  function medianOf(a) { const s = Array.prototype.slice.call(a).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; }
+  /** Background of a picture from its border (median per channel). Returns null when the border is not uniform (a real photo). */
+  function sheetBackground(px, W, H, S) {
+    const ring = Math.max(1, Math.min(3, Math.floor(Math.min(W, H) / 40))), cells = [];
+    for (let y = 0; y < H; y++) { const edge = y < ring || y >= H - ring; for (let x = 0; x < W; x++) { if (!edge && x >= ring && x < W - ring) { x = W - ring - 1; continue; } cells.push([(y * W + x) * S, x / W, y / H]); } }
+    const hist = (c) => { const h = new Int32Array(256); for (let k = 0; k < cells.length; k++) h[px[cells[k][0] + c]]++; let acc = 0; for (let v = 0; v < 256; v++) { acc += h[v]; if (acc * 2 >= cells.length) return v; } return 0; };
+    const bg = [hist(0), hist(1), hist(2)];
+    const flatDev = new Float32Array(cells.length); for (let k = 0; k < cells.length; k++) { const i = cells[k][0]; flatDev[k] = Math.max(Math.abs(px[i] - bg[0]), Math.abs(px[i + 1] - bg[1]), Math.abs(px[i + 2] - bg[2])); } flatDev.sort();
+    const q = (d, p) => d[Math.floor(d.length * p)];
+    if (q(flatDev, 0.9) <= 22) return { bg, plane: null, thr: Math.max(26, Math.min(60, q(flatDev, 0.98) * 1.6 + 8)) };
+    // a smooth studio gradient: a tilted plane per channel (least squares on the border); a busy border still fails
+    const plane = [0, 1, 2].map((c) => {
+      let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sv = 0, sxv = 0, syv = 0;
+      for (const [i, x, y] of cells) { const v = px[i + c]; n++; sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y; sv += v; sxv += x * v; syv += y * v; }
+      const M = [[n, sx, sy], [sx, sxx, sxy], [sy, sxy, syy]], R = [sv, sxv, syv], det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+      const D = det(M); if (Math.abs(D) < 1e-9) return [bg[c], 0, 0];
+      return [0, 1, 2].map((k) => det(M.map((row, r) => row.map((v, cc) => (cc === k ? R[r] : v)))) / D);
+    });
+    const at = (c, x, y) => plane[c][0] + plane[c][1] * x + plane[c][2] * y;
+    const dev = cells.map(([i, x, y]) => Math.max(Math.abs(px[i] - at(0, x, y)), Math.abs(px[i + 1] - at(1, x, y)), Math.abs(px[i + 2] - at(2, x, y)))).sort((a, b) => a - b);
+    if (q(dev, 0.9) > 22) return null; // a busy border: not a studio sheet
+    return { bg, plane, thr: Math.max(26, Math.min(60, q(dev, 0.98) * 1.6 + 8)) };
+  }
+  function splitSheet(img, opts = {}) {
+    if (!img || !img.data || !(img.w > 15) || !(img.h > 15)) return null;
+    const minFrac = opts.minFrac || 0.015, ow = img.w | 0, oh = img.h | 0, src = img.data;
+    const f = Math.max(1, Math.ceil(Math.max(ow, oh) / (opts.maxSide || SHEET_MAXSIDE)));
+    const W = Math.floor(ow / f), H = Math.floor(oh / f), N = W * H; let px, S = 3;
+    if (f === 1) { let opaque = true; for (let s = 3; s < src.length; s += 4) if (src[s] !== 255) { opaque = false; break; } if (opaque && ow * oh * 4 === src.length) { px = src; S = 4; } }
+    if (!px) px = new Uint8Array(N * 3);
+    if (S === 4) { /* the picture's own bytes are used as they are */ } else if (f === 1) { for (let i = 0, o = 0, s = 0; i < N; i++, o += 3, s += 4) { const al = src[s + 3]; if (al === undefined || al === 255) { px[o] = src[s]; px[o + 1] = src[s + 1]; px[o + 2] = src[s + 2]; } else { const k = 255 - al; px[o] = (src[s] * al + 255 * k) / 255; px[o + 1] = (src[s + 1] * al + 255 * k) / 255; px[o + 2] = (src[s + 2] * al + 255 * k) / 255; } } }
+    else for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let dy = 0; dy < f; dy++) for (let dx = 0; dx < f; dx++) { const i = ((y * f + dy) * ow + x * f + dx) * 4, al = src[i + 3] === undefined ? 255 : src[i + 3]; r += (src[i] * al + 255 * (255 - al)) / 255; g += (src[i + 1] * al + 255 * (255 - al)) / 255; b += (src[i + 2] * al + 255 * (255 - al)) / 255; }
+      const o = (y * W + x) * 3, d = f * f; px[o] = r / d; px[o + 1] = g / d; px[o + 2] = b / d;
+    }
+    const B = sheetBackground(px, W, H, S); if (!B) return null;
+    const mask = new Uint8Array(N); let fg = 0;
+    const P = B.plane;
+    for (let y = 0, i = 0, o = 0; y < H; y++) for (let x = 0; x < W; x++, i++, o += S) {
+      const r0 = P ? P[0][0] + P[0][1] * (x / W) + P[0][2] * (y / H) : B.bg[0], g0 = P ? P[1][0] + P[1][1] * (x / W) + P[1][2] * (y / H) : B.bg[1], b0 = P ? P[2][0] + P[2][1] * (x / W) + P[2][2] * (y / H) : B.bg[2];
+      if (Math.max(Math.abs(px[o] - r0), Math.abs(px[o + 1] - g0), Math.abs(px[o + 2] - b0)) > B.thr) { mask[i] = 1; fg++; }
+    }
+    if (fg < N * 0.02 || fg > N * 0.8) return null;
+    // holes: background-coloured pixels the outside cannot reach are part of the object (a clear visor, a ring's middle). The outside is found on a
+    // slightly grown copy of the mask, so a hairline leak (a visor edge as thin as a pixel or two) does not turn a hole into "outside".
+    const R = opts.close === undefined ? 1 : opts.close, tmp = new Uint8Array(N);
+    const grow = (src, k) => { const d = new Uint8Array(src); for (let r = 0; r < k; r++) { for (let y = 0; y < H; y++) { const o = y * W; for (let x = 0; x < W; x++) tmp[o + x] = d[o + x] | (x > 0 ? d[o + x - 1] : 0) | (x < W - 1 ? d[o + x + 1] : 0); } for (let y = 0; y < H; y++) { const o = y * W; for (let x = 0; x < W; x++) d[o + x] = tmp[o + x] | (y > 0 ? tmp[o - W + x] : 0) | (y < H - 1 ? tmp[o + W + x] : 0); } } return d; };
+    const dil = grow(mask, R);
+    const out = new Uint8Array(N), q = new Int32Array(N); let qh = 0, qt = 0;
+    const seed = (i) => { if (!dil[i] && !out[i]) { out[i] = 1; q[qt++] = i; } };
+    for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); } for (let y = 0; y < H; y++) { seed(y * W); seed(y * W + W - 1); }
+    while (qh < qt) { const i = q[qh++], x = i % W, y = (i / W) | 0; if (x > 0) seed(i - 1); if (x < W - 1) seed(i + 1); if (y > 0) seed(i - W); if (y < H - 1) seed(i + W); }
+    const near = grow(out, R); // the rim of the outside (within R of it) is outside too, so the object is not fattened
+    for (let i = 0; i < N; i++) if (!near[i]) mask[i] = 1;
+    // 8-connected blobs
+    const lab = new Int32Array(N), comps = []; qh = 0;
+    for (let s = 0; s < N; s++) {
+      if (!mask[s] || lab[s]) continue;
+      const id = comps.length + 1; let x0 = W, y0 = H, x1 = -1, y1 = -1, area = 0; qh = 0; qt = 0; q[qt++] = s; lab[s] = id;
+      while (qh < qt) {
+        const i = q[qh++], x = i % W, y = (i / W) | 0; area++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        const l = x > 0, r = x < W - 1;
+        if (y > 0) { const u = i - W; if (l && mask[u - 1] && !lab[u - 1]) { lab[u - 1] = id; q[qt++] = u - 1; } if (mask[u] && !lab[u]) { lab[u] = id; q[qt++] = u; } if (r && mask[u + 1] && !lab[u + 1]) { lab[u + 1] = id; q[qt++] = u + 1; } }
+        if (l && mask[i - 1] && !lab[i - 1]) { lab[i - 1] = id; q[qt++] = i - 1; } if (r && mask[i + 1] && !lab[i + 1]) { lab[i + 1] = id; q[qt++] = i + 1; }
+        if (y < H - 1) { const d = i + W; if (l && mask[d - 1] && !lab[d - 1]) { lab[d - 1] = id; q[qt++] = d - 1; } if (mask[d] && !lab[d]) { lab[d] = id; q[qt++] = d; } if (r && mask[d + 1] && !lab[d + 1]) { lab[d + 1] = id; q[qt++] = d + 1; } }
+      }
+      comps.push({ id, x0, y0, x1: x1 + 1, y1: y1 + 1, area, into: -1 });
+    }
+    const minArea = Math.max(4, N * 0.0015), mainArea = N * minFrac;
+    const live = comps.filter((c) => c.area >= minArea);
+    // a small blob sitting inside a bigger one's box (a reflection island, a visor highlight) belongs to it; the ones outside (text, logo, arrows) are ignored
+    const big = live.filter((c) => c.area >= mainArea), root = new Map(live.map((c) => [c.id, c.id])), rootOf = (id) => { let r = root.get(id); while (r !== undefined && root.get(r) !== r) r = root.get(r); return r; };
+    for (const c of live) { if (c.area >= mainArea) continue; const host = big.find((b) => c.x0 >= b.x0 - 2 && c.x1 <= b.x1 + 2 && c.y0 >= b.y0 - 2 && c.y1 <= b.y1 + 2); if (host) root.set(c.id, host.id); }
+    const groups = big.map((c) => ({ id: c.id, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, area: c.area }));
+    // two big blobs whose boxes sit inside one another (a ring and its centre) are one object
+    const gone = new Set();
+    for (const a of groups) for (const b of groups) if (a !== b && !gone.has(a.id) && !gone.has(b.id) && b.x0 >= a.x0 - 2 && b.x1 <= a.x1 + 2 && b.y0 >= a.y0 - 2 && b.y1 <= a.y1 + 2) { root.set(b.id, a.id); a.area += b.area; gone.add(b.id); }
+    const main = groups.filter((g) => !gone.has(g.id)); if (main.length < 2 || main.length > 12) return null;
+    for (const g of main) for (const k of root.keys()) if (k !== g.id && rootOf(k) === g.id) { const c = comps[k - 1]; g.x0 = Math.min(g.x0, c.x0); g.y0 = Math.min(g.y0, c.y0); g.x1 = Math.max(g.x1, c.x1); g.y1 = Math.max(g.y1, c.y1); }
+    const med = medianOf(main.map((g) => g.area)); if (main.some((g) => g.area < med * 0.35 || g.area > med * 2.8)) return null;
+    // boxes must not sit on top of one another: views are side by side with background between them
+    for (let i = 0; i < main.length; i++) for (let j = i + 1; j < main.length; j++) {
+      const a = main[i], b = main[j], ix = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), iy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      if (ix > 0 && iy > 0 && (ix * iy) / Math.min((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0)) > 0.3) return null;
+    }
+    // rows (blobs whose heights overlap), then left to right
+    const sorted = main.slice().sort((a, b) => a.y0 + a.y1 - (b.y0 + b.y1)), rows = [];
+    for (const g of sorted) {
+      const row = rows.find((r) => Math.min(r.y1, g.y1) - Math.max(r.y0, g.y0) > 0.5 * Math.min(r.y1 - r.y0, g.y1 - g.y0));
+      if (row) { row.items.push(g); row.y0 = Math.min(row.y0, g.y0); row.y1 = Math.max(row.y1, g.y1); } else rows.push({ y0: g.y0, y1: g.y1, items: [g] });
+    }
+    rows.sort((a, b) => a.y0 + a.y1 - (b.y0 + b.y1)); rows.forEach((r) => r.items.sort((a, b) => a.x0 - b.x0));
+    const rootArr = new Int32Array(comps.length + 1); for (const k of root.keys()) rootArr[k] = rootOf(k);
+    const pieces = [];
+    for (const r of rows) for (const g of r.items) {
+      const X0 = Math.max(0, g.x0 * f), Y0 = Math.max(0, g.y0 * f), X1 = Math.min(ow, g.x1 * f), Y1 = Math.min(oh, g.y1 * f), w = X1 - X0, h = Y1 - Y0, alpha = new Uint8Array(w * h); let area = 0;
+      for (let y = 0; y < h; y++) { const sy = Math.min(H - 1, Math.floor((Y0 + y) / f)); for (let x = 0; x < w; x++) { const sx = Math.min(W - 1, Math.floor((X0 + x) / f)), l = lab[sy * W + sx]; if (l && rootArr[l] === g.id) { alpha[y * w + x] = 255; area++; } } }
+      pieces.push({ x: X0, y: Y0, w, h, alpha, area });
+    }
+    return { bg: B.bg.map((v) => Math.round(v)), pieces, rows: rows.length, cols: Math.max(...rows.map((r) => r.items.length)) };
+  }
+  // ---- which view is which
+  function pieceThumb(p, n = 40) { // coverage on an n×n grid over the piece's own box (so pieces of different sizes compare)
+    const t = new Uint8Array(n * n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const x0 = Math.floor((x * p.w) / n), x1 = Math.max(x0 + 1, Math.floor(((x + 1) * p.w) / n)), y0 = Math.floor((y * p.h) / n), y1 = Math.max(y0 + 1, Math.floor(((y + 1) * p.h) / n)); let s = 0, c = 0;
+      for (let yy = y0; yy < y1 && yy < p.h; yy++) for (let xx = x0; xx < x1 && xx < p.w; xx++) { c++; if (p.alpha[yy * p.w + xx] > 127) s++; }
+      t[y * n + x] = c && s * 2 >= c ? 1 : 0;
+    }
+    return t;
+  }
+  function thumbIoU(a, b, n, flip) { let i = 0, u = 0; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const A = a[y * n + x], Bv = flip ? b[y * n + n - 1 - x] : b[y * n + x]; if (A && Bv) i++; if (A || Bv) u++; } return u ? i / u : 0; }
+  /** How left-right symmetric a silhouette is, 0..1 (1 = identical to its mirror). */
+  function symmetryOf(p) { let i = 0, u = 0; for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const A = p.alpha[y * p.w + x] > 127, Bv = p.alpha[y * p.w + p.w - 1 - x] > 127; if (A && Bv) i++; if (A || Bv) u++; } return u ? i / u : 0; }
+  const SYM_HI = 0.88, SIDE_MAX = 0.82, SIDE_BAND = 0.025;
+  function guessViews(pieces) {
+    const n = pieces ? pieces.length : 0, out = []; if (!n) return out;
+    const TN = 40, th = pieces.map((p) => pieceThumb(p, TN)), sym = pieces.map(symmetryOf), hs = pieces.map((p) => p.h).sort((a, b) => a - b), Hm = hs[hs.length >> 1];
+    const match = (i, j) => Math.max(thumbIoU(th[i], th[j], TN, false), thumbIoU(th[i], th[j], TN, true));
+    const hdiff = (i, j) => Math.abs(pieces[i].h / pieces[j].h - 1);
+    const res = pieces.map(() => ({ view: "angle", confidence: 0.3 }));
+    const planBig = pieces.map((p) => n >= 3 && Math.abs(p.h / Hm - 1) > 0.2); // a view of a very different height is a plan view (top/bottom)
+    let symEl = [], plan = [];
+    pieces.forEach((p, i) => { if (sym[i] >= SYM_HI) (planBig[i] ? plan : symEl).push(i); });
+    // front/back = two symmetric silhouettes that are mirror images of each other at the same height; a symmetric piece that does not fit the pair is a top/bottom view
+    let pair = null;
+    if (symEl.length >= 2) {
+      let bestScore = 0;
+      for (let a = 0; a < symEl.length; a++) for (let b = a + 1; b < symEl.length; b++) { const i = symEl[a], j = symEl[b], m = match(i, j), hd = hdiff(i, j); if (m >= 0.85 && hd <= 0.06 && m - hd > bestScore) { bestScore = m - hd; pair = [i, j]; } }
+    }
+    if (pair) { const m = match(pair[0], pair[1]); res[pair[0]] = { view: "front", confidence: Math.min(0.95, sym[pair[0]]) }; res[pair[1]] = { view: "back", mirrorOf: pair[0], confidence: Math.min(0.9, m) }; symEl = symEl.filter((i) => !pair.includes(i)); }
+    else if (symEl.length) { const f = symEl.shift(); res[f] = { view: "front", confidence: Math.min(0.95, sym[f]) }; }
+    const ref = pair ? pair[0] : pieces.findIndex((p, i) => res[i].view === "front");
+    // what is left over and symmetric: plan views when their height does not match the front's, else we are not sure
+    for (const i of symEl) { if (ref >= 0 && hdiff(i, ref) > 0.05) plan.push(i); else res[i] = { view: "angle", confidence: 0.3 }; }
+    plan.sort((a, b) => a - b).forEach((i, k) => { res[i] = { view: k === 0 ? "top" : "bottom", confidence: Math.min(0.9, 0.5 + 4 * Math.abs(ref >= 0 ? pieces[i].h / pieces[ref].h - 1 : 0.1)) * (k ? 0.85 : 1) }; });
+    // straight side views: the least symmetric silhouettes (3/4 views sit between a side and a front)
+    const asym = pieces.map((p, i) => i).filter((i) => sym[i] < SYM_HI && !planBig[i]), lo = asym.length ? Math.min(...asym.map((i) => sym[i])) : 1;
+    const sides = asym.filter((i) => sym[i] <= lo + SIDE_BAND && sym[i] <= SIDE_MAX);
+    if (sides.length) {
+      const s = sides[0], others = asym.filter((i) => !sides.includes(i)), gap = others.length ? Math.min(...others.map((i) => sym[i])) - sym[s] : 0.1;
+      const conf = Math.min(0.9, 0.5 + 2 * (SIDE_MAX - sym[s]) + Math.min(gap, 0.1));
+      res[s] = { view: "right", confidence: conf };
+      if (sides.length > 1) { const o = sides[1], m = thumbIoU(th[s], th[o], TN, true); res[o] = m >= 0.8 ? { view: "left", mirrorOf: s, confidence: Math.min(0.9, m) } : { view: "left", confidence: 0.4 }; }
+      for (const o of sides.slice(2)) res[o] = { view: "angle", confidence: 0.3 };
+    }
+    pieces.forEach((p, i) => { res[i].symmetry = Math.round(sym[i] * 1000) / 1000; });
+    res.hull = hullViews(pieces, res);
+    return res;
+  }
+  /** The best set of straight-on pieces for silhouette carving: { front, side, top } (piece indexes or null). Fewer views beat a wrong one. */
+  function hullViews(pieces, guesses) {
+    const g = guesses || guessViews(pieces), best = (names) => { let k = null; g.forEach((v, i) => { if (names.includes(v.view) && v.confidence >= 0.5 && (k === null || v.confidence > g[k].confidence)) k = i; }); return k; };
+    let front = best(["front"]); if (front === null) front = best(["back"]);
+    let side = best(["right", "left"]), top = best(["top", "bottom"]);
+    const P = pieces;
+    // a side view must be as tall as the front (same object, same scale), the top as wide as the front; else drop it rather than carve wrongly
+    if (front !== null && side !== null && Math.abs(P[side].h / P[front].h - 1) > 0.15) side = null;
+    if (front !== null && top !== null && Math.abs(P[top].w / P[front].w - 1) > 0.25) top = null;
+    if (side !== null && top !== null && Math.abs(P[top].h / P[side].w - 1) > 0.3) top = null;
+    if (front === null) { side = null; top = null; }
+    return { front, side, top };
+  }
+
+  const api = { OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, hullField, fitSection, taubin, splitSheet, guessViews, hullViews, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SyokMesh3DCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

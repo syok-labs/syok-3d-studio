@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syok 3D Studio - edit 3D models in your browser</title>
+<meta name="description" content="Open GLB, glTF, OBJ, STL or PLY files, edit with words, cut and join shapes, run a print check and export. Opening and editing run in your browser.">
+<link rel="canonical" href="https://syok-ai.com/syok-3d-studio" />
+<meta name="robots" content="index,follow" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Syok AI" />
+<meta property="og:title" content="Syok 3D Studio - edit 3D models in your browser">
+<meta property="og:description" content="Open GLB, glTF, OBJ, STL or PLY files, edit with words, cut and join shapes, run a print check and export. Opening and editing run in your browser.">
+<meta property="og:url" content="https://syok-ai.com/syok-3d-studio" />
+<meta property="og:image" content="https://syok-ai.com/icons/apple-touch-icon.png" />
+<meta name="twitter:card" content="summary" />
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<meta name="theme-color" content="#3d3d3d">
+<meta name="color-scheme" content="dark">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"}}</script>
+<script>try{if(localStorage.getItem("syok3d.splash")==="off")document.documentElement.setAttribute("data-splash","off")}catch(e){}</script>
+<link rel="stylesheet" href="/app/mesh3d-blender.css">
+<link rel="stylesheet" href="/syok-3d-studio/studio.css">
+</head>
+<body>
+<a class="skip" href="#m3Root">Skip to the 3D Studio</a>
+<main id="sheet-mesh" class="open" aria-label="Syok 3D Studio"><div id="m3Root"><p class="boot" id="boot">Loading 3D Studio…</p></div></main>
+
+<div id="splash" class="spl" role="dialog" aria-modal="true" aria-labelledby="splTitle">
+<div class="spl-card">
+<div class="spl-art">
+<svg viewBox="0 0 360 230" aria-hidden="true" focusable="false"><g class="gr"><path d="M20 175L180 225L340 175"/><path d="M60 160L180 205L300 160"/><path d="M100 146L180 182L260 146"/><path d="M20 175L130 122M60 190L150 130M100 205L170 138M140 218L190 143M180 225L210 148M220 218L230 143M260 205L250 138M300 190L270 130M340 175L290 122"/></g>
+<g><path class="f-l" d="M96 98L180 140V214L96 172Z"/><path class="f-r" d="M264 98L180 140V214L264 172Z"/><path class="f-t" d="M180 56L264 98L180 140L96 98Z"/>
+<ellipse class="hole" cx="180" cy="98" rx="30" ry="15"/><path class="hole-w" d="M150 98V112A30 15 0 0 0 210 112V98A30 15 0 0 1 150 98Z"/>
+<path class="wire" d="M96 98L180 56L264 98M180 140V214M96 172L180 214L264 172"/></g>
+<g class="mark"><path d="M286 52l22 12v24l-22 12-22-12V64z"/><path d="M286 52l22 12-22 12-22-12M286 76v24"/></g>
+<circle class="dot" cx="64" cy="72" r="3"/><circle class="dot" cx="52" cy="92" r="2"/></svg>
+<div class="spl-brand"><h1 id="splTitle">Syok 3D Studio</h1><p>Free and open source (MIT) · runs in your browser</p></div>
+</div>
+<div class="spl-body">
+<div class="spl-cols">
+<div class="spl-col"><h2>New file</h2>
+<ul class="spl-list"><li><button type="button" class="spl-act" id="splNew" disabled>New project</button></li><li><button type="button" class="spl-act" id="splOpen" disabled>Open a file…</button></li><li><button type="button" class="spl-act" id="splPhotos" disabled>From photos or a character sheet…</button></li></ul>
+<p class="spl-note" id="splLoad">Getting the editor ready…</p></div>
+<div class="spl-col" id="splRecent" hidden><h2>Recent shared models</h2><ul class="spl-list" id="splRecentList"></ul></div>
+<div class="spl-col"><h2>Links</h2>
+<ul class="spl-list"><li><a href="https://github.com/syok-labs/syok-3d-studio" target="_blank" rel="noopener">Source code on GitHub</a></li><li><a href="https://github.com/syok-labs/syok-3d-studio/issues/new" target="_blank" rel="noopener">Report a problem</a></li><li><button type="button" class="spl-link" id="splKeys">Shortcuts</button></li><li><a href="/">Syok AI home</a></li></ul></div>
+</div>
+<section class="spl-about" aria-labelledby="splAbout"><h2 id="splAbout">What is Syok 3D Studio?</h2>
+<p>A free and open source 3D editor in the browser. Open a model, tell it what to change in plain words or use the tools, check it for 3D printing and export it. Opening, editing, cutting and exporting run in your browser, so there is nothing to install. The code is MIT licensed.</p>
+<ul class="spl-feat">
+<li><b>Open the files you have.</b> GLB, glTF, OBJ, STL and PLY files open in the browser.</li>
+<li><b>Edit with words.</b> You type what you want, the AI picks the steps and code does the geometry, and each step can be undone. Only your sentence and a description of the model are sent to the AI.</li>
+<li><b>Your own AI keys.</b> Editing with words, Tripo, TRELLIS, Tencent Hunyuan 3D and Astra use the AI keys you connected. You pay your AI providers directly, at their prices.</li>
+<li><b>Round, square and ball holes.</b> Add holes to a model in round, square or ball shape.</li>
+<li><b>Join, cut or keep the overlap.</b> Combine two shapes by joining them, cutting one out of the other, or keeping only the overlap. The open-source Manifold engine makes the cut and the result is checked to be one closed solid.</li>
+<li><b>Hollow with a wall thickness.</b> Hollow a model and choose the wall thickness yourself. Sizes are in exact millimetres.</li>
+<li><b>10 ready-made shapes.</b> A rounded box, gear, nut, bolt, tube, torus, pyramid, star, stairs and 3D text.</li>
+<li><b>Print check.</b> It finds gaps, inside-out parts, parts bigger than the printer bed and floating parts.</li>
+<li><b>Sculpt, measure, split, animate.</b> Sculpt the surface, measure the model, split it into pieces or animate it.</li>
+<li><b>Model from photos.</b> Make a model from up to 6 photos on your device, or with TRELLIS, Tripo or Tencent Hunyuan 3D.</li>
+<li><b>Ask Astra for several parts.</b> Astra plans and assembles models made of several parts, using your own OpenAI key.</li>
+<li><b>Export in the format you need.</b> Export GLB, STL, 3MF, OBJ or PLY, a one-file interactive web page, a Blender script, screenshots or a turntable video.</li>
+<li><b>Work as a team.</b> Share a model with your team: the file is uploaded once, and later versions are saved as the list of edits.</li>
+</ul></section>
+</div>
+<div class="spl-foot"><label><input type="checkbox" id="splOff"> Don't show again</label><button type="button" class="spl-go" id="splGo">Start</button></div>
+</div>
+</div>
+
+<div id="keys" class="spl spl-small" role="dialog" aria-modal="true" aria-labelledby="keysTitle" hidden>
+<div class="spl-card spl-narrow"><div class="spl-body"><h2 id="keysTitle">Shortcuts</h2>
+<ul class="spl-keys"><li><kbd>Ctrl</kbd>+<kbd>Z</kbd><span>Undo (Cmd+Z on a Mac)</span></li><li><kbd>Ctrl</kbd>+<kbd>Y</kbd><span>Redo (Cmd+Y on a Mac)</span></li><li><kbd>Esc</kbd><span>Close a menu, stop the Measure or Sculpt tool, or deselect the part</span></li><li><span class="k">Click</span><span>Select the part under the pointer</span></li><li><span class="k">Drag</span><span>Rotate the view</span></li><li><span class="k">Right-drag</span><span>Pan the view</span></li><li><span class="k">Wheel</span><span>Zoom</span></li><li><span class="k">Arrow keys</span><span>Move between parts in the Outliner and between steps in the Timeline; on a border between areas they resize it</span></li></ul>
+</div>
+<div class="spl-foot"><span></span><button type="button" class="spl-go" id="keysClose">Close</button></div></div>
+</div>
+
+<noscript><p class="noscript">Syok 3D Studio needs JavaScript to run in your browser.</p></noscript>
+<script>window.SyokMesh3DOptions={layout:"blender"};</script>
+<script src="/app/mesh3d-core.js"></script>
+<script src="/app/mesh3d-blender.js"></script>
+<script src="/syok-3d-studio/bridge.js"></script>
+<script src="/app/mesh3d.js"></script>
+<script src="/syok-3d-studio/studio.js"></script>
+</body>
+</html>

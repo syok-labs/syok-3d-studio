@@ -151,6 +151,186 @@ t("visual hull: six silhouettes of a box give a box of the right size; a round f
   assert.strictEqual(cornerHits, 0, "corners were carved away");
   assert.deepStrictEqual(C.maskBox(circ, W, H).w, 60);
 });
+// ---- character / turnaround sheets: one picture with several views → recognise, split, tell the views apart (synthetic pictures; no files)
+{
+  const mkImg = (w, h, bg, grad) => { const data = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, g = grad ? Math.round(grad * (x / w - 0.5) * 2) : 0; data[i] = bg[0] + g; data[i + 1] = bg[1] + g; data[i + 2] = bg[2] + g; data[i + 3] = 255; } return { w, h, data }; };
+  const paint = (img, inside, col, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (inside(x, y)) { const i = (y * img.w + x) * 4; img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; } };
+  const ell = (cx, cy, rx, ry) => (x, y) => ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1;
+  const any = (...fs) => (x, y) => fs.some((f) => f(x, y));
+  // shapes drawn inside a box (bx,by,bw,bh): "front" = symmetric egg, "side" = egg with a nose to the right and a flat back, "three" = a mildly lopsided egg, "top" = wide oval
+  const shapes = {
+    front: (bx, by) => ({ f: ell(bx + 45, by + 60, 45, 60), box: [bx, by, 90, 120] }),
+    three: (bx, by) => ({ f: any(ell(bx + 42, by + 60, 40, 60), ell(bx + 68, by + 72, 20, 22)), box: [bx + 2, by, 86, 120] }),
+    side: (bx, by) => ({ f: any(ell(bx + 30, by + 60, 30, 60), ell(bx + 66, by + 80, 22, 18)), box: [bx, by, 88, 120] }),
+    sideR: (bx, by) => { const s = shapes.side(bx, by); return { f: (x, y) => s.f(2 * bx + 87 - x, y), box: s.box }; },
+    top: (bx, by) => ({ f: ell(bx + 50, by + 40, 50, 40), box: [bx, by, 100, 80] }),
+  };
+  const sheetOf = (w, h, bg, layout, col = [40, 40, 44], grad = 0) => { // layout = [[name, x, y], ...]
+    const img = mkImg(w, h, bg, grad), want = [];
+    for (const [nm, x, y] of layout) { const s = shapes[nm](x, y); paint(img, s.f, col, x - 3, y - 3, x + 110, y + 130); want.push(s.box); }
+    return { img, want };
+  };
+  const boxOk = (p, b, tol = 2) => Math.abs(p.x - b[0]) <= tol && Math.abs(p.y - b[1]) <= tol && Math.abs(p.w - b[2]) <= tol && Math.abs(p.h - b[3]) <= tol;
+  const rowLayout = [["front", 20, 40], ["three", 150, 40], ["side", 280, 40], ["front", 410, 40], ["sideR", 540, 40], ["top", 670, 40]];
+  const checkRow = (bg, grad) => {
+    const { img, want } = sheetOf(800, 200, bg, rowLayout, [40, 40, 44], grad), r = C.splitSheet(img);
+    assert.ok(r, "recognised as a sheet"); assert.strictEqual(r.pieces.length, 6); assert.strictEqual(r.rows, 1); assert.strictEqual(r.cols, 6);
+    r.pieces.forEach((p, i) => { assert.ok(boxOk(p, want[i]), `piece ${i} box ${[p.x, p.y, p.w, p.h]} vs ${want[i]}`); assert.strictEqual(p.alpha.length, p.w * p.h); assert.ok(p.area > 0 && p.area <= p.w * p.h); });
+    return r;
+  };
+
+  t("a 1×6 row sheet on light grey is recognised and split into six boxes in reading order", () => {
+    const r = checkRow([214, 216, 221]); assert.ok(r.bg.every((v, k) => Math.abs(v - [214, 216, 221][k]) <= 2), "background found " + r.bg);
+    assert.ok(r.pieces[0].alpha[Math.floor(r.pieces[0].h / 2) * r.pieces[0].w + (r.pieces[0].w >> 1)] === 255 && r.pieces[0].alpha[0] === 0, "alpha is 255 on the object, 0 at the box corner");
+  });
+  t("guessViews: the symmetric egg is the front, the lopsided straight one the side, the odd wide oval the top; back/left are mirrors", () => {
+    const r = C.splitSheet(sheetOf(800, 200, [214, 216, 221], rowLayout).img), g = C.guessViews(r.pieces);
+    assert.strictEqual(g.length, 6); g.forEach((x) => assert.ok(["front", "back", "left", "right", "top", "bottom", "angle"].includes(x.view) && x.confidence >= 0 && x.confidence <= 1));
+    assert.strictEqual(g[0].view, "front"); assert.strictEqual(g[3].view, "back"); assert.strictEqual(g[3].mirrorOf, 0);
+    assert.strictEqual(g[1].view, "angle", "a 3/4 view is not usable as a straight-on silhouette");
+    assert.ok(g[2].view === "right" || g[2].view === "left"); assert.ok(g[4].view === "right" || g[4].view === "left"); assert.strictEqual(g[4].mirrorOf, 2);
+    assert.strictEqual(g[5].view, "top");
+    assert.deepStrictEqual(C.hullViews(r.pieces, g), { front: 0, side: g.hull.side, top: 5 }); assert.ok([2, 4].includes(g.hull.side), "the side is one of the two straight sides");
+    assert.deepStrictEqual(g.hull, { front: 0, side: g.hull.side, top: 5 });
+  });
+  t("a 2×3 grid on white and a coloured background both split in reading order", () => {
+    const grid = [["front", 20, 20], ["three", 150, 20], ["side", 280, 20], ["front", 20, 190], ["side", 150, 190], ["top", 280, 190]];
+    for (const bg of [[255, 255, 255], [30, 120, 110]]) {
+      const { img, want } = sheetOf(420, 340, bg, grid, bg[0] > 200 ? [30, 30, 35] : [240, 220, 120]), r = C.splitSheet(img);
+      assert.ok(r, "sheet found on " + bg); assert.strictEqual(r.pieces.length, 6); assert.strictEqual(r.rows, 2); assert.strictEqual(r.cols, 3);
+      r.pieces.forEach((p, i) => assert.ok(boxOk(p, want[i]), `grid piece ${i} ${[p.x, p.y, p.w, p.h]} vs ${want[i]}`));
+    }
+  });
+  t("two rows with different counts (3 + 2) still work; and a gradient studio background", () => {
+    const { img, want } = sheetOf(420, 340, [225, 225, 228], [["front", 20, 20], ["side", 150, 20], ["top", 280, 20], ["front", 60, 190], ["side", 230, 190]]), r = C.splitSheet(img);
+    assert.strictEqual(r.pieces.length, 5); assert.strictEqual(r.rows, 2); assert.strictEqual(r.cols, 3); r.pieces.forEach((p, i) => assert.ok(boxOk(p, want[i])));
+    const gr = checkRow([200, 205, 210], 36); assert.strictEqual(gr.pieces.length, 6);
+  });
+  t("tiny extras (a text-like strip, a logo dot, a shadow smudge) are ignored; they are not counted as views", () => {
+    const { img, want } = sheetOf(800, 240, [214, 216, 221], rowLayout);
+    for (let k = 0; k < 40; k++) paint(img, () => true, [60, 60, 60], 40 + k * 9, 190 + (k % 3), 40 + k * 9 + 5, 190 + (k % 3) + 6); // "text"
+    paint(img, ell(770, 20, 6, 6), [60, 60, 60], 760, 10, 780, 30);
+    const r = C.splitSheet(img); assert.ok(r); assert.strictEqual(r.pieces.length, 6); r.pieces.forEach((p, i) => assert.ok(boxOk(p, want[i])));
+  });
+  t("one object alone is not a sheet; neither is one object with small detached bits and a shadow", () => {
+    const one = mkImg(300, 300, [214, 216, 221]); paint(one, ell(150, 150, 90, 110), [40, 40, 44], 40, 30, 260, 270);
+    assert.strictEqual(C.splitSheet(one), null);
+    paint(one, ell(150, 285, 60, 6), [190, 192, 198], 80, 275, 220, 295); for (let k = 0; k < 5; k++) paint(one, () => true, [50, 50, 50], 8 + k * 12, 8, 14 + k * 12, 16);
+    assert.strictEqual(C.splitSheet(one), null);
+    assert.strictEqual(C.splitSheet({ w: 5, h: 5, data: new Uint8ClampedArray(100) }), null); assert.strictEqual(C.splitSheet(null), null);
+  });
+  t("a busy, noisy background (a real photo) is refused", () => {
+    let seed = 12345; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const img = mkImg(400, 250, [128, 128, 128]); for (let i = 0; i < img.w * img.h; i++) { const k = i * 4; img.data[k] = rnd() * 255; img.data[k + 1] = rnd() * 255; img.data[k + 2] = rnd() * 255; }
+    paint(img, ell(100, 125, 50, 70), [10, 10, 10], 40, 40, 160, 210); paint(img, ell(300, 125, 50, 70), [10, 10, 10], 240, 40, 360, 210);
+    assert.strictEqual(C.splitSheet(img), null);
+    const soft = mkImg(400, 250, [128, 128, 128]); for (let y = 0; y < 250; y++) for (let x = 0; x < 400; x++) { const k = (y * 400 + x) * 4, v = 128 + 90 * Math.sin(x / 9) * Math.cos(y / 7); soft.data[k] = soft.data[k + 1] = soft.data[k + 2] = v; }
+    assert.strictEqual(C.splitSheet(soft), null, "a wavy photo-like border is not a studio background");
+  });
+  t("two touching-but-separate objects with a 3 px gap are two pieces", () => {
+    const img = mkImg(300, 200, [214, 216, 221]); paint(img, () => true, [40, 40, 44], 40, 50, 148, 150); paint(img, () => true, [40, 40, 44], 151, 50, 260, 150);
+    const r = C.splitSheet(img); assert.ok(r); assert.strictEqual(r.pieces.length, 2);
+    assert.ok(boxOk(r.pieces[0], [40, 50, 108, 100]) && boxOk(r.pieces[1], [151, 50, 109, 100]), JSON.stringify(r.pieces.map((p) => [p.x, p.y, p.w, p.h])));
+  });
+  t("one object with an internal reflection gap (a clear visor) stays one piece and the gap counts as object", () => {
+    const img = mkImg(400, 200, [214, 216, 221]); paint(img, ell(110, 100, 70, 80), [40, 40, 44], 30, 10, 190, 190); paint(img, ell(300, 100, 70, 80), [40, 40, 44], 220, 10, 380, 190);
+    paint(img, (x, y) => x > 70 && x < 150 && y > 70 && y < 78, [214, 216, 221], 60, 60, 160, 90); // a thin bg-coloured stripe inside the first object
+    paint(img, (x, y) => x > 60 && x < 160 && y > 120 && y < 130 && x % 7 !== 0, [214, 216, 221], 60, 110, 160, 140); // a broken gap with leaks of 1 px
+    const r = C.splitSheet(img); assert.ok(r); assert.strictEqual(r.pieces.length, 2);
+    const p = r.pieces[0]; assert.strictEqual(p.alpha[(75 - p.y) * p.w + (110 - p.x)], 255, "the stripe is filled in");
+    assert.ok(r.pieces[0].area > 0.85 * Math.PI * 70 * 80, "area counts the filled gap");
+  });
+  t("sheets work on plain Arrays and Uint8Arrays too, and the pieces' alpha is a Uint8Array", () => {
+    const { img } = sheetOf(800, 200, [214, 216, 221], rowLayout);
+    for (const data of [Array.from(img.data), new Uint8Array(img.data)]) { const r = C.splitSheet({ w: img.w, h: img.h, data }); assert.strictEqual(r.pieces.length, 6); assert.ok(r.pieces[0].alpha instanceof Uint8Array); }
+  });
+  t("a big 1344×756 sheet is split and its views guessed in under 150 ms (boxes stay in the original pixels)", () => {
+    const lay = [["front", 30, 300], ["three", 250, 300], ["side", 470, 300], ["front", 690, 300], ["sideR", 910, 300], ["top", 1130, 300]];
+    const img = mkImg(1344, 756, [212, 215, 220]), want = []; const big = (nm, x, y) => { const s = shapes[nm](0, 0); paint(img, (X, Y) => s.f((X - x) / 1.8, (Y - y) / 1.8), [40, 40, 44], x - 5, y - 5, x + 200, y + 230); want.push([x + s.box[0] * 1.8, y + s.box[1] * 1.8, s.box[2] * 1.8, s.box[3] * 1.8]); };
+    lay.forEach(([nm, x, y]) => big(nm, x, y - 100));
+    const times = []; let r, g; for (let k = 0; k < 4; k++) { const t0 = process.hrtime.bigint(); r = C.splitSheet(img); g = C.guessViews(r.pieces); times.push(Number(process.hrtime.bigint() - t0) / 1e6); }
+    assert.strictEqual(r.pieces.length, 6); r.pieces.forEach((p, i) => assert.ok(boxOk(p, want[i], 3), `big piece ${i} ${[p.x, p.y, p.w, p.h]} vs ${want[i]}`));
+    assert.strictEqual(g[0].view, "front"); assert.strictEqual(g.hull.front, 0); assert.strictEqual(g.hull.top, 5);
+    assert.ok(Math.min(...times) < 150, "took " + times.map((x) => x.toFixed(0)) + " ms");
+  });
+  t("hullViews prefers fewer views to a wrong one: a side view of the wrong height or only 3/4 views give no side", () => {
+    const r = C.splitSheet(sheetOf(800, 200, [214, 216, 221], [["front", 20, 40], ["three", 150, 40], ["three", 280, 40]]).img), g = C.guessViews(r.pieces);
+    assert.deepStrictEqual(g.hull, { front: 0, side: null, top: null });
+    assert.deepStrictEqual(C.hullViews([], []), { front: null, side: null, top: null });
+    const fake = (w, h) => ({ w, h, alpha: new Uint8Array(w * h).fill(255), area: w * h });
+    assert.strictEqual(C.hullViews([fake(90, 120), fake(86, 200)], [{ view: "front", confidence: 0.9 }, { view: "right", confidence: 0.9 }]).side, null, "a side that is far taller than the front is dropped");
+  });
+}
+
+
+// ---- Taubin smoothing and the carve's skin
+{
+  const vertexNormalDev = (g, centre) => { // mean angle (degrees) between each vertex's face-normal average and the true radial direction of a sphere
+    const nrm = new Float64Array(g.pos.length);
+    for (let t = 0; t < g.idx.length; t += 3) { const a = g.idx[t] * 3, b = g.idx[t + 1] * 3, c = g.idx[t + 2] * 3, ux = g.pos[b] - g.pos[a], uy = g.pos[b + 1] - g.pos[a + 1], uz = g.pos[b + 2] - g.pos[a + 2], vx = g.pos[c] - g.pos[a], vy = g.pos[c + 1] - g.pos[a + 1], vz = g.pos[c + 2] - g.pos[a + 2], n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; for (const i of [a, b, c]) { nrm[i] += n[0]; nrm[i + 1] += n[1]; nrm[i + 2] += n[2]; } }
+    let sum = 0, cnt = 0; for (let i = 0; i < g.pos.length; i += 3) { const nl = Math.hypot(nrm[i], nrm[i + 1], nrm[i + 2]); const r = [g.pos[i] - centre, g.pos[i + 1] - centre, g.pos[i + 2] - centre], rl = Math.hypot(...r); if (!nl || !rl) continue; sum += Math.acos(Math.min(1, Math.abs(nrm[i] * r[0] + nrm[i + 1] * r[1] + nrm[i + 2] * r[2]) / (nl * rl))); cnt++; } return sum / cnt * 180 / Math.PI; };
+  const volume = (g) => { let v = 0; for (let t = 0; t < g.idx.length; t += 3) { const a = g.idx[t] * 3, b = g.idx[t + 1] * 3, c = g.idx[t + 2] * 3; v += (g.pos[a] * (g.pos[b + 1] * g.pos[c + 2] - g.pos[b + 2] * g.pos[c + 1]) - g.pos[a + 1] * (g.pos[b] * g.pos[c + 2] - g.pos[b + 2] * g.pos[c]) + g.pos[a + 2] * (g.pos[b] * g.pos[c + 1] - g.pos[b + 1] * g.pos[c])) / 6; } return Math.abs(v); };
+  // the raw staircase: the boundary faces between filled and empty voxels of a sphere (shared corner points), two triangles per face
+  const sphere = () => { const N = 40, c = N / 2, R = 15, inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < N && y < N && z < N && (x + .5 - c) ** 2 + (y + .5 - c) ** 2 + (z + .5 - c) ** 2 <= R * R;
+    const ids = new Map(), pos = [], idx = [], vid = (x, y, z) => { const k = x + 100 * (y + 100 * z); if (!ids.has(k)) { ids.set(k, pos.length / 3); pos.push(x, y, z); } return ids.get(k); };
+    const face = (a, b, cc, d, flip) => { const A = vid(...a), B = vid(...b), Cc = vid(...cc), D = vid(...d); if (flip) idx.push(A, Cc, B, A, D, Cc); else idx.push(A, B, Cc, A, Cc, D); };
+    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { if (!inside(x, y, z)) continue;
+      if (!inside(x + 1, y, z)) face([x + 1, y, z], [x + 1, y + 1, z], [x + 1, y + 1, z + 1], [x + 1, y, z + 1], false); if (!inside(x - 1, y, z)) face([x, y, z], [x, y + 1, z], [x, y + 1, z + 1], [x, y, z + 1], true);
+      if (!inside(x, y + 1, z)) face([x, y + 1, z], [x + 1, y + 1, z], [x + 1, y + 1, z + 1], [x, y + 1, z + 1], true); if (!inside(x, y - 1, z)) face([x, y, z], [x + 1, y, z], [x + 1, y, z + 1], [x, y, z + 1], false);
+      if (!inside(x, y, z + 1)) face([x, y, z + 1], [x + 1, y, z + 1], [x + 1, y + 1, z + 1], [x, y + 1, z + 1], false); if (!inside(x, y, z - 1)) face([x, y, z], [x + 1, y, z], [x + 1, y + 1, z], [x, y + 1, z], true); }
+    return { g: { pos: new Float32Array(pos), idx: new Uint32Array(idx) }, c }; };
+  t("taubin: a voxelised sphere's staircase surface — its normals get at least twice as close to the true sphere's, and its volume stays within 2%", () => {
+    const { g, c } = sphere(), v0 = volume(g), d0 = vertexNormalDev(g, c); C.taubin(g); const d1 = vertexNormalDev(g, c), v1 = volume(g);
+    assert.ok(d1 <= d0 / 2, `normal deviation ${d0.toFixed(2)}° → ${d1.toFixed(2)}° (must at least halve)`); assert.ok(Math.abs(v1 / v0 - 1) < 0.02, "volume " + v0.toFixed(0) + " → " + v1.toFixed(0));
+    const g2 = sphere().g; C.taubin(g2, 0); assert.ok(Math.abs(vertexNormalDev(g2, c) - d0) < 1e-6, "0 rounds changes nothing");
+  });
+  t("the carve's skin is closed (no open edges) even where the object touches the edge of its box, and sub-voxel accurate: an ellipse silhouette gives an ellipse", () => {
+    const W = 120, H = 160, a = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) a[y * W + x] = ((x + .5 - W / 2) / (W / 2)) ** 2 + ((y + .5 - H / 2) / (H / 2)) ** 2 <= 1 ? 255 : 0;
+    const m = C.visualHull([{ view: "front", w: W, h: H, alpha: a }, { view: "left", w: W, h: H, alpha: a }], { x: 60, y: 80, z: 60 }, 64), p = m.parts[0], edges = new Map();
+    for (let tt = 0; tt < p.idx.length; tt += 3) for (let k = 0; k < 3; k++) { const e = p.idx[tt + k], f = p.idx[tt + (k + 1) % 3], key = Math.min(e, f) * 1e6 + Math.max(e, f); edges.set(key, (edges.get(key) || 0) + 1); }
+    assert.strictEqual([...edges.values()].filter((v) => v !== 2).length, 0, "every edge belongs to exactly two triangles");
+    const b = C.modelBox(m); near(b.size[0], 60, 1.2); near(b.size[1], 80, 1.2); near(b.size[2], 60, 1.2);
+  });
+}
+
+{
+  const dihedral = (p) => { const nt = p.idx.length / 3, N = new Float64Array(nt * 3), edge = new Map(); let sum = 0, cnt = 0;
+    for (let t = 0; t < nt; t++) { const a = p.idx[3 * t] * 3, b = p.idx[3 * t + 1] * 3, c = p.idx[3 * t + 2] * 3, ux = p.pos[b] - p.pos[a], uy = p.pos[b + 1] - p.pos[a + 1], uz = p.pos[b + 2] - p.pos[a + 2], vx = p.pos[c] - p.pos[a], vy = p.pos[c + 1] - p.pos[a + 1], vz = p.pos[c + 2] - p.pos[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1; N[3 * t] = nx / l; N[3 * t + 1] = ny / l; N[3 * t + 2] = nz / l; }
+    for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const a = p.idx[3 * t + k], b = p.idx[3 * t + (k + 1) % 3], key = Math.min(a, b) * 1e6 + Math.max(a, b); if (edge.has(key)) { const o = edge.get(key); sum += Math.acos(Math.min(1, Math.max(-1, N[3 * t] * N[3 * o] + N[3 * t + 1] * N[3 * o + 1] + N[3 * t + 2] * N[3 * o + 2]))); cnt++; } else edge.set(key, t); } return sum / cnt * 180 / Math.PI; };
+  t("a noisy silhouette edge (±2 px jitter, like JPEG noise) is ironed out before carving: the carve is clearly smoother than from the raw mask, and keeps the outline", () => {
+    const W = 200, H = 280, a = new Uint8Array(W * H); let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296, jit = Array.from({ length: 720 }, () => (rnd() * 2 - 1) * 2);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const dx = (x + .5 - W / 2) / (W / 2 - 3), dy = (y + .5 - H / 2) / (H / 2 - 3), r = Math.hypot(dx, dy), ang = Math.floor((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI) * 720) % 720; a[y * W + x] = r <= 1 + jit[ang] / 100 ? 255 : 0; }
+    const mk = (soft) => C.visualHull([{ view: "front", w: W, h: H, alpha: a, soft }, { view: "left", w: W, h: H, alpha: a, soft }], { x: 70, y: 100, z: 70 }, 96).parts[0];
+    const rawD = dihedral(mk(false)), softD = dihedral(mk(undefined));
+    assert.ok(softD < rawD * 0.75, `mean angle between neighbouring faces ${rawD.toFixed(2)}° (raw mask) → ${softD.toFixed(2)}° (smoothed mask) must drop clearly`);
+    const sb = C.modelBox({ parts: [mk(undefined)] }), rb = C.modelBox({ parts: [mk(false)] }); for (let k = 0; k < 3; k++) near(sb.size[k], rb.size[k], 2, "size axis " + k);
+  });
+}
+
+{
+  const vol = (m) => { const g = m.parts[0]; let v = 0; for (let t = 0; t < g.idx.length; t += 3) { const a = g.idx[t] * 3, b = g.idx[t + 1] * 3, c = g.idx[t + 2] * 3; v += (g.pos[a] * (g.pos[b + 1] * g.pos[c + 2] - g.pos[b + 2] * g.pos[c + 1]) - g.pos[a + 1] * (g.pos[b] * g.pos[c + 2] - g.pos[b + 2] * g.pos[c]) + g.pos[a + 2] * (g.pos[b] * g.pos[c + 1] - g.pos[b + 1] * g.pos[c])) / 6; } return Math.abs(v); };
+  const mask = (w, h, inside) => { const a = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a[y * w + x] = inside((x + .5) / w * 2 - 1, (y + .5) / h * 2 - 1) ? 255 : 0; return { w, h, alpha: a }; };
+  const circle = mask(200, 200, (x, y) => x * x + y * y <= 1), square = mask(200, 200, () => true), wide = mask(283, 200, () => true);
+  const set = (m) => ["front", "left", "top"].map((view) => ({ view, ...m }));
+  // silhouette of the carved model seen from 45°, compared with the 45° picture (same height, mirror-tolerant): the number the section fit also maximises
+  const sil45 = (m, ang) => { const g = m.parts[0], W = 100, H = 100; let best = 0; for (const A of [Math.PI / 4, -Math.PI / 4]) { const c = Math.cos(A), sn = Math.sin(A), grid = new Uint8Array(W * H); let hmax = 0, ymax = 0; for (let i = 0; i < g.pos.length; i += 3) { hmax = Math.max(hmax, Math.abs(g.pos[i] * c - g.pos[i + 2] * sn)); ymax = Math.max(ymax, g.pos[i + 1]); }
+    const half = Math.max(hmax, ang.w / ang.h * ymax / 2) * 1.05;
+    for (let t = 0; t < g.idx.length; t += 3) { const P = [0, 1, 2].map((k) => { const i = g.idx[t + k] * 3; return [((g.pos[i] * c - g.pos[i + 2] * sn) + half) / (2 * half) * W, (1 - g.pos[i + 1] / ymax) * H]; }); const x0 = Math.max(0, Math.floor(Math.min(...P.map((q) => q[0])))), x1 = Math.min(W - 1, Math.ceil(Math.max(...P.map((q) => q[0])))), y0 = Math.max(0, Math.floor(Math.min(...P.map((q) => q[1])))), y1 = Math.min(H - 1, Math.ceil(Math.max(...P.map((q) => q[1]))));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const [a, b, cc] = P, d = (b[1] - cc[1]) * (a[0] - cc[0]) + (cc[0] - b[0]) * (a[1] - cc[1]); if (Math.abs(d) < 1e-9) continue; const l1 = ((b[1] - cc[1]) * (x + .5 - cc[0]) + (cc[0] - b[0]) * (y + .5 - cc[1])) / d, l2 = ((cc[1] - a[1]) * (x + .5 - cc[0]) + (a[0] - cc[0]) * (y + .5 - cc[1])) / d; if (l1 >= -.001 && l2 >= -.001 && 1 - l1 - l2 >= -.001) grid[y * W + x] = 1; } }
+    let I = 0, U = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const hh = (x + .5) / W * 2 - 1, px = Math.floor((hh * half) / (ang.w / ang.h * ymax / 2) * 0.5 * ang.w + ang.w / 2), py = Math.floor((y + .5) / H * ang.h), on = px >= 0 && px < ang.w && py >= 0 && py < ang.h && ang.alpha[py * ang.w + px] > 127; if (on && grid[y * W + x]) I++; if (on || grid[y * W + x]) U++; } best = Math.max(best, I / U); } return best; };
+  t("round sections: a SPHERE sheet (front, side, top and a 45° view all circles) carves a sphere — volume within 6% and the 45° outline matches; the plain three-view carve does not", () => {
+    const r = 20, size = { x: 2 * r, y: 2 * r, z: 2 * r }, V = 4 / 3 * Math.PI * r ** 3;
+    const fit = C.fitSection(set(circle), size, [circle]); assert.ok(fit.n <= 2.5, "the 45° circle asks for round sections, n = " + fit.n);
+    const plain = C.visualHull(set(circle), size, 96), round = C.visualHull(set(circle), size, 96, { section: fit.n });
+    assert.ok(vol(plain) > V * 1.06, "the plain carve is too full: " + (vol(plain) / V).toFixed(2) + "×"); assert.ok(Math.abs(vol(round) / V - 1) < 0.06, "round carve volume " + (vol(round) / V).toFixed(3) + "× the sphere");
+    assert.ok(sil45(round, circle) >= 0.95, "45° outline overlap " + sil45(round, circle).toFixed(3)); assert.ok(sil45(plain, circle) < sil45(round, circle));
+  });
+  t("round sections: a BOX sheet (squares, and a 45° view √2 wider) stays a box — fitted n ≥ 6, volume within 6%", () => {
+    const a = 30, size = { x: a, y: a, z: a }, V = a ** 3, fit = C.fitSection(set(square), size, [wide]); assert.ok(fit.n >= 6, "n = " + fit.n + " " + JSON.stringify(fit.scores));
+    const m = C.visualHull(set(square), size, 96, { section: fit.n }); assert.ok(Math.abs(vol(m) / V - 1) < 0.06, "box volume " + (vol(m) / V).toFixed(3) + "×");
+    assert.strictEqual(C.fitSection(set(square), size, []).n, 2.5, "no angled picture: n = 2.5");
+  });
+}
 console.log(`mesh3d-core: all ${n} checks passed`);
 // (added) other AIs' JSON shapes are accepted
 (() => {

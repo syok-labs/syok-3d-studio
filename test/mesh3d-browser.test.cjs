@@ -8,6 +8,40 @@ let chromium; try { ({ chromium } = require("playwright")); } catch { if (proces
 const fs = require("fs"); const path = require("path"); const assert = require("assert");
 const http = require("http");
 const root = process.env.M3_ROOT ? path.resolve(process.env.M3_ROOT) : path.join(__dirname, ".."); // M3_ROOT=<folder holding app/>: test another copy of the files (e.g. downloaded from the live site)
+// A synthetic character sheet, drawn in the page: six views in a row on light grey (front, 3/4, side, back = front again, side mirrored, top).
+const MK_SHEET = `window.__mkSheet = async (single, topKind) => {
+  const c = document.createElement("canvas"); c.width = single ? 220 : 800; c.height = single ? 200 : 200; const x = c.getContext("2d");
+  x.fillStyle = "#D6D8DD"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#101012";
+  const el = (cx, cy, rx, ry) => { x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); x.fill(); };
+  const front = (bx, by) => el(bx + 45, by + 60, 45, 60), three = (bx, by) => { el(bx + 42, by + 60, 40, 60); el(bx + 68, by + 72, 20, 22); };
+  const side = (bx, by) => { el(bx + 30, by + 60, 30, 60); el(bx + 66, by + 80, 22, 18); }, top = (bx, by) => el(bx + 45, by + 44, 45, 44);
+  if (single) front(60, 40); else { front(20, 40); three(150, 40); side(280, 40); front(410, 40); x.save(); x.translate(2 * 540 + 87, 0); x.scale(-1, 1); side(540, 40); x.restore(); topKind === "rect" ? el(670 + 45, 40 + 44, 31, 29) : topKind === "fore" ? el(670 + 45, 40 + 34, 45, 34) : top(670, 40); }
+  const blob = await new Promise((r) => c.toBlob(r, "image/png")); const b = new Uint8Array(await blob.arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return btoa(s);
+};`;
+
+// Shape check helpers (run in the page): rasterise the loaded model's triangles flat onto a plane and compare that outline with a mask.
+const SHAPE_SRC = `window.__shape = {
+  raster(h, v, W, H) { const m = window.SyokMesh3D._state().hist.model, bx = window.SyokMesh3DCore.modelBox(m), g = new Uint8Array(W * H), lo = [bx.min[h], bx.min[v]], sz = [bx.size[h], bx.size[v]];
+    for (const p of m.parts) for (let t = 0; t < p.idx.length; t += 3) { const P = [0, 1, 2].map((k) => { const i = p.idx[t + k] * 3; return [(p.pos[i + h] - lo[0]) / sz[0] * W, (1 - (p.pos[i + v] - lo[1]) / sz[1]) * H]; });
+      const x0 = Math.max(0, Math.floor(Math.min(...P.map((a) => a[0])))), x1 = Math.min(W - 1, Math.ceil(Math.max(...P.map((a) => a[0])))), y0 = Math.max(0, Math.floor(Math.min(...P.map((a) => a[1])))), y1 = Math.min(H - 1, Math.ceil(Math.max(...P.map((a) => a[1]))));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const [a, b, c] = P, d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]); if (Math.abs(d) < 1e-9) continue; const l1 = ((b[1] - c[1]) * (x + .5 - c[0]) + (c[0] - b[0]) * (y + .5 - c[1])) / d, l2 = ((c[1] - a[1]) * (x + .5 - c[0]) + (a[0] - c[0]) * (y + .5 - c[1])) / d, l3 = 1 - l1 - l2; if (l1 >= -.001 && l2 >= -.001 && l3 >= -.001) g[y * W + x] = 1; } }
+    return g; },
+  maskOf(canvas, W, H) { const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d"); x.drawImage(canvas, 0, 0, W, H); const d = x.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) g[i] = d[i * 4 + 3] > 127 ? 1 : 0; return g; },
+  ellipse(W, H) { const g = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) g[y * W + x] = ((x + .5 - W / 2) / (W / 2)) ** 2 + ((y + .5 - H / 2) / (H / 2)) ** 2 <= 1 ? 1 : 0; return g; },
+  iou(a, b) { let i = 0, u = 0; for (let k = 0; k < a.length; k++) { if (a[k] && b[k]) i++; if (a[k] || b[k]) u++; } return u ? i / u : 0; },
+  flip(g, W, H) { const o = new Uint8Array(g.length); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) o[y * W + x] = g[y * W + W - 1 - x]; return o; },
+  // mean angle (degrees) between the normals of neighbouring faces: the lower, the smoother the skin
+  dihedral(m) { const p = m.parts[0], pos = p.pos, idx = p.idx, nt = idx.length / 3, N = new Float32Array(nt * 3), edge = new Map(); let sum = 0, cnt = 0;
+    for (let t = 0; t < nt; t++) { const a = idx[3 * t] * 3, b = idx[3 * t + 1] * 3, c = idx[3 * t + 2] * 3, ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2], vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1; N[3 * t] = nx / l; N[3 * t + 1] = ny / l; N[3 * t + 2] = nz / l; }
+    for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const a = idx[3 * t + k], b = idx[3 * t + (k + 1) % 3], key = a < b ? a * 1e6 + b : b * 1e6 + a; if (edge.has(key)) { const o = edge.get(key), d = Math.min(1, Math.max(-1, N[3 * t] * N[3 * o] + N[3 * t + 1] * N[3 * o + 1] + N[3 * t + 2] * N[3 * o + 2])); sum += Math.acos(d); cnt++; } else edge.set(key, t); }
+    return sum / cnt * 180 / Math.PI; },
+  // the same carve without the smoothing pass, from the photos now in the slots
+  rawAndSmooth() { const S = window.SyokMesh3D._state(), C = window.SyokMesh3DCore, Q = window.__shape, bx = C.modelBox(S.hist.model), views = ["front", "left", "right"].filter((v) => S.photos[v] && S.photos[v].mask).map((v) => ({ view: v, w: S.photos[v].mask.w, h: S.photos[v].mask.h, alpha: S.photos[v].mask.alpha, soft: false })).slice(0, 2);
+    const raw = C.visualHull(views.map((v) => ({ ...v })), { x: bx.size[0], y: bx.size[1], z: bx.size[2] }, 128); return { raw: Q.dihedral(raw), now: Q.dihedral(S.hist.model) }; },
+  // front outline vs the front photo's own silhouette, and (mirror-equivalent) side outline vs the side photo's silhouette
+  report() { const S = window.SyokMesh3D._state(), Q = window.__shape, W = 100, H = 130, r = {}; const front = S.photos.front || S.photos.back; r.front = Q.iou(Q.raster(0, 1, W, H), Q.maskOf(front.canvas, W, H));
+    const side = S.photos.left || S.photos.right; if (side) { const sm = Q.maskOf(side.canvas, W, H), pr = Q.raster(2, 1, W, H); r.side = Math.max(Q.iou(pr, sm), Q.iou(pr, Q.flip(sm, W, H))); } return r; }
+};`;
 const page_html = `<!doctype html><html><head><meta charset="utf-8">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"}}</script>
 <style>body{margin:0}.btn{}.note{}.box{}</style></head><body>
@@ -163,6 +197,49 @@ window.SyokMesh3D.onOpen();
   { const sx = await page.evaluate(async () => { const C = window.SyokMesh3DCore, g = C.boxGeom(10, 10, 10); await window.SyokMesh3D.openFile(new File([C.toOBJ({ parts: [C.newPart("one", g.pos, g.idx)] })], "q.obj", { type: "text/plain" })); window.__ai = () => ({ ops: [{ op: "scale", factor: 2 }], say: "x2." }); return 1; }); await W(200); await page.fill("#m3Prompt", "bigger"); await page.click("#m3Go"); await W(300);
     const px = await page.evaluate(() => [...document.querySelectorAll("#m3AiBar, #m3AiBar *")].filter((e) => e.children.length === 0 || e.tagName === "BUTTON").map((e) => parseFloat(getComputedStyle(e).fontSize))); assert.ok(px.length >= 5 && px.every((v) => v <= 13.5), "AI bar text is at most 13.5px: " + JSON.stringify(px)); ok("every text in the AI bar is at most 13.5px"); }
 
+
+  // ---- a character sheet dropped / picked / pasted is recognised, split, carved and loaded at once — no question, no dialog
+  {
+    const dialogs = []; page.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss(); });
+    await page.evaluate(MK_SHEET_SRC => { (0, eval)(MK_SHEET_SRC); }, MK_SHEET.replace(/^const MK_SHEET = `|`;$/g, "")); await page.evaluate((src) => { (0, eval)(src); }, SHAPE_SRC.replace(/^const SHAPE_SRC = `|`;$/g, ""));
+    const sheet = await page.evaluate(() => window.__mkSheet(false)), single = await page.evaluate(() => window.__mkSheet(true));
+    const fresh = async () => { await page.evaluate(async () => { const C = window.SyokMesh3DCore, g = C.boxGeom(10, 10, 10); window.SyokMesh3D._state().photos = {}; window.SyokMesh3D._state().extra = {}; window.SyokMesh3D._state().hmm = 100; await window.SyokMesh3D.openFile(new File([C.toOBJ({ parts: [C.newPart("one", g.pos, g.idx)] })], "box.obj", { type: "text/plain" })); }); };
+    const sheetState = () => page.evaluate(() => { const S = window.SyokMesh3D._state(), C = window.SyokMesh3DCore; return { name: S.name, parts: S.hist ? S.hist.model.parts.length : 0, size: S.hist ? C.modelBox(S.hist.model).size : null, slots: Object.keys(S.photos).sort(), extra: Object.keys(S.extra || {}), cut: Object.values(S.photos).every((p) => p.cut), note: document.getElementById("m3Msg").textContent, ops: S.hist ? S.hist.ops.length : -1, view: S.view }; });
+    const dropOn = (b64, name) => page.evaluate(({ b64, name }) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([b], name, { type: "image/png" })); document.getElementById("m3View").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); }, { b64, name });
+    const loaded = () => page.waitForFunction(() => window.SyokMesh3D._state().name === "from sheet", null, { timeout: 15000 });
+    const checkSheet = (s, how) => {
+      assert.strictEqual(s.name, "from sheet", how); assert.strictEqual(s.parts, 1); assert.ok(Math.abs(s.size[1] - 100) < 0.6, "height is the height box value (100 mm): " + s.size); assert.ok(Math.abs(s.size[0] - 75) <= 75 * 0.05, "width follows the front piece's proportions (75 mm ±5%): " + s.size[0]);
+      assert.deepStrictEqual(s.slots, ["back", "front", "left", "right", "top"], how + ": the split pieces are in the photo slots"); assert.deepStrictEqual(s.extra, ["angle1"], "the 3/4 view is kept as an extra picture"); assert.ok(s.cut, "each piece is a cut-out");
+      assert.ok(/^Found a sheet with 6 views \(front, back, left, right, top \+ 1 angled\)\. Built the shape from front, (left|right) and top — \d+ s\. The size is a guess \(100 mm tall\): type the real height, e\.g\. “the height is 120 mm”\.$/.test(s.note), s.note); assert.strictEqual(s.ops, 0);
+    };
+    const shapeOk = async (how) => { const r = await page.evaluate(() => window.__shape.report()); assert.ok(r.front >= 0.9 && r.side >= 0.9, how + ": the carved model's outline matches the photos' silhouettes (front/side overlap " + r.front.toFixed(3) + " / " + r.side.toFixed(3) + ")"); return r; };
+    await fresh(); const t0 = Date.now(); await dropOn(sheet, "sheet.png"); await loaded(); const dt = Date.now() - t0; checkSheet(await sheetState(), "drop"); await shapeOk("drop"); { const n = await page.evaluate(() => window.SyokMesh3D._state().sectionN); assert.ok(n >= 2 && n <= 10, "the cross-section roundness was fitted from the sheet's angled picture: n = " + n); } { const r = await page.evaluate(() => window.__shape.rawAndSmooth()); assert.ok(r.now < r.raw * 0.9, "the loaded surface is clearly smoother than the raw carve (mean angle between neighbouring faces " + r.raw.toFixed(2) + "° → " + r.now.toFixed(2) + "°)"); } { const r = await page.evaluate(() => { const Q = window.__shape; return Q.iou(Q.raster(0, 1, 90, 120), Q.ellipse(90, 120)); }); assert.ok(r >= 0.9, "the front of the carved model is round like the egg in the sheet, not a box (overlap with the ellipse " + r.toFixed(3) + ")"); } assert.ok(dt < 8000, "loaded within a few seconds: " + dt + " ms"); assert.deepStrictEqual(dialogs, []); ok("a sheet dropped on the 3D view is split and carved at once: 1 part, 100 mm tall, width from the front piece, pieces in the slots, the note names the views, no dialog");
+    // the same through a photo slot (#m3Photo)
+    await fresh(); await page.evaluate(() => { const S = window.SyokMesh3D._state(); S.view = "photos"; window.SyokMesh3D.api().renderSide(); });
+    { const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.click('[data-slot="left"]')]); await fc.setFiles({ name: "sheet.png", mimeType: "image/png", buffer: Buffer.from(sheet, "base64") }); } await loaded(); checkSheet(await sheetState(), "photo slot"); assert.deepStrictEqual(dialogs, []); ok("a sheet picked in a photo slot (#m3Photo) builds the same way");
+    // the same through "Open a file"
+    await fresh(); await page.setInputFiles("#m3File", { name: "sheet.png", mimeType: "image/png", buffer: Buffer.from(sheet, "base64") }); await loaded(); checkSheet(await sheetState(), "open"); ok("a sheet picked with “Open a file” builds the same way (the file box accepts pictures)");
+    assert.ok((await page.getAttribute("#m3File", "accept")).includes("image/*"));
+    // the same through paste (Ctrl+V) while 3D Studio is open
+    await fresh(); await page.evaluate((b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([b], "image.png", { type: "image/png" })); document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); }, sheet); await loaded(); checkSheet(await sheetState(), "paste"); assert.deepStrictEqual(dialogs, []); ok("a sheet pasted with Ctrl+V builds the same way");
+    // the top view: a foreshortened one (90 × 68 instead of 90 × 88) is fitted and used; one that is no plan view of this object (a tiny dot) is left out
+    for (const [kind, wantTop] of [["fore", true], ["dot", false]]) {
+      const b64 = await page.evaluate((k) => window.__mkSheet(false, k === "dot" ? "rect" : k), kind); await fresh(); await dropOn(b64, "sheet.png"); await loaded(); const s4 = await sheetState(), ov = await page.evaluate(() => window.SyokMesh3D._state().planOverlap);
+      assert.strictEqual(/ and top — /.test(s4.note), wantTop, kind + ": " + s4.note); assert.ok(wantTop ? ov >= 0.8 : true, kind + ": the share of the top outline inside the front-and-side plan is " + ov); assert.deepStrictEqual(s4.slots, ["back", "front", "left", "right", "top"], "the top piece stays in its slot either way");
+    }
+    ok("a foreshortened top view is fitted and used; a top view that is no plan view of the object is left out (and stays in its slot)");
+    // dark objects with a TRANSPARENT background (a cut-out PNG in the slots, no stored mask): the silhouette is the picture's own transparency, not colour against the (transparent = black) corner
+    await fresh(); await page.evaluate(() => { const S = window.SyokMesh3D._state(), mk = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.fillStyle = "rgb(14,14,16)"; x.beginPath(); x.ellipse(w / 2, h / 2, w / 2 - 2, h / 2 - 2, 0, 0, Math.PI * 2); x.fill(); return { canvas: c, url: c.toDataURL(), cut: false }; };
+      S.photos = { front: mk(180, 240), left: mk(200, 240) }; S.view = "photos"; window.SyokMesh3D.api().renderSide(); document.getElementById("m3Hmm").value = "100"; document.getElementById("m3Hull").click(); });
+    await page.waitForFunction(() => window.SyokMesh3D._state().name === "from photos", null, { timeout: 15000 }); await W(300);
+    { const r = await page.evaluate(() => { const Q = window.__shape; return { front: Q.iou(Q.raster(0, 1, 90, 120), Q.ellipse(90, 120)), size: window.SyokMesh3DCore.modelBox(window.SyokMesh3D._state().hist.model).size }; }); assert.strictEqual(await page.evaluate(() => window.SyokMesh3D._state().sectionN), 2.5, "no angled picture: the default roundness 2.5"); assert.ok(r.front >= 0.9, "near-black objects on a transparent background: the front outline is the ellipse, not stripes (overlap " + r.front.toFixed(3) + ")"); assert.ok(Math.abs(r.size[1] - 100) < 0.6); } ok("near-black cut-out pictures (transparent background) carve the right outline: the picture's own transparency is the silhouette");
+    // a single ordinary photo: front slot, no model built, no error
+    await fresh(); await dropOn(single, "photo.png"); await W(1200); { const s2 = await sheetState(); assert.strictEqual(s2.name, "box"); assert.strictEqual(s2.parts, 1); assert.deepStrictEqual(s2.slots, ["front"]); assert.strictEqual(s2.view, "photos"); assert.ok(/front photo slot/.test(s2.note) && !/error|could not/i.test(s2.note), s2.note); assert.ok(Math.abs(s2.size[0] - 10) < 0.1, "the open model was not touched"); } ok("one ordinary photo dropped on the view goes to the front slot and opens the Photos panel; nothing is built");
+    await fresh(); await page.evaluate(() => { const S = window.SyokMesh3D._state(); S.view = "photos"; window.SyokMesh3D.api().renderSide(); }); { const [fc] = await Promise.all([page.waitForEvent("filechooser"), page.click('[data-slot="back"]')]); await fc.setFiles({ name: "p.png", mimeType: "image/png", buffer: Buffer.from(single, "base64") }); } await W(800); { const s3 = await sheetState(); assert.deepStrictEqual(s3.slots, ["back"]); assert.strictEqual(s3.name, "box"); } ok("one ordinary photo in a photo slot still lands in that slot only");
+    // an image is never opened as a 3D file
+    assert.ok(!(await page.evaluate(() => { const S = window.SyokMesh3D._state(); return /Could not|not a 3D/i.test(S.note); })));
+    assert.deepStrictEqual(dialogs, []);
+  }
   assert.ok(await page.evaluate(() => !window.SyokMesh3DPro && !!document.querySelector("#m3Open") && !document.querySelector("#m3Pro")), "the basic screen was the one under test"); ok("the basic screen works on its own when the Pro files cannot load");
   // The only files allowed to be missing are the three Pro files this server withholds on purpose (and the browser's own favicon request).
   assert.deepStrictEqual([...new Set(notFound)].filter((u) => u !== "/favicon.ico").sort(), ["/app/mesh3d-astra.js", "/app/mesh3d-pro-core.js", "/app/mesh3d-pro.js"], "nothing else is missing");
