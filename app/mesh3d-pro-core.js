@@ -1790,22 +1790,22 @@
    */
   function printCheck(model, opts = {}) {
     const bed = opts.bed || [220, 250, 220], minWall = opts.minWall || 0.8, issues = [], parts = [];
-    const add = (level, text, part) => issues.push({ level, text, part: part || null });
+    const add = (level, key, text, part) => issues.push({ level, text, part: part || null, key }); // key: a stable machine name for the problem (no measurements in it), so two checks of a changed model can be compared (see editCheck)
     const box = C.modelBox(model);
-    if (!box) return { ok: false, issues: [{ level: "error", text: "The model is empty.", part: null }], parts: [], contacts: [], size: [0, 0, 0] };
+    if (!box) return { ok: false, issues: [{ level: "error", text: "The model is empty.", part: null, key: "empty" }], parts: [], contacts: [], size: [0, 0, 0] };
     const s = box.size, fits = [s[0], s[2]].sort((a, b) => a - b), bf = [bed[0], bed[2]].sort((a, b) => a - b);
-    if (s[1] > bed[1] + 1e-6 || fits[0] > bf[0] + 1e-6 || fits[1] > bf[1] + 1e-6) add("warn", `Too big for a ${bed[0]} × ${bed[1]} × ${bed[2]} mm print bed (model is ${C.round(s[0])} × ${C.round(s[1])} × ${C.round(s[2])} mm). Scale it down or split it into parts.`);
-    if (box.min[1] < -1e-6 || box.min[1] > 1e-3) add("info", "The model does not sit on the floor (y = 0). Use “Centre on floor” so it prints flat.");
+    if (s[1] > bed[1] + 1e-6 || fits[0] > bf[0] + 1e-6 || fits[1] > bf[1] + 1e-6) add("warn", "bed", `Too big for a ${bed[0]} × ${bed[1]} × ${bed[2]} mm print bed (model is ${C.round(s[0])} × ${C.round(s[1])} × ${C.round(s[2])} mm). Scale it down or split it into parts.`);
+    if (box.min[1] < -1e-6 || box.min[1] > 1e-3) add("info", "floor", "The model does not sit on the floor (y = 0). Use “Centre on floor” so it prints flat.");
     let budget = CHECK_MAX_TRIS; const solids = [];
     model.parts.forEach((p, i) => {
       const e = edgeStats(p), st = { triangles: triCount(p), closed: e.open === 0 && e.nonManifold === 0 }, vol = volumeOf(p), row = { name: p.name, triangles: st.triangles, volume_mm3: C.round(Math.abs(vol), 1), closed: st.closed, wall: null }; parts.push(row);
-      if (e.open) add("error", `“${p.name}” has ${e.open} open edge${e.open === 1 ? "" : "s"} (holes in the surface) — slicers may fail or print gaps.`, p.name);
-      if (e.nonManifold) add("error", `“${p.name}” has ${e.nonManifold} edge${e.nonManifold === 1 ? "" : "s"} shared by 3+ faces (not a clean solid).`, p.name);
-      if (e.degenerate) add("warn", `“${p.name}” has ${e.degenerate} flat zero-area triangle${e.degenerate === 1 ? "" : "s"}.`, p.name);
-      if (vol < -1e-6 && !e.open) add("error", `“${p.name}” looks inside-out (faces point inwards).`, p.name);
+      if (e.open) add("error", "open:" + p.name, `“${p.name}” has ${e.open} open edge${e.open === 1 ? "" : "s"} (holes in the surface) — slicers may fail or print gaps.`, p.name);
+      if (e.nonManifold) add("error", "nonmanifold:" + p.name, `“${p.name}” has ${e.nonManifold} edge${e.nonManifold === 1 ? "" : "s"} shared by 3+ faces (not a clean solid).`, p.name);
+      if (e.degenerate) add("warn", "degenerate:" + p.name, `“${p.name}” has ${e.degenerate} flat zero-area triangle${e.degenerate === 1 ? "" : "s"}.`, p.name);
+      if (vol < -1e-6 && !e.open) add("error", "insideout:" + p.name, `“${p.name}” looks inside-out (faces point inwards).`, p.name);
       const pin = !e.open && !e.nonManifold ? pinchStats(p).pinched : 0;
-      if (pin) add("warn", `“${p.name}” touches itself at ${pin} point${pin === 1 ? "" : "s"}: two bits of its surface meet in a single point there, with nothing joining them. Some slicers leave a weak spot or a gap at such a point.`, p.name);
-      if (e.flipped && !e.open && !e.nonManifold) add("warn", `“${p.name}” has some faces turned the wrong way round (${e.flipped} edge${e.flipped === 1 ? "" : "s"} where a face points in and its neighbour points out). Most slicers repair this; exporting as 3MF helps.`, p.name);
+      if (pin) add("warn", "pinch:" + p.name, `“${p.name}” touches itself at ${pin} point${pin === 1 ? "" : "s"}: two bits of its surface meet in a single point there, with nothing joining them. Some slicers leave a weak spot or a gap at such a point.`, p.name);
+      if (e.flipped && !e.open && !e.nonManifold) add("warn", "flipped:" + p.name, `“${p.name}” has some faces turned the wrong way round (${e.flipped} edge${e.flipped === 1 ? "" : "s"} where a face points in and its neighbour points out). Most slicers repair this; exporting as 3MF helps.`, p.name);
       if (!(st.triangles > 0) || e.open) { row.wall = { skipped: "not a closed solid" }; return; }
       if (st.triangles > WALL_MAX_TRIS || st.triangles > budget) { row.wall = { skipped: "too detailed" }; return; }
       budget -= st.triangles;
@@ -1830,20 +1830,20 @@
       row.wall.runs_out = significant(thin, w) ? (w.walls.filter((v) => v < minWall)[0] < 0.1 ? "sharp" : null) : thinT / w.taken > 0.5 ? (runsOut ? "pinch" : null) : thinT / w.taken > 0.08 && runsOut ? "sharp" : null;
       const pct = (k) => Math.round((k / w.taken) * 100), shown = (list) => (list[0] < 0.1 ? ", narrowing to a thin, sharp edge" : ` (thinnest ${mmAbout(list[0])})`);
       const tapered = w.tapers.slice().sort((x, y) => x - y);
-      if (significant(thin, w)) add("warn", `“${p.name}” has thin walls (under ${minWall} mm) over about ${thin / w.taken >= 0.01 ? pct(thin) + "% of the surface" : C.round((thin / w.taken) * w.area, 0) + " mm²"}${shown(w.walls)} — they may break or not print.`, p.name);
+      if (significant(thin, w)) add("warn", "wall:" + p.name, `“${p.name}” has thin walls (under ${minWall} mm) over about ${thin / w.taken >= 0.01 ? pct(thin) + "% of the surface" : C.round((thin / w.taken) * w.area, 0) + " mm²"}${shown(w.walls)} — they may break or not print.`, p.name);
       // 15°–20° readings: the same level whether or not they run out to an edge (so a tiny change cannot flip it): a warning when
       // they are most of the part (over half its surface), a note over 8%. Only the words differ.
-      else if (thinT / w.taken > 0.5) add("warn", `“${p.name}” has thin walls (under ${minWall} mm) over about ${pct(thinT)}% of the surface${runsOut ? ", narrowing to almost nothing in places" : ` (thinnest ${mmAbout(tapered[0])})`} — they may break or not print.`, p.name); // a wedge and a wall that pinches almost through (a tube turned against itself) both read like this
-      else if (thinT / w.taken > 0.08) add("info", runsOut ? `“${p.name}” has a thin, sharp outer edge that tapers to almost nothing (about ${pct(thinT)}% of its surface is thinner than ${minWall} mm) — the very edge may be fragile or print ragged.` : `“${p.name}” has sloping walls thinner than ${minWall} mm over about ${pct(thinT)}% of its surface (thinnest ${mmAbout(tapered[0])}) — check they are strong enough.`, p.name);
+      else if (thinT / w.taken > 0.5) add("warn", "wall:" + p.name, `“${p.name}” has thin walls (under ${minWall} mm) over about ${pct(thinT)}% of the surface${runsOut ? ", narrowing to almost nothing in places" : ` (thinnest ${mmAbout(tapered[0])})`} — they may break or not print.`, p.name); // a wedge and a wall that pinches almost through (a tube turned against itself) both read like this
+      else if (thinT / w.taken > 0.08) add("info", "edge:" + p.name, runsOut ? `“${p.name}” has a thin, sharp outer edge that tapers to almost nothing (about ${pct(thinT)}% of its surface is thinner than ${minWall} mm) — the very edge may be fragile or print ragged.` : `“${p.name}” has sloping walls thinner than ${minWall} mm over about ${pct(thinT)}% of its surface (thinnest ${mmAbout(tapered[0])}) — check they are strong enough.`, p.name);
       // V-shaped notches whose sides close to a point: only the bottom of each notch (narrower than 0.5 mm) fills in; the outline stays
-      if (notches / w.taken > 0.08) add("info", `“${p.name}” has sharp, deep notches that close to a point — the bottom of each notch may fill in when printed, so the inside corners come out slightly rounded.`, p.name);
-      if (ridges / w.taken > GROOVE_SHARE) add("warn", `“${p.name}” has very fine detail: ridges thinner than ${minWall} mm with grooves narrower than ${GAP} mm between them, over about ${Math.round((ridges / w.taken) * 100)}% of the surface — they are finer than most printers can make and may come out blurred or not at all.`, p.name);
-      if (slots / w.taken > GROOVE_SHARE) add("warn", `“${p.name}” has a narrow slot: two faces only ${mmAbout(slotGaps.reduce((m, g) => Math.min(m, g.w), Infinity))} apart, over about ${Math.round((slots / w.taken) * 100)}% of the surface — a gap that narrow may close up when printed. Make it at least ${GAP} mm wide if it must stay open.`, p.name);
+      if (notches / w.taken > 0.08) add("info", "notch:" + p.name, `“${p.name}” has sharp, deep notches that close to a point — the bottom of each notch may fill in when printed, so the inside corners come out slightly rounded.`, p.name);
+      if (ridges / w.taken > GROOVE_SHARE) add("warn", "detail:" + p.name, `“${p.name}” has very fine detail: ridges thinner than ${minWall} mm with grooves narrower than ${GAP} mm between them, over about ${Math.round((ridges / w.taken) * 100)}% of the surface — they are finer than most printers can make and may come out blurred or not at all.`, p.name);
+      if (slots / w.taken > GROOVE_SHARE) add("warn", "slot:" + p.name, `“${p.name}” has a narrow slot: two faces only ${mmAbout(slotGaps.reduce((m, g) => Math.min(m, g.w), Infinity))} apart, over about ${Math.round((slots / w.taken) * 100)}% of the surface — a gap that narrow may close up when printed. Make it at least ${GAP} mm wide if it must stay open.`, p.name);
     });
     // how the parts meet each other
-    let contacts = [], contactsNote = null, complete = true;
+    let contacts = [], contactsNote = null, complete = true, pairsComplete = true;
     if (model.parts.length > 1) {
-      if (model.parts.length > CONTACT_MAX_PARTS) { contactsNote = `How parts meet was not checked: more than ${CONTACT_MAX_PARTS} parts.`; complete = false; }
+      if (model.parts.length > CONTACT_MAX_PARTS) { contactsNote = `How parts meet was not checked: more than ${CONTACT_MAX_PARTS} parts.`; complete = false; pairsComplete = false; }
       else {
         if (solids.length < model.parts.length) { contactsNote = "Only parts that are closed solids and not too detailed were compared."; complete = false; }
         const near = []; exactLeft = 8; const start = WORK.steps;
@@ -1852,21 +1852,94 @@
           if (Math.sqrt(g2) > GAP) contacts.push({ a: A.part.name, b: B.part.name, ai: A.i, bi: B.i, kind: "apart", distance_mm: C.round(Math.sqrt(g2), 2), at_least: C.round(Math.sqrt(g2), 2) }); else near.push([A, B]);
         }
         let done = 0; for (const [A, B] of near) { const left = PAIR_WORK - (WORK.steps - start); if (left <= 0) break; const c = pairContact(A, B, left); if (!c) break; contacts.push(c); done++; }
-        if (done < near.length) { complete = false; contactsNote = `Not every pair was compared: ${done} of ${near.length} pairs of parts that come close were checked before the check ran out of time (the parts are very detailed or very many overlap).`; }
+        if (done < near.length) { complete = false; pairsComplete = false; contactsNote = `Not every pair was compared: ${done} of ${near.length} pairs of parts that come close were checked before the check ran out of time (the parts are very detailed or very many overlap).`; }
       }
       const over = contacts.filter((c) => c.kind === "overlapping");
-      if (over.length === 1) { const c = over[0]; add("info", c.inside ? `“${c.inside}” sits completely inside “${c.inside === c.a ? c.b : c.a}”. If they should be one piece, join them with Tools → Combine → Join into one.` : `“${c.a}” and “${c.b}” overlap (they share about ${C.round(c.overlap_mm3, 1)} mm³). Most slicers print this as one piece; if they should be one piece, join them with Tools → Combine → Join into one.`, c.a); }
-      else if (over.length > 1) add("info", `${over.length} pairs of parts overlap (for example “${over[0].a}” and “${over[0].b}”). Most slicers print overlapping parts as one piece; to make them one piece yourself, join them with Tools → Combine → Join into one.`);
-      for (const c of contacts) if (c.kind === "small gap") add("warn", `“${c.a}” and “${c.b}” are only ${C.round(c.distance_mm, 2)} mm apart — they may fuse together when printed, or they were meant to touch. Move them together, or at least ${GAP} mm apart.`, c.a);
+      if (over.length === 1) { const c = over[0]; add("info", c.inside ? "inside:" + [c.a, c.b].sort().join("|") : "overlap", c.inside ? `“${c.inside}” sits completely inside “${c.inside === c.a ? c.b : c.a}”. If they should be one piece, join them with Tools → Combine → Join into one.` : `“${c.a}” and “${c.b}” overlap (they share about ${C.round(c.overlap_mm3, 1)} mm³). Most slicers print this as one piece; if they should be one piece, join them with Tools → Combine → Join into one.`, c.a); }
+      else if (over.length > 1) add("info", "overlap", `${over.length} pairs of parts overlap (for example “${over[0].a}” and “${over[0].b}”). Most slicers print overlapping parts as one piece; to make them one piece yourself, join them with Tools → Combine → Join into one.`);
+      for (const c of contacts) if (c.kind === "small gap") add("warn", "gap:" + [c.a, c.b].sort().join("|"), `“${c.a}” and “${c.b}” are only ${C.round(c.distance_mm, 2)} mm apart — they may fuse together when printed, or they were meant to touch. Move them together, or at least ${GAP} mm apart.`, c.a);
       // floating: not on the bed (the model's lowest level) and not joined, through touching or overlapping parts, to anything that is
       if (complete) {
         const held = new Set(solids.filter((x) => x.box.min[1] <= box.min[1] + TOUCH).map((x) => x.i)), links = contacts.filter((c) => c.kind === "overlapping" || c.kind === "touching");
         for (let grew = true; grew;) { grew = false; for (const c of links) if (held.has(c.ai) !== held.has(c.bi)) { held.add(c.ai); held.add(c.bi); grew = true; } }
-        for (const x of solids) if (!held.has(x.i)) { add("warn", `“${x.part.name}” is floating: it does not reach the bottom of the model and does not touch any part that does. A printer cannot start in mid-air — move it down until it touches, or join it to another part.`, x.part.name); contacts.push({ a: x.part.name, b: null, ai: x.i, bi: null, kind: "floating", distance_mm: C.round(x.box.min[1] - box.min[1], 2) }); }
+        for (const x of solids) if (!held.has(x.i)) { add("warn", "floating:" + x.part.name, `“${x.part.name}” is floating: it does not reach the bottom of the model and does not touch any part that does. A printer cannot start in mid-air — move it down until it touches, or join it to another part.`, x.part.name); contacts.push({ a: x.part.name, b: null, ai: x.i, bi: null, kind: "floating", distance_mm: C.round(x.box.min[1] - box.min[1], 2) }); }
       }
     }
     const errs = issues.filter((i) => i.level === "error").length, warns = issues.filter((i) => i.level === "warn").length;
-    return { ok: errs === 0, errors: errs, warnings: warns, issues, parts, contacts, ...(contactsNote ? { contacts_note: contactsNote } : {}), size: s.map((v) => C.round(v)) };
+    return { ok: errs === 0, errors: errs, warnings: warns, issues, parts, contacts, ...(contactsNote ? { contacts_note: contactsNote } : {}), contacts_complete: complete, pairs_complete: pairsComplete, size: s.map((v) => C.round(v)) };
+  }
+
+  // ------------------------------------------------------------------ what a change did to the print check
+  /**
+   * editCheck(before, after, opts) → { added, fixed, ok, partial } — the problems a change CREATED (and the ones it cured), not the ones the model already had.
+   * Each item: { key, level, text, part, parts: [names] } (key as in printCheck's issues). `added` = problems in `after` that `before` did not have;
+   * `fixed` = problems `before` had that are gone. Overlaps and "completely inside" are compared pair by pair (one item per pair, with the shared volume).
+   * opts: as printCheck (bed, minWall) plus beforeCheck (printCheck(before, same opts) already worked out — saves the slow half) and afterCheck.
+   * A part whose name changed (same place in the list, same number of points) is the same part. Problems of a part that is gone are neither added nor fixed.
+   * partial = a check did not finish (how parts meet was not compared in full, or a part was too detailed to measure): then nothing is reported as
+   * fixed, and an item is only reported as added where both checks really measured that thing. ok = nothing was added (check `partial` too).
+   * Pure: no DOM, does not change either model.
+   */
+  const PAIR_KINDS = new Set(["gap"]), WALL_KINDS = new Set(["wall", "edge", "notch", "detail", "slot"]);
+  const FIXED_TEXT = {
+    bed: () => "The model now fits on the print bed.", floor: () => "The model now sits on the floor.",
+    open: (n) => `“${n[0]}” no longer has open edges.`, nonmanifold: (n) => `“${n[0]}” is now a clean solid (no edge shared by 3+ faces).`,
+    degenerate: (n) => `“${n[0]}” no longer has flat zero-area triangles.`, insideout: (n) => `“${n[0]}” is no longer inside-out.`,
+    pinch: (n) => `“${n[0]}” no longer touches itself at a single point.`, flipped: (n) => `“${n[0]}” no longer has faces turned the wrong way round.`,
+    wall: (n) => `“${n[0]}” no longer has thin walls.`, edge: (n) => `“${n[0]}” no longer has a thin, sharp edge or sloping thin walls.`,
+    notch: (n) => `“${n[0]}” no longer has sharp, deep notches.`, detail: (n) => `“${n[0]}” no longer has very fine detail.`,
+    slot: (n) => `“${n[0]}” no longer has a narrow slot.`, gap: (n) => `“${n[0]}” and “${n[1]}” are no longer almost touching.`,
+    floating: (n) => `“${n[0]}” is no longer floating.`, overlap: (n) => `“${n[0]}” and “${n[1]}” no longer overlap.`, inside: (n) => `“${n[0]}” and “${n[1]}” no longer overlap.`,
+  };
+  function editCheck(before, after, opts = {}) {
+    const bc = opts.beforeCheck || printCheck(before, opts), ac = opts.afterCheck || printCheck(after, opts);
+    // same part under another name: same place in the list, same number of points, and neither name is used by the other model
+    const bNames = new Set(before.parts.map((p) => p.name)), aNames = new Set(after.parts.map((p) => p.name)), ren = new Map();
+    before.parts.forEach((p, i) => { const q = after.parts[i]; if (q && q.name !== p.name && !aNames.has(p.name) && !bNames.has(q.name) && q.pos.length === p.pos.length && !ren.has(p.name)) ren.set(p.name, q.name); });
+    const nm = (n) => (ren.has(n) ? ren.get(n) : n), pk = (a, b) => [a, b].sort().join("|");
+    const rowsOf = (chk, mapName) => { const m = new Map(); for (const r of chk.parts || []) if (!m.has(mapName(r.name))) m.set(mapName(r.name), r); return m; };
+    const bRows = rowsOf(bc, nm), aRows = rowsOf(ac, (n) => n);
+    const solid = (r) => !!r && !!r.wall && (!r.wall.skipped || r.wall.skipped === "could not be measured");
+    const measured = (r) => !!r && !!r.wall && !r.wall.skipped;
+    const unfinished = (rows) => { for (const r of rows.values()) if (r.wall && (r.wall.skipped === "too detailed" || r.wall.skipped === "could not be measured")) return true; return false; };
+    const bPairsOk = bc.pairs_complete !== false, aPairsOk = ac.pairs_complete !== false, bAll = bc.contacts_complete !== false, aAll = ac.contacts_complete !== false;
+    const partial = !!(bc.contacts_note || ac.contacts_note || unfinished(bRows) || unfinished(aRows));
+    // an item of either check, as { key, kind, names (in the after-model's names), level, text, part }
+    const items = (chk, mapName) => (chk.issues || []).map((i) => {
+      const k = String(i.key || ""), at = k.indexOf(":"), kind = at < 0 ? k : k.slice(0, at), rest = at < 0 ? "" : k.slice(at + 1);
+      const names = !rest ? [] : (PAIR_KINDS.has(kind) ? rest.split("|") : [rest]).map(mapName), key = !rest ? k : kind + ":" + (PAIR_KINDS.has(kind) ? pk(names[0], names[1]) : names[0]);
+      return { key, kind, names, level: i.level, text: i.text, part: i.part ? mapName(i.part) : names[0] || null };
+    }).filter((i) => i.kind !== "overlap" && i.kind !== "inside" && i.kind !== "empty" && i.key);
+    const bItems = items(bc, nm), aItems = items(ac, (n) => n);
+    const pairsOf = (chk, mapName) => { const m = new Map(); for (const c of chk.contacts || []) if (c.kind === "overlapping" && c.b != null) m.set(pk(mapName(c.a), mapName(c.b)), { c, a: mapName(c.a), b: mapName(c.b) }); return m; };
+    const bPairs = pairsOf(bc, nm), aPairs = pairsOf(ac, (n) => n);
+    const bKeys = new Set(bItems.map((i) => i.key)), aKeys = new Set(aItems.map((i) => i.key));
+    // can this kind of problem for these parts be compared? (was it really looked for in both models?)
+    const comparable = (kind, names) => {
+      if (kind === "floating") return aAll && bAll; // only looked for when how parts meet was compared in full
+      if (kind === "gap" || kind === "pair") return aPairsOk && bPairsOk && names.every((n) => (!bRows.has(n) || solid(bRows.get(n))) && (!aRows.has(n) || solid(aRows.get(n))));
+      if (WALL_KINDS.has(kind)) return names.every((n) => (!bRows.has(n) || measured(bRows.get(n))) && (!aRows.has(n) || measured(aRows.get(n))));
+      return true;
+    };
+    const mm3 = (v) => (v < 0.1 ? "a tiny amount" : v < 10 ? `about ${C.round(v, 1)} mm³` : `about ${Math.round(v)} mm³`);
+    const added = [], fixed = [];
+    if (ac.issues && ac.issues.some((i) => i.key === "empty")) { if (!(bc.issues || []).some((i) => i.key === "empty")) added.push({ key: "empty", level: "error", text: "The model is empty.", part: null, parts: [] }); return { added, fixed, ok: added.length === 0, partial }; }
+    if ((bc.issues || []).some((i) => i.key === "empty")) return { added: [], fixed: [], ok: true, partial: true }; // nothing to compare with
+    for (const i of aItems) if (!bKeys.has(i.key) && comparable(i.kind, i.names)) {
+      let text = i.text;
+      if (i.kind === "gap") { const c = (ac.contacts || []).find((x) => x.kind === "small gap" && pk(x.a, x.b) === pk(i.names[0], i.names[1])); text = `“${i.names[0]}” and “${i.names[1]}” are now ${c && c.distance_mm >= 0.05 ? "only " + C.round(c.distance_mm, 2) + " mm apart" : "almost touching"} — they may fuse together when printed, or they were meant to touch. Move them together, or at least ${GAP} mm apart.`; }
+      added.push({ key: i.key, level: i.level, text, part: i.part, parts: i.names.slice() });
+    }
+    for (const [k, p] of aPairs) if (!bPairs.has(k) && comparable("pair", [p.a, p.b])) {
+      const c = p.c, inside = c.inside ? [c.inside, c.inside === c.a ? c.b : c.a] : null;
+      added.push(inside ? { key: "inside:" + k, level: "info", text: `“${inside[0]}” is now completely inside “${inside[1]}”. If they should be one piece, join them with Tools → Combine → Join into one.`, part: p.a, parts: [p.a, p.b] }
+        : { key: "overlap:" + k, level: "info", text: `“${p.a}” now overlaps “${p.b}” by ${mm3(c.overlap_mm3)}. If they should be one piece, join them with Tools → Combine → Join into one.`, part: p.a, parts: [p.a, p.b] });
+    }
+    if (!partial) {
+      for (const i of bItems) if (!aKeys.has(i.key) && i.names.every((n) => aRows.has(n)) && comparable(i.kind, i.names)) fixed.push({ key: i.key, level: i.level, text: (FIXED_TEXT[i.kind] || (() => "A problem is gone."))(i.names), part: i.part, parts: i.names.slice() });
+      for (const [k, p] of bPairs) if (!aPairs.has(k) && aRows.has(p.a) && aRows.has(p.b) && comparable("pair", [p.a, p.b])) fixed.push({ key: "overlap:" + k, level: "info", text: FIXED_TEXT.overlap([p.a, p.b]), part: p.a, parts: [p.a, p.b] });
+    }
+    return { added, fixed, ok: added.length === 0, partial };
   }
 
   // ------------------------------------------------------------------ exports
@@ -1941,7 +2014,7 @@ const t0=performance.now(),tmp=new THREE.Matrix4();
 <\/script></body></html>`;
   }
 
-  const pro = { takeRoundNotice, setEngine, engineName, exactCsg, exactUnionAll, roundEdges, unneedle, unfold, unsliver, unspeck, pinchStats, tidy, weldPoints, componentsByShape, oriented, sculptPart, csg, csgOnce, mergeFlat, textGeomV1, gridSolid, stairsGeom, fromPolys, toPolys, edgeStats, partStats, printCheck, partDistance, _probe: { triTree, rayFirst, inside, wallSamples, treeDistance, WORK }, toPLY, to3MF, zipStore, crc32, blenderScript, embedHtml, animSample, components, KINDS, PRESETS, textGeom, gearGeom, threadGeom, roundedBoxGeom, polarSolid, volumeOf, areaOf, merge, shift, boxOfPos };
+  const pro = { takeRoundNotice, setEngine, engineName, exactCsg, exactUnionAll, roundEdges, unneedle, unfold, unsliver, unspeck, pinchStats, tidy, weldPoints, componentsByShape, oriented, sculptPart, csg, csgOnce, mergeFlat, textGeomV1, gridSolid, stairsGeom, fromPolys, toPolys, edgeStats, partStats, printCheck, editCheck, partDistance, _probe: { triTree, rayFirst, inside, wallSamples, treeDistance, WORK }, toPLY, to3MF, zipStore, crc32, blenderScript, embedHtml, animSample, components, KINDS, PRESETS, textGeom, gearGeom, threadGeom, roundedBoxGeom, polarSolid, volumeOf, areaOf, merge, shift, boxOfPos };
   if (typeof module !== "undefined" && module.exports) module.exports = pro;
   root.SyokMesh3DPro = Object.assign(root.SyokMesh3DPro || {}, pro);
 })(typeof window !== "undefined" ? window : globalThis);

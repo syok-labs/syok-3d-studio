@@ -23,7 +23,7 @@
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
-  const S = { hist: null, name: "", fileName: "", selected: null, busy: false, note: "", noteKind: "", log: [], shared: null, baseVersion: 0, photos: {}, hfBusy: false, view: "edit", source: null, lastReply: "" };
+  const S = { hist: null, name: "", fileName: "", selected: null, busy: false, note: "", noteKind: "", log: [], shared: null, baseVersion: 0, photos: {}, hfBusy: false, view: "edit", source: null, lastReply: "", ai: null };
   const MESH_EXT = /\.(glb|gltf|obj|stl|ply)$/i;
   const setNote = (text, kind) => { S.note = text || ""; S.noteKind = kind || ""; const el = $("m3Msg"); if (el) { el.textContent = S.note; el.className = "note" + (kind ? " " + kind : ""); } };
 
@@ -112,6 +112,7 @@
   function sizeViewer() { if (!V.renderer || !V.host) return; const w = V.host.clientWidth || 300, h = V.host.clientHeight || 300; V.renderer.setSize(w, h, false); V.camera.aspect = w / h; V.camera.updateProjectionMatrix(); }
   function rebuildScene(model, frame) {
     if (!V.group) return;
+    if (showingBefore()) model = S.ai.before; // Before is shown: the scene is drawn from the earlier model, whoever asks for a redraw
     const t = T;
     for (const m of V.meshes) { V.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
     V.meshes = [];
@@ -122,7 +123,7 @@
       g.setAttribute("position", new t.BufferAttribute(p.pos, 3));
       if (p.idx) g.setIndex(new t.BufferAttribute(p.idx, 1));
       g.computeVertexNormals();
-      const sel = S.selected === p.name;
+      const sel = !showingBefore() && S.selected === p.name;
       const mat = new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity, side: t.DoubleSide, emissive: new t.Color(sel ? 0x2a4bff : 0x000000), emissiveIntensity: sel ? 0.35 : 0 });
       if (p.uv && p.uv.length === p.pos.length / 3 * 2) g.setAttribute("uv", new t.BufferAttribute(p.uv, 2));
       const mesh = new t.Mesh(g, mat); mesh.userData.part = p.name; V.group.add(mesh); V.meshes.push(mesh);
@@ -143,6 +144,7 @@
   }
   function pickAt(e) {
     if (!V.renderer || !S.hist) return;
+    if (showingBefore()) return; // Before is read-only: a tap on the view picks nothing and never changes the real model's selection
     if (window.SyokMesh3DPro && window.SyokMesh3DPro.pick && window.SyokMesh3DPro.pick(e, api())) return;
     const t = T; const rect = V.renderer.domElement.getBoundingClientRect();
     const m = new t.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
@@ -152,7 +154,7 @@
     rebuildScene(S.hist.model, false); renderSide(); paintHud();
   }
   // the line on the 3D view ("size · selected: X"): one place builds it, and everything that changes the selection without a full render() repaints it
-  function hudText() { return C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it"); }
+  function hudText() { if (showingBefore()) return "Showing before the AI change · " + C.sizeLine(S.ai.before); return C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it"); }
   function paintHud() { const hud = S.hist && $("m3View") && $("m3View").querySelector(".m3-hud"); if (hud) hud.textContent = hudText(); }
 
   // ---------------------------------------------------------------- the sheet UI
@@ -192,6 +194,18 @@
 .m3-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .m3-row .btn{margin-top:0}
 .m3-chip{font-size:11.5px;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--icon) 12%,transparent)}
+.m3-ai{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:12px;border:1px solid color-mix(in srgb,#8b5cf6 55%,transparent);background:color-mix(in srgb,#8b5cf6 10%,transparent);font-size:12px;line-height:1.4}
+.m3-ai-h{font-size:12px;font-weight:600}
+.m3-ai-seg{display:inline-flex;align-self:flex-start;border:1px solid color-mix(in srgb,var(--icon) 30%,transparent);border-radius:999px;overflow:hidden}
+.m3-ai-seg button,.m3-ai-b{font:inherit;font-size:12px;line-height:1.2;padding:4px 10px;margin:0;border:0;background:transparent;color:inherit;cursor:pointer}
+.m3-ai-b{border:1px solid color-mix(in srgb,var(--icon) 30%,transparent);border-radius:8px}
+.m3-ai-seg button[aria-pressed="true"]{background:#7c3aed;color:#fff}
+.m3-ai-seg button:focus-visible,.m3-ai-b:focus-visible,.m3-ai-item:focus-visible{outline:2px solid #a78bfa;outline-offset:1px}
+.m3-ai-chk{font-size:12px}
+.m3-ai-item{display:block;width:100%;text-align:left;font:inherit;font-size:12px;line-height:1.35;margin:2px 0 0;padding:3px 6px;border:1px solid transparent;border-radius:6px;background:color-mix(in srgb,var(--icon) 8%,transparent);color:inherit;cursor:pointer}
+.m3-ai-item:hover{border-color:#a78bfa}
+.m3-ai-more{font:inherit;font-size:12px;background:none;border:0;padding:2px 0;color:#a78bfa;text-decoration:underline;cursor:pointer}
+.m3-before .m3-side>*:not(.m3-ai){opacity:.55}
 .m3-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .m3-slot{aspect-ratio:1;border:1px dashed color-mix(in srgb,var(--icon) 40%,transparent);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;cursor:pointer;position:relative;overflow:hidden;background:repeating-conic-gradient(color-mix(in srgb,var(--icon) 8%,transparent) 0 25%,transparent 0 50%) 0 0/16px 16px}
 .m3-slot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
@@ -225,6 +239,8 @@
       $("m3File").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) openFile(f).catch((err) => setNote(err.message, "err")); });
       $("m3PhotosBtn").addEventListener("click", () => { S.view = S.view === "photos" ? "edit" : "photos"; renderSide(); });
       $("m3SharedBtn").addEventListener("click", () => { S.view = S.view === "shared" ? "edit" : "shared"; renderSide(); if (S.view === "shared") loadShared(); });
+      // While "Before" is shown the model is read-only: any click outside the AI change bar and the 3D view (which has its own view buttons and picks nothing) goes back to After and is not used.
+      r.addEventListener("click", (e) => { if (!showingBefore() || !e.target.closest) return; if (e.target.closest("#m3AiBar, #m3View")) return; e.stopPropagation(); e.preventDefault(); refuseInBefore(); }, true);
       const view = $("m3View");
       view.addEventListener("dragover", (e) => { e.preventDefault(); });
       view.addEventListener("drop", (e) => { e.preventDefault(); const f = [...(e.dataTransfer?.files || [])][0]; if (f) openFile(f).catch((err) => setNote(err.message, "err")); });
@@ -243,6 +259,7 @@
   }
   function renderSide() {
     const side = $("m3Side"); if (!side) return;
+    { const root = $("m3Root"); if (root) root.classList.toggle("m3-before", showingBefore()); }
     if (window.SyokMesh3DPro && window.SyokMesh3DPro.renderSide && window.SyokMesh3DPro.renderSide(side, api())) return;
     if (S.view === "photos") return renderPhotos(side);
     if (S.view === "shared") return renderShared(side);
@@ -256,6 +273,7 @@
 <div class="m3-log" id="m3Log">${S.log.map((l) => `<div class="${l.role === "u" ? "u" : "a"}">${l.role === "u" ? "🗣 " : ""}${esc(l.text)}</div>`).join("")}</div>
 <div class="m3-row" style="margin-top:6px"><button class="btn secondary small" type="button" id="m3Undo" ${S.hist && S.hist.ops.length ? "" : "disabled"}>↶ Undo</button><button class="btn secondary small" type="button" id="m3Redo" ${S.hist && S.hist.undone.length ? "" : "disabled"}>↷ Redo</button><button class="btn secondary small" type="button" id="m3Reset" ${S.hist && S.hist.ops.length ? "" : "disabled"}>Reset</button><span class="m3-chip" title="Edits so far">${S.hist ? S.hist.ops.length : 0} edits</span></div>
 <p class="note" style="margin-top:6px">Sizes are exact millimetres. If the file came in the wrong size, say e.g. “the total height is 120 mm”.</p></div>`;
+    h += aiBarHtml();
     h += `<div class="box"><h3>Save & share</h3><div class="m3-row">
 <button class="btn small" type="button" id="m3Glb" ${m ? "" : "disabled"}>⬇ GLB</button><button class="btn small" type="button" id="m3Stl" ${m ? "" : "disabled"}>⬇ STL (3D print)</button><button class="btn secondary small" type="button" id="m3Obj" ${m ? "" : "disabled"}>⬇ OBJ</button></div>
 <div class="m3-row" style="margin-top:6px"><button class="btn secondary small" type="button" id="m3Share" ${m ? "" : "disabled"}>${S.shared ? "💾 Save new version to team" : "👥 Share with team"}</button>${S.shared ? `<span class="m3-chip">shared · v${S.shared.version}</span>` : ""}</div>
@@ -264,16 +282,89 @@
     side.querySelectorAll("[data-part]").forEach((el) => el.addEventListener("click", () => { S.selected = S.selected === el.dataset.part ? null : el.dataset.part; rebuildScene(S.hist.model, false); render(); }));
     $("m3Go")?.addEventListener("click", () => runPrompt().catch((e) => setNote(e.message, "err")));
     $("m3Prompt")?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runPrompt().catch((err) => setNote(err.message, "err")); } });
-    $("m3Undo")?.addEventListener("click", () => { S.hist.undo(); afterEdit("Undone."); });
-    $("m3Redo")?.addEventListener("click", () => { S.hist.redo(); afterEdit("Redone."); });
-    $("m3Reset")?.addEventListener("click", () => { S.hist.reset(); S.log.push({ role: "a", text: "Back to the original file." }); afterEdit(""); });
+    bindAi(side);
+    $("m3Undo")?.addEventListener("click", () => { if (refuseInBefore()) return; afterEdit(undoStep()); });
+    $("m3Redo")?.addEventListener("click", () => { if (refuseInBefore()) return; afterEdit(redoStep()); });
+    $("m3Reset")?.addEventListener("click", () => { if (refuseInBefore()) return; S.hist.reset(); S.log.push({ role: "a", text: "Back to the original file." }); afterEdit(""); });
     $("m3Glb")?.addEventListener("click", () => download("glb").catch((e) => setNote(e.message, "err")));
     $("m3Stl")?.addEventListener("click", () => download("stl").catch((e) => setNote(e.message, "err")));
     $("m3Obj")?.addEventListener("click", () => download("obj").catch((e) => setNote(e.message, "err")));
     $("m3Share")?.addEventListener("click", () => share().catch((e) => setNote(e.message, "err")));
     const log = $("m3Log"); if (log) log.scrollTop = log.scrollHeight;
   }
-  function afterEdit(say) { if (say) S.log.push({ role: "a", text: say }); S.selected = S.hist.model.parts.some((p) => p.name === S.selected) ? S.selected : null; rebuildScene(S.hist.model, false); render(); }
+  // ---------------------------------------------------------------- the "AI change" bar: Keep / Undo, Before | After, and what the change did to the print check
+  // S.ai = { hist, before, after, size, parts: [n before, n after], dims: [text before, text after], showing: "after" | "before", check }
+  // It is only valid while the model in the history is still the one that AI request made; any other edit, Undo/Redo, reset, new file or project drops it.
+  const aiMarks = new WeakMap(); // model made by an AI request → how many edits that request had (so Undo can say "the AI change")
+  const boxText = (m) => { const b = C.modelBox(m); return b ? b.size.map((v) => C.round(v)).join(" × ") : "empty"; };
+  function aiLive() { const a = S.ai; if (a && S.hist === a.hist && S.hist.model === a.after && !S.hist.undone.length) return a; S.ai = null; return null; }
+  function showingBefore() { const a = aiLive(); return !!a && a.showing === "before"; }
+  /** Before is on screen: nothing may change the real model. Goes back to After and says so; true = the caller must stop. */
+  function refuseInBefore() {
+    if (!showingBefore()) return false;
+    const ta = $("m3Prompt"), typed = ta ? ta.value : ""; // (the side panel is drawn again: what was typed is kept)
+    setAiView("after"); { const t2 = $("m3Prompt"); if (t2 && typed) t2.value = typed; } setNote("That was not done — the view was showing the model from before the AI change. It is back on After now; press it again.", "err"); return true;
+  }
+  function undoStep() { const lg = S.hist.lastGroup(), ai = !!lg && aiMarks.get(S.hist.model) === lg.size; S.hist.undo(); return ai ? `Undid the AI change (${lg.size} edit${lg.size === 1 ? "" : "s"}).` : "Undone."; }
+  function redoStep() { S.hist.redo(); const lg = S.hist.lastGroup(); return lg && aiMarks.get(S.hist.model) === lg.size ? `Redid the AI change (${lg.size} edit${lg.size === 1 ? "" : "s"}).` : "Redone."; }
+  function aiBarHtml() {
+    const ai = aiLive(); if (!ai) return "";
+    const n = ai.size, sizeTxt = ai.dims[0] === ai.dims[1] ? `Size ${ai.dims[1]} mm (same)` : `Size ${ai.dims[0]} → ${ai.dims[1]} mm`;
+    const partsTxt = ai.parts[0] !== ai.parts[1] ? ` · ${ai.parts[0]} → ${ai.parts[1]} part${ai.parts[1] === 1 ? "" : "s"}` : "";
+    const b = ai.showing === "before";
+    return `<div class="m3-ai" id="m3AiBar" role="group" aria-label="AI change"><div class="m3-ai-h" id="m3AiHead">AI made ${n} change${n === 1 ? "" : "s"}. ${sizeTxt}${partsTxt}</div>
+<div class="m3-ai-seg" role="group" aria-label="Show the model before or after the AI change"><button type="button" id="m3AiBefore" aria-pressed="${b}" title="Look at the model as it was before the AI change (view only — nothing is edited)">Before</button><button type="button" id="m3AiAfter" aria-pressed="${!b}" title="Look at the model as it is now">After</button></div>
+<div class="m3-row"><button type="button" class="m3-ai-b" id="m3AiUndo" title="Take back everything the AI just did, in one step">Undo AI change</button><button type="button" class="m3-ai-b" id="m3AiKeep" title="Keep the AI change and close this bar">Keep</button></div>
+${aiCheckHtml(ai)}</div>`;
+  }
+  function aiCheckHtml(ai) {
+    const c = ai.check; if (!c) return "";
+    const E = (x) => esc(x); let h = '<div class="m3-ai-chk" id="m3AiChk" aria-live="polite">';
+    if (c.state === "pending") return h + "Checking…</div>";
+    if (c.state === "err") return h + "Could not check this change.</div>";
+    const part = c.partial ? " (not everything could be checked)" : "";
+    if (!c.added.length) h += "✓ No new problems" + E(part);
+    else {
+      h += `⚠ ${c.added.length} new problem${c.added.length === 1 ? "" : "s"}:` + E(part);
+      c.added.slice(0, 3).forEach((it, i) => { const names = (it.parts && it.parts.length ? it.parts : it.part ? [it.part] : []); h += `<button type="button" class="m3-ai-item" data-ai-item="${i}" ${names.length ? `title="Select ${E(names[0])}"` : ""}>${E(it.text)}</button>`; });
+      if (c.added.length > 3) h += `<button type="button" class="m3-ai-more" id="m3AiMore" title="Open the Print check tab">+ ${c.added.length - 3} more</button>`;
+    }
+    if (c.fixed && c.fixed.length) { const t = c.fixed[0].text; if (t.length <= 90) h += `<div>Also fixed: ${E(t)}${c.fixed.length > 1 ? ` (+${c.fixed.length - 1} more)` : ""}</div>`; }
+    return h + "</div>";
+  }
+  function setAiView(which) {
+    const ai = aiLive(); if (!ai) return; ai.showing = which;
+    if (S.hist) rebuildScene(S.hist.model, false); paintHud(); renderSide();
+  }
+  function bindAi(side) {
+    const ai = aiLive(); if (!ai || !side) return;
+    const on = (id, f) => $(id)?.addEventListener("click", f);
+    on("m3AiBefore", () => { setAiView("before"); $("m3AiBefore")?.focus(); });
+    on("m3AiAfter", () => { setAiView("after"); $("m3AiAfter")?.focus(); });
+    on("m3AiKeep", () => { const wasBefore = showingBefore(); S.ai = null; if (wasBefore) rebuildScene(S.hist.model, false); paintHud(); renderSide(); /* Keep while Before is shown: the picture and the line on the view go back to the real model */ const t = $("m3Prompt"); if (t) t.focus(); });
+    on("m3AiUndo", () => {
+      if (S.busy) return; ai.showing = "after"; const note = undoStep(); afterEdit(note); setNote(note, "ok");
+    });
+    side.querySelectorAll("[data-ai-item]").forEach((el) => el.addEventListener("click", () => {
+      const it = ai.check && ai.check.added[+el.dataset.aiItem], name = it && ((it.parts && it.parts[0]) || it.part);
+      if (!name || !S.hist.model.parts.some((p) => p.name === name)) return;
+      ai.showing = "after"; S.selected = name; rebuildScene(S.hist.model, false); render();
+    }));
+    on("m3AiMore", () => { ai.showing = "after"; const P = window.SyokMesh3DPro; if (P && P._go) { rebuildScene(S.hist.model, false); paintHud(); P._go("check"); } });
+  }
+  /** Runs the print check on what the AI change did, after the screen has been drawn (never blocks the click). */
+  async function aiCheck(ai) {
+    const P = window.SyokMesh3DPro; if (!P || !P.editCheck) return;
+    ai.check = { state: "pending" }; renderSide();
+    await new Promise((res) => { let gone = false; const go = () => { if (!gone) { gone = true; res(); } }; requestAnimationFrame(() => setTimeout(go, 20)); setTimeout(() => { if (document.hidden) go(); }, 200); setTimeout(go, 1500); });
+    if (S.ai !== ai) return;
+    try {
+      const info = P.checkInfo ? P.checkInfo(ai.before) : {}, opts = {}; if (info.bed) opts.bed = info.bed; if (info.check) opts.beforeCheck = info.check;
+      const r = P.editCheck(ai.before, ai.after, opts); ai.check = { state: "done", added: r.added || [], fixed: r.fixed || [], partial: !!r.partial, ok: !!r.ok };
+    } catch (e) { ai.check = { state: "err" }; }
+    if (S.ai === ai) renderSide();
+  }
+  function afterEdit(say) { S.ai = null; if (say) S.log.push({ role: "a", text: say }); S.selected = S.hist.model.parts.some((p) => p.name === S.selected) ? S.selected : null; rebuildScene(S.hist.model, false); render(); }
 
   /** Waits until the Pro screen's cutting engine has arrived (or has given up); returns at once when there is no Pro screen. */
   const cuttingEngine = () => (window.SyokMesh3DPro && window.SyokMesh3DPro.engine ? window.SyokMesh3DPro.engine() : Promise.resolve(false));
@@ -318,9 +409,10 @@
   async function runPrompt() {
     const ta = $("m3Prompt"); const text = (ta && ta.value || "").trim();
     if (!text || !S.hist || S.busy) return;
-    S.busy = true; ta.value = ""; S.log.push({ role: "u", text }); renderSide(); setNote("Thinking… (a free AI can take up to a minute)", "");
+    if (refuseInBefore()) return; // the text stays in the box
+    S.ai = null; S.busy = true; ta.value = ""; S.log.push({ role: "u", text }); renderSide(); setNote("Thinking… (a free AI can take up to a minute)", "");
     try {
-      let roundNote = ""; const sys = C.systemPrompt(S.hist.model, S.selected);
+      let roundNote = "", aiNew = null; const sys = C.systemPrompt(S.hist.model, S.selected);
       let reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }]);
       let parsed = C.parseReply(reply);
       // Checking a cut means making it: wait for the engine that will make it for real before checking (a joined pattern checked
@@ -339,11 +431,13 @@
       }
       if (!parsed) throw new Error("The AI did not answer with an edit list (it said: “" + String(reply).replace(/\s+/g, " ").slice(0, 140) + "…”). Try simpler words, e.g. “make it 20% bigger”.");
       if (errs.length) throw new Error("Could not do that: " + errs[0].replace(/^#\d+: /, ""));
-      if (parsed.ops.length) { const mine = S.hist; if (parsed.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again."); const P0 = window.SyokMesh3DPro; if (P0 && P0.takeRoundNotice) P0.takeRoundNotice(); S.hist.apply(C.stampNew(parsed.ops)); roundNote = P0 && P0.takeRoundNotice && parsed.ops.some((o) => o && o.op === "round_edges") ? P0.takeRoundNotice() : ""; }
+      if (parsed.ops.length) { const mine = S.hist; if (parsed.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again."); const P0 = window.SyokMesh3DPro; if (P0 && P0.takeRoundNotice) P0.takeRoundNotice(); const bm = S.hist.model; aiNew = { before: bm, size: parsed.ops.length, parts: bm.parts.length, dims: boxText(bm) }; S.hist.applyGroup(C.stampNew(parsed.ops)); aiMarks.set(S.hist.model, parsed.ops.length); roundNote = P0 && P0.takeRoundNotice && parsed.ops.some((o) => o && o.op === "round_edges") ? P0.takeRoundNotice() : ""; }
       S.log.push({ role: "a", text: (parsed.say || (parsed.ops.length ? "Done." : "No change.")) + (parsed.ops.length ? ` (${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"})` : "") });
       setNote(parsed.ops.length ? "✓ Applied — " + C.sizeLine(S.hist.model) + (roundNote ? ". " + roundNote : "") : "", parsed.ops.length ? "ok" : "");
       afterEdit("");
+      if (aiNew) { const m = S.hist.model; S.ai = { hist: S.hist, before: aiNew.before, after: m, size: aiNew.size, parts: [aiNew.parts, m.parts.length], dims: [aiNew.dims, boxText(m)], showing: "after", check: null }; }
     } finally { S.busy = false; renderSide(); }
+    if (S.ai && S.hist && S.ai.after === S.hist.model) aiCheck(S.ai);
   }
   async function ask(messages) {
     const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 150_000);
@@ -366,6 +460,7 @@
     return out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer;
   }
   async function download(kind) {
+    if (refuseInBefore()) return;
     const m = S.hist.model; let blob, name = (S.name || "model").replace(/[^\w.-]+/g, "_");
     if (kind === "glb") blob = new Blob([await toGlb(m)], { type: "model/gltf-binary" });
     else if (kind === "stl") blob = new Blob([C.toSTL(m)], { type: "model/stl" });
@@ -381,6 +476,7 @@
   const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
   async function share() {
     const r = needRoom(); if (!S.hist) return;
+    if (refuseInBefore()) return;
     if (S.shared) { // a new version = the op log on the same base file (tiny)
       // Opened with edits left out? Then what is on screen is not the whole saved version, and saving it would drop those edits from the newest version for everyone.
       if (S.replay && S.replay.left && !confirm(`${S.replay.left} saved edit${S.replay.left === 1 ? "" : "s"} of this model could not be replayed when it was opened and ${S.replay.left === 1 ? "is" : "are"} not in what you see. A new version saved now will not contain ${S.replay.left === 1 ? "it" : "them"} (older versions keep ${S.replay.left === 1 ? "it" : "them"}). Save anyway?`)) { setNote("Not saved.", ""); return; }
@@ -605,7 +701,7 @@
   function looksLikeMeshJob(text) { return JOB.test(String(text || "")); }
   function chatIntro() { return "🧊 **3D Studio** opened. Drop in a GLB / OBJ / STL / PLY file (or photos), then type what to change — e.g. “make it 150 mm tall”, “lengthen the handle by 20 mm”, “colour the top red”. Sizes are exact millimetres; download as GLB or STL, or share it with your Team room."; }
 
-  const api = () => ({ S, V, C, App, T: () => T, three, toGlb, setNote, render, renderSide, renderPhotos, renderShared, loadShared, rebuildScene, paintHud, frameModel, afterEdit, openFile, download, share, runPrompt, readFile, esc, $ });
+  const api = () => ({ S, V, C, App, T: () => T, three, toGlb, setNote, render, renderSide, renderPhotos, renderShared, loadShared, rebuildScene, paintHud, frameModel, afterEdit, showingBefore, refuseInBefore, undoStep, redoStep, aiBarHtml, bindAi, openFile, download, share, runPrompt, readFile, esc, $ });
   window.SyokMesh3D = {
     api,
     init(bridge) { App = bridge || {}; },

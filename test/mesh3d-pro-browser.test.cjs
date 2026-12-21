@@ -810,6 +810,94 @@ const sx_html = (() => {
     assert.deepStrictEqual(thrown, []); await pg.close();
   });
 
+  // ---- the "AI change" bar on the Pro screen: one Undo per AI request, Before | After, and the automatic check of what the change did
+  const openBoxes = async (boxes, name = "ai-test.obj") => { await page.evaluate(async ({ boxes, name }) => { document.getElementById("sheet-mesh").classList.add("open"); const C = window.SyokMesh3DCore; const parts = boxes.map(([nm, w, h, d, x, y, z]) => { const g = C.boxGeom(w, h, d); for (let i = 0; i < g.pos.length; i += 3) { g.pos[i] += x; g.pos[i + 1] += y; g.pos[i + 2] += z; } return C.newPart(nm, g.pos, g.idx); }); await window.SyokMesh3D.openFile(new File([C.toOBJ({ parts })], name, { type: "text/plain" })); }, { boxes, name }); await W(400); await tab("edit"); };
+  const ai = (ops, say = "Done.") => page.evaluate(({ ops, say }) => { window.__ai = () => ({ ops, say }); }, { ops, say });
+  const ask = async (text) => { await tab("edit"); await page.fill("#m3Prompt", text); await page.click("#m3Go"); await W(500); };
+  const bar = () => page.evaluate(() => { const b = document.getElementById("m3AiBar"); return b ? { text: b.innerText.replace(/\s+/g, " ").trim(), head: document.getElementById("m3AiHead").textContent, chk: (document.getElementById("m3AiChk") || {}).innerText || null, items: [...b.querySelectorAll(".m3-ai-item")].map((e) => e.textContent) } : null; });
+  const waitChk = async (re) => { await page.waitForFunction((src) => { const c = document.getElementById("m3AiChk"); return c && new RegExp(src).test(c.innerText); }, re.source, { timeout: 20000 }); };
+  const two = [["left_box", 20, 20, 20, -30, 10, 0], ["right_box", 20, 20, 20, 30, 10, 0]];
+
+  await check("AI bar (Pro): an AI reply with 3 edits = ONE Undo; the bar says '3 changes' and the size; Redo brings all 3 back", async () => {
+    await openBoxes(two); await ai([{ op: "duplicate_part", target: { part: "left_box" }, y: 40 }, { op: "color", hex: "#00ff00", target: { part: "left_box" } }, { op: "resize", axis: "x", mm: 100 }], "Three edits.");
+    const s0 = await state(); await ask("make three edits"); const b = await bar(); assert.ok(b, "the bar is on screen");
+    assert.strictEqual(b.head, "AI made 3 changes. Size 80 × 20 × 20 → 100 × 75 × 25 mm · 2 → 3 parts");
+    let s = await state(); assert.strictEqual(s.ops, 3); assert.strictEqual(await page.evaluate(() => window.SyokMesh3D._state().hist.groupCount()), 1);
+    await page.evaluate(() => window.SyokMesh3DPro._act("undo")); await W(300); s = await state(); assert.strictEqual(s.ops, 0); assert.deepStrictEqual(s.parts, s0.parts); assert.deepStrictEqual(s.size, s0.size); assert.strictEqual(await bar(), null);
+    assert.strictEqual(await page.evaluate(() => window.SyokMesh3D._state().log.at(-1).text), "Undid the AI change (3 edits)."); await page.evaluate(() => window.SyokMesh3DPro._act("redo")); await W(300); s = await state(); assert.strictEqual(s.ops, 3); assert.strictEqual(s.parts.length, 3); assert.strictEqual(await bar(), null);
+  });
+
+  await check("AI bar (Pro): Before | After — Before draws the old model and says so; a tool button, the menu Undo, Ctrl+Z, a prompt and a part tap change nothing; After returns", async () => {
+    await openBoxes(two); await ai([{ op: "resize", axis: "x", mm: 200 }], "Wider."); await ask("wider");
+    const sceneW = () => page.evaluate(() => { const V = window.SyokMesh3D.api().V, T = window.SyokMesh3D.api().T(); const bb = new T.Box3().setFromObject(V.group); return Math.round((bb.max.x - bb.min.x) * 10) / 10; });
+    assert.strictEqual(await sceneW(), 200); await page.click("#m3AiBefore"); await W(250); assert.strictEqual(await sceneW(), 80, "the scene shows the old width"); assert.ok((await page.textContent(".m3-hud")).startsWith("Showing before the AI change"));
+    await page.click('.m3p-part[data-part="left_box"]'); await W(150); let s = await state(); assert.strictEqual(s.selected, null, "a Parts-list tap picks nothing in Before"); assert.ok((await page.textContent(".m3-hud")).startsWith("Showing") === false, "refused → back on After");
+    await page.click("#m3AiBefore"); await W(200); await page.evaluate(() => window.SyokMesh3DPro._act("undo")); await W(200); s = await state(); assert.strictEqual(s.ops, 1, "menu Undo refused in Before"); assert.strictEqual(await sceneW(), 200);
+    await page.click("#m3AiBefore"); await W(200); await page.keyboard.press("Control+z"); await W(250); s = await state(); assert.strictEqual(s.ops, 1, "Ctrl+Z refused in Before"); 
+    await page.click("#m3AiBefore"); await W(200); await page.evaluate(() => { window.__aiCalls = 0; window.__ai = () => { window.__aiCalls++; return { ops: [{ op: "scale", factor: 2 }], say: "x" }; }; }); await page.fill("#m3Prompt", "typed in before"); await page.keyboard.press("Enter"); await W(300);
+    assert.strictEqual(await page.evaluate(() => window.__aiCalls), 0); s = await state(); assert.strictEqual(s.ops, 1); assert.strictEqual(await page.inputValue("#m3Prompt"), "typed in before");
+    await page.click("#m3AiBefore"); await W(200); await page.evaluate(() => window.SyokMesh3DPro._act("dup")); await W(200); s = await state(); assert.strictEqual(s.ops, 1, "a tool action is refused in Before"); await page.click("#m3AiBefore"); await W(200); await page.click("#m3AiAfter"); await W(200); assert.strictEqual(await sceneW(), 200); assert.ok(!(await page.textContent(".m3-hud")).startsWith("Showing"));
+    // keyboard reachable: Tab to the buttons and press Enter / Space
+    await page.focus("#m3AiBefore"); await page.keyboard.press("Enter"); await W(200); assert.strictEqual(await page.evaluate(() => document.activeElement.id), "m3AiBefore", "focus stays on the button"); assert.strictEqual(await sceneW(), 80); await page.keyboard.press("Tab"); assert.strictEqual(await page.evaluate(() => document.activeElement.id), "m3AiAfter"); await page.keyboard.press("Space"); await W(200); assert.strictEqual(await sceneW(), 200);
+    await page.keyboard.press("Tab"); assert.strictEqual(await page.evaluate(() => document.activeElement.id), "m3AiUndo"); await page.keyboard.press("Tab"); assert.strictEqual(await page.evaluate(() => document.activeElement.id), "m3AiKeep");
+    assert.deepStrictEqual(await page.evaluate(() => ["m3AiBefore", "m3AiAfter", "m3AiUndo", "m3AiKeep"].map((id) => !!document.getElementById(id).textContent.trim() && document.getElementById(id).tagName)), ["BUTTON", "BUTTON", "BUTTON", "BUTTON"]);
+  });
+
+  await check("AI bar (Pro): Undo AI change takes back the whole request; Keep closes the bar and keeps the change; a later edit or a new request removes it", async () => {
+    await openBoxes(two); await ai([{ op: "resize", axis: "y", mm: 60 }, { op: "color", hex: "#ff0000", target: { part: "left_box" } }], "Taller, red."); await ask("taller and red");
+    await page.click("#m3AiUndo"); await W(300); let s = await state(); assert.strictEqual(s.ops, 0); assert.strictEqual(await bar(), null); assert.strictEqual(await page.evaluate(() => window.SyokMesh3D._state().log.at(-1).text), "Undid the AI change (2 edits).");
+    await ask("again"); await page.click("#m3AiKeep"); await W(150); s = await state(); assert.strictEqual(await bar(), null); assert.strictEqual(s.ops, 2);
+    await ask("again"); assert.ok(await bar()); await page.evaluate(() => window.SyokMesh3DPro._act("floor")); await W(300); assert.strictEqual(await bar(), null, "a later edit removes the bar");
+    await ask("again"); assert.ok(await bar()); await ai([], "Fine."); await ask("is it fine?"); assert.strictEqual(await bar(), null, "a question closes the old bar");
+    await ai([{ op: "resize", axis: "y", mm: 30 }]); await ask("again"); assert.ok(await bar()); await page.evaluate(() => window.SyokMesh3DPro._act("new")); await W(300); assert.strictEqual(await bar(), null, "a new project removes the bar");
+  });
+
+  await check("AI bar (Pro) check line: moving one box into another → '⚠ 1 new problem' naming both parts; clicking it selects a named part", async () => {
+    await openBoxes(two); await ai([{ op: "move", target: { part: "right_box" }, x: -45 }], "Moved."); await page.evaluate(() => { window.SyokMesh3D._state().selected = null; }); await ask("move the right_box left");
+    await waitChk(/new problem/); const b = await bar(); assert.ok(/^⚠ 1 new problem:/.test(b.chk), b.chk); assert.strictEqual(b.items.length, 1); assert.ok(b.items[0].includes("left_box") && b.items[0].includes("right_box"), b.items[0]);
+    await page.click(".m3-ai-item"); await W(250); const s = await state(); assert.ok(["left_box", "right_box"].includes(s.selected), "selected " + s.selected); assert.ok(await bar(), "the bar stays");
+  });
+
+  await check("AI bar (Pro) check line: a recolour → '✓ No new problems'; a part that already floated before is not reported", async () => {
+    await openBoxes(two); await ai([{ op: "color", hex: "#336699", target: { part: "left_box" } }], "Blue."); await ask("make the left_box blue"); await waitChk(/No new problems|new problem/); let b = await bar(); assert.ok(/^✓ No new problems/.test(b.chk), b.chk);
+    await openBoxes([...two, ["floater", 10, 10, 10, 0, 80, 60]]); const pre = await page.evaluate(() => window.SyokMesh3DPro.printCheck(window.SyokMesh3D._state().hist.model, { bed: [220, 250, 220] }).issues.some((i) => /floating/.test(i.key))); assert.ok(pre, "the test model really has a floating part before the AI change");
+    await ai([{ op: "color", hex: "#aa2200", target: { part: "left_box" } }], "Red."); await ask("make the left_box red"); await waitChk(/No new problems|new problem/); b = await bar(); assert.ok(/^✓ No new problems/.test(b.chk) && !/floater|floating/.test(b.text), b.text);
+    // …but a part the AI makes float IS reported
+    await openBoxes(two); await ai([{ op: "move", target: { part: "right_box" }, y: 60 }], "Lifted."); await ask("lift the right_box"); await waitChk(/new problem|No new/); b = await bar(); assert.ok(/⚠ 1 new problem/.test(b.chk) && /right_box/.test(b.items[0]) && /floating/.test(b.items[0]), JSON.stringify(b));
+  });
+
+  await check("AI bar (Pro) check line: it shows 'Checking…' first and does not block (the page paints between the change and the check)", async () => {
+    await openBoxes(two); await ai([{ op: "color", hex: "#336699", target: { part: "left_box" } }], "Blue.");
+    const seen = await page.evaluate(() => new Promise((res) => { const got = []; const mo = new MutationObserver(() => { const c = document.getElementById("m3AiChk"); if (c) got.push(c.innerText.trim().slice(0, 12)); }); mo.observe(document.getElementById("m3Side"), { childList: true, subtree: true, characterData: true }); document.getElementById("m3Prompt").value = "blue"; document.getElementById("m3Go").click(); setTimeout(() => { mo.disconnect(); res(got); }, 3500); }));
+    assert.ok(seen.some((t) => /^Checking/.test(t)), JSON.stringify(seen)); assert.ok(seen.some((t) => /No new/.test(t)), JSON.stringify(seen)); assert.ok(seen.findIndex((t) => /^Checking/.test(t)) < seen.findIndex((t) => /No new/.test(t)));
+  });
+
+  await check("AI bar (Pro): several problems list at most 3 and a '+ N more' link opens the Print check tab", async () => {
+    await openBoxes([["a", 20, 20, 20, 0, 10, 0], ["b", 20, 20, 20, 60, 10, 0], ["c", 20, 20, 20, 120, 10, 0], ["d", 20, 20, 20, 180, 10, 0], ["e", 20, 20, 20, -60, 10, 0]]);
+    await ai([{ op: "move", target: { part: "b" }, x: -50 }, { op: "move", target: { part: "c" }, x: -105 }, { op: "move", target: { part: "d" }, x: -165 }, { op: "move", target: { part: "e" }, x: 55 }], "Pile them up.");
+    await ask("pile them up"); await waitChk(/new problem/); const b = await bar(); const n = +/⚠ (\d+) new problems?/.exec(b.chk)[1]; assert.ok(n >= 4 && b.items.length === 3, JSON.stringify(b)); assert.ok(new RegExp(`\\+ ${n - 3} more`).test(b.chk), b.chk);
+    await page.click("#m3AiMore"); await W(300); assert.strictEqual(await page.evaluate(() => document.querySelector('.m3p-rb.on').dataset.tab), "check");
+  });
+
+  await check("AI bar: the print-bed setting is used for the check, and no check line appears while the Pro core is missing", async () => {
+    await openBoxes([["left_box", 20, 20, 20, -30, 10, 0]]); await tab("check"); await page.evaluate(() => { const sel = document.getElementById("m3pBed"); sel.value = [...sel.options][0].value; sel.dispatchEvent(new Event("change")); });
+    const bedOpt = await page.evaluate(() => window.SyokMesh3DPro._st.bed); await tab("edit"); await ai([{ op: "resize", axis: "x", mm: 60 }], "Wider."); await ask("wider"); await waitChk(/No new|new problem/);
+    assert.deepStrictEqual(await page.evaluate(() => window.SyokMesh3DPro.checkInfo({}).bed), bedOpt.split(",").map(Number));
+    const gone = await page.evaluate(async () => { const P = window.SyokMesh3DPro, keep = P.editCheck; P.editCheck = undefined; document.getElementById("m3Prompt").value = "x"; window.__ai = () => ({ ops: [{ op: "resize", axis: "x", mm: 70 }], say: "ok" }); document.getElementById("m3Go").click(); await new Promise((r) => setTimeout(r, 600)); const r = { bar: !!document.getElementById("m3AiBar"), chk: !!document.getElementById("m3AiChk") }; P.editCheck = keep; return r; });
+    assert.deepStrictEqual(gone, { bar: true, chk: false });
+  });
+
+  await check("AI bar text sizes (signed in, sx-on): each part of the bar keeps exactly the size 3D Studio's style sheet gives it (12px), and none is above 13.5px", async () => {
+    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message)); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx");
+    await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokAstra && window.SyokMesh3DPro.editCheck && document.querySelector('.m3p-rb[data-tab="edit"]'), null, { timeout: 90000 });
+    assert.ok(await pg.evaluate(() => document.documentElement.classList.contains("sx-on") && getComputedStyle(document.body).fontSize === "14px"), "the live signed-in look");
+    await pg.click('#m3Side .m3p-tile[data-act="new"]'); await pg.waitForFunction(() => document.querySelector("#m3View canvas"), null, { timeout: 90000 }); await pg.waitForTimeout(400);
+    await pg.evaluate(() => { window.__ai = () => ({ ops: [{ op: "scale", factor: 1.5 }, { op: "duplicate_part", target: { part: "base plate" }, y: 30 }], say: "ok" }); }); await pg.click('.m3p-rb[data-tab="edit"]'); await pg.fill("#m3Prompt", "bigger"); await pg.click("#m3Go");
+    await pg.waitForFunction(() => { const c = document.getElementById("m3AiChk"); return c && !/^Checking/.test(c.innerText.trim()); }, null, { timeout: 30000 }); await pg.waitForTimeout(200);
+    const r = await pg.evaluate(() => { const q = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 0).map((e) => getComputedStyle(e).fontSize); const all = [...document.querySelectorAll("#m3AiBar, #m3AiBar *")].map((e) => parseFloat(getComputedStyle(e).fontSize)); return { head: q(".m3-ai-h"), seg: q(".m3-ai-seg button"), btn: q(".m3-ai-b"), chk: q(".m3-ai-chk"), item: q(".m3-ai-item"), max: Math.max(...all), n: all.length }; });
+    for (const k of ["head", "seg", "btn", "chk"]) assert.ok(r[k].length && r[k].every((v) => v === "12px"), k + " is 12px: " + JSON.stringify(r)); assert.ok(r.max <= 13.5 && r.n >= 8, JSON.stringify(r)); assert.deepStrictEqual(thrown, []); await pg.close();
+  });
+
   await check("no errors were thrown on the page during the whole run", async () => { assert.deepStrictEqual(errors.filter((e) => !/favicon|net::ERR_FAILED/.test(e)), []); });
 
   await browser.close(); server.close();

@@ -694,6 +694,121 @@ t("print check · limits: a 20,000-triangle model is quick; heavy pair compariso
   assert.deepStrictEqual(r.contacts, []); assert.ok(/more than 40 parts/.test(r.contacts_note)); assert.strictEqual(r.parts[40].wall.median, 2);
 });
 
+// ------------------------------------------------------------------ print check keys, and "what did this change do?" (editCheck)
+// Every problem printCheck names carries a stable machine key (no numbers from the geometry in it), so two checks of a changed model can be compared.
+const KEYED = (() => {
+  const prism = (poly, L) => { const n = poly.length, pos = [], idx = []; for (const z of [0, L]) for (const [x, y] of poly) pos.push(x, y, z); for (let i = 1; i < n - 1; i++) idx.push(0, i + 1, i, n, n + i, n + i + 1); for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(i, j, n + j, i, n + j, n + i); } return P.oriented({ pos: new Float32Array(pos), idx: new Uint32Array(idx) }); };
+  const one = (name, g) => ({ parts: [C.newPart(name, g.pos, g.idx)] }), union = (a, b) => P.csg(a, b, "union"), box = C.boxGeom(20, 20, 20);
+  const flip = (g, k) => { const r = { pos: g.pos, idx: Uint32Array.from(g.idx) }; for (let q = 0; q < (k || r.idx.length); q += 3) { const x = r.idx[q + 1]; r.idx[q + 1] = r.idx[q + 2]; r.idx[q + 2] = x; } return r; };
+  const tip = (s) => { const pos = [0, 0, 0, 5, 10 * s, 5, -5, 10 * s, 5, -5, 10 * s, -5, 5, 10 * s, -5], idx = s > 0 ? [0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 1, 2, 3, 1, 3, 4] : [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1, 1, 3, 2, 1, 4, 3]; return { pos: new Float32Array(pos), idx: new Uint32Array(idx) }; };
+  const hourglass = P.tidy(P.merge([tip(1), tip(-1)])), threeFaces = { pos: new Float32Array([...box.pos, 0, 30, 0]), idx: Uint32Array.from([...box.idx, box.idx[0], box.idx[1], box.pos.length / 3]) };
+  const flatTri = { pos: box.pos, idx: Uint32Array.from([...box.idx, 0, 0, 1]) };
+  const models = {
+    empty: { parts: [] }, bed: { parts: [cube("big", 300, 0, 0, 0)] }, floor: { parts: [cube("high", 20, 0, 5, 0)] },
+    open: one("lid", { pos: box.pos, idx: box.idx.slice(0, 30) }), nonmanifold: one("fins", threeFaces), degenerate: one("flat", flatTri), insideout: one("shell", flip(box)),
+    flipped: one("boxy", flip(box, 3)), pinch: one("hourglass", hourglass),
+    wall: hollowBox(0.4), edge: one("roof", prism([[0, 0], [30, 0], [15, 5]], 20)), notch: run([{ op: "add_model", kind: "star", points: 24, radius: 8 }], { parts: [] }),
+    detail: one("gear", P.KINDS.gear.make({ teeth: 60, radius: 10 })),
+    slot: one("blocks", union(union(shift(C.boxGeom(40.3, 4, 20), 0, -1.9, 0), shift(C.boxGeom(20, 20, 20), -10.15, 10, 0)), shift(C.boxGeom(20, 20, 20), 10.15, 10, 0))),
+    overlap: { parts: [cube("a", 20, 0, 0, 0), cube("b", 20, 15, 0, 0)] }, overlaps: { parts: [cube("a", 20, 0, 0, 0), cube("b", 20, 15, 0, 0), cube("c", 20, 30, 0, 0)] },
+    inside: { parts: [cube("big", 40, 0, 0, 0), cube("small", 10, 0, 10, 0)] }, gap: { parts: [cube("a", 20, 0, 0, 0), cube("b", 20, 20.3, 0, 0)] },
+    floating: { parts: [cube("a", 20, 0, 0, 0), cube("up", 10, 0, 40, 0)] },
+  };
+  return models;
+})();
+t("print check · every problem it can name carries a stable key with no measurement in it", () => {
+  const seen = new Set(), kindOf = (k) => k.split(":")[0];
+  for (const [label, model] of Object.entries(KEYED)) {
+    const r = P.printCheck(model);
+    for (const i of r.issues) {
+      assert.ok(typeof i.key === "string" && i.key.length > 0, `${label}: an issue has no key: ${JSON.stringify(i)}`);
+      assert.ok(!/\d/.test(i.key), `${label}: key “${i.key}” has a digit (all part names here are digit-free, so it must come from a measurement)`);
+      assert.ok(typeof i.level === "string" && typeof i.text === "string" && "part" in i, "level, text and part are still there");
+      seen.add(kindOf(i.key));
+    }
+    assert.strictEqual(new Set(r.issues.map((i) => i.key)).size, r.issues.length, `${label}: two issues share a key: ${r.issues.map((i) => i.key)}`);
+  }
+  for (const k of ["empty", "bed", "floor", "open", "nonmanifold", "degenerate", "insideout", "flipped", "pinch", "wall", "edge", "notch", "detail", "slot", "overlap", "inside", "gap", "floating"]) assert.ok(seen.has(k), `no model made the check name a “${k}” problem (seen: ${[...seen]})`);
+  // the same problem keeps its key when the numbers change (a thinner wall, a bigger overlap)
+  assert.deepStrictEqual(P.printCheck(hollowBox(0.3)).issues.map((i) => i.key), P.printCheck(hollowBox(0.5)).issues.map((i) => i.key));
+  assert.deepStrictEqual(P.printCheck({ parts: [cube("a", 20, 0, 0, 0), cube("b", 20, 15, 0, 0)] }).issues.map((i) => i.key), P.printCheck({ parts: [cube("a", 20, 0, 0, 0), cube("b", 20, 10, 0, 0)] }).issues.map((i) => i.key));
+  assert.deepStrictEqual(P.printCheck(KEYED.gap).issues.map((i) => i.key), ["gap:a|b"], "names are sorted inside a pair key");
+  assert.deepStrictEqual(P.printCheck({ parts: [cube("b", 20, 0, 0, 0), cube("a", 20, 20.3, 0, 0)] }).issues.map((i) => i.key), ["gap:a|b"]);
+});
+t("edit check · a part moved into another is reported as that one new overlap, naming both parts and the shared volume", () => {
+  const before = { parts: [cube("base", 20, 0, 0, 0), cube("gear", 20, 40, 0, 0)] }, after = { parts: [cube("base", 20, 0, 0, 0), cube("gear", 20, 15, 0, 0)] };
+  const r = P.editCheck(before, after);
+  assert.deepStrictEqual(r.added.map((i) => i.key), ["overlap:base|gear"], JSON.stringify(r)); assert.deepStrictEqual(r.fixed, []); assert.strictEqual(r.ok, false); assert.strictEqual(r.partial, false);
+  const a = r.added[0]; assert.deepStrictEqual(a.parts, ["base", "gear"]); assert.strictEqual(a.level, "info");
+  assert.ok(/“base” now overlaps “gear” by about 2000 mm³/.test(a.text), a.text); assert.ok(!/0\.0 mm/.test(a.text));
+  // already overlapping before: a bigger overlap is not news; moving apart is a fix
+  const was = { parts: [cube("base", 20, 0, 0, 0), cube("gear", 20, 15, 0, 0)] }, deeper = { parts: [cube("base", 20, 0, 0, 0), cube("gear", 20, 8, 0, 0)] };
+  assert.deepStrictEqual(P.editCheck(was, deeper), { added: [], fixed: [], ok: true, partial: false });
+  const fixed = P.editCheck(was, before); assert.deepStrictEqual([fixed.added, fixed.fixed.map((i) => i.key), fixed.ok], [[], ["overlap:base|gear"], true]); assert.ok(/no longer overlap/.test(fixed.fixed[0].text));
+  // one part completely inside another
+  const nested = P.editCheck({ parts: [cube("big", 40, 0, 0, 0), cube("small", 10, 0, 60, 0)] }, KEYED.inside);
+  assert.deepStrictEqual(nested.added.map((i) => i.key), ["inside:big|small"], JSON.stringify(nested)); assert.ok(/“small” is now completely inside “big”/.test(nested.added[0].text));
+  // a pair that goes from partly overlapping to completely inside is the same old problem, not a new one
+  const partly = { parts: [cube("big", 40, 0, 0, 0), cube("small", 10, 0, 35, 0)] };
+  assert.deepStrictEqual(P.editCheck(partly, KEYED.inside), { added: [], fixed: [], ok: true, partial: false }); assert.deepStrictEqual(P.editCheck(KEYED.inside, partly), { added: [], fixed: [], ok: true, partial: false });
+  // a small gap shows the real distance, and is a warning
+  const g2 = P.editCheck({ parts: [cube("a", 20, 0, 0, 0), cube("b", 20, 40, 0, 0)] }, KEYED.gap); assert.deepStrictEqual(g2.added.map((i) => [i.key, i.level]), [["gap:a|b", "warn"]]); assert.ok(/“a” and “b” are now only 0\.3 mm apart/.test(g2.added[0].text), g2.added[0].text);
+});
+t("edit check · lifting a part off the floor is a new floating part; putting it back is a fix", () => {
+  const onTop = { parts: [cube("base", 20, 0, 0, 0), cube("top", 10, 0, 20, 0)] }, lifted = { parts: [cube("base", 20, 0, 0, 0), cube("top", 10, 0, 25, 0)] };
+  let r = P.editCheck(onTop, lifted); assert.deepStrictEqual(r.added.map((i) => [i.key, i.level, i.parts]), [["floating:top", "warn", ["top"]]], JSON.stringify(r)); assert.ok(/“top” is floating/.test(r.added[0].text)); assert.deepStrictEqual(r.fixed, []);
+  r = P.editCheck(lifted, onTop); assert.deepStrictEqual([r.added, r.fixed.map((i) => i.key), r.ok, r.partial], [[], ["floating:top"], true, false]); assert.ok(/“top” is no longer floating/.test(r.fixed[0].text));
+  // a problem the model already had is never reported again
+  const hover = { parts: [cube("base", 20, 0, 0, 0), cube("float", 10, 0, 50, 0), cube("mover", 20, 60, 0, 0)] };
+  r = P.editCheck(hover, { parts: [cube("base", 20, 0, 0, 0), cube("float", 10, 0, 50, 0), cube("mover", 20, 15, 0, 0)] });
+  assert.deepStrictEqual(r.added.map((i) => i.key), ["overlap:base|mover"], JSON.stringify(r)); assert.ok(!r.added.some((i) => /float/.test(i.key)) && !r.fixed.length);
+  // nothing changed: nothing reported, and the many old problems stay out
+  const old = { parts: [KEYED.open.parts[0], cube("base", 20, 0, 0, 0), cube("float", 10, 0, 50, 0)] }; assert.deepStrictEqual(P.editCheck(old, old), { added: [], fixed: [], ok: true, partial: true });
+});
+t("edit check · scaling past the print bed, a thin wall, and a hole in the surface are each reported once, by name", () => {
+  let r = P.editCheck({ parts: [cube("box", 20, 0, 0, 0)] }, { parts: [cube("box", 300, 0, 0, 0)] }); assert.deepStrictEqual(r.added.map((i) => i.key), ["bed"]); assert.ok(/Too big for a 220 × 250 × 220 mm print bed/.test(r.added[0].text));
+  r = P.editCheck({ parts: [cube("box", 300, 0, 0, 0)] }, { parts: [cube("box", 20, 0, 0, 0)] }); assert.deepStrictEqual([r.added, r.fixed.map((i) => i.key)], [[], ["bed"]]);
+  assert.deepStrictEqual(P.editCheck({ parts: [cube("box", 300, 0, 0, 0)] }, { parts: [cube("box", 250, 0, 0, 0)] }, { bed: [400, 400, 400] }).added, [], "the bed size is passed through");
+  r = P.editCheck(hollowBox(2), hollowBox(0.4)); assert.deepStrictEqual(r.added.map((i) => i.key), ["wall:cube"], JSON.stringify(r)); assert.ok(/thin walls/.test(r.added[0].text));
+  assert.deepStrictEqual(P.editCheck(hollowBox(2), hollowBox(1.2), { minWall: 1.5 }).added.map((i) => i.key), ["wall:cube"], "minWall is passed through"); assert.deepStrictEqual(P.editCheck(hollowBox(2), hollowBox(1.2)).added, []);
+  r = P.editCheck(hollowBox(0.4), hollowBox(2)); assert.deepStrictEqual([r.added, r.fixed.map((i) => i.key), r.fixed[0].text], [[], ["wall:cube"], "“cube” no longer has thin walls."]);
+  const lid = (g) => ({ parts: [C.newPart("lid", g.pos, g.idx)] }), b20 = C.boxGeom(20, 20, 20);
+  r = P.editCheck(lid(b20), lid({ pos: b20.pos, idx: b20.idx.slice(0, 30) })); assert.ok(r.added.some((i) => i.key === "open:lid" && i.level === "error" && /open edge/.test(i.text)), JSON.stringify(r)); assert.ok(r.added.every((i) => i.key === "open:lid"), "an open part is not also reported as thin or inside-out: " + JSON.stringify(r.added.map((i) => i.key)));
+});
+t("edit check · renaming or removing a part invents nothing", () => {
+  const set = (lid, extra) => ({ parts: [cube("base", 20, 0, 0, 0), cube(lid, 20, 15, 0, 0), cube("up", 10, 0, 50, 0), ...(extra || [])] });
+  assert.deepStrictEqual(P.editCheck(set("lid"), set("cover")), { added: [], fixed: [], ok: true, partial: false }, "an overlapping, a floating part: a renamed overlapping part is the same pair");
+  const reName = (m, from, to) => ({ parts: m.parts.map((p) => (p.name === from ? { ...p, name: to } : p)) });
+  assert.deepStrictEqual(P.editCheck(set("lid"), reName(set("lid"), "up", "roof")), { added: [], fixed: [], ok: true, partial: false }, "a renamed floating part is not new");
+  // removing a part: its problems are gone with it — no fix is claimed, nothing new appears
+  let r = P.editCheck(set("lid"), { parts: set("lid").parts.filter((p) => p.name !== "up") }); assert.deepStrictEqual([r.added, r.fixed], [[], []]);
+  r = P.editCheck(set("lid"), { parts: set("lid").parts.filter((p) => p.name !== "lid") }); assert.deepStrictEqual([r.added, r.fixed], [[], []], JSON.stringify(r));
+  // taking away the part everything stood on: the rest is now the whole model, so it is not "floating" (only the model's height above the floor is news)
+  r = P.editCheck({ parts: [cube("base", 20, 0, 0, 0), cube("on", 10, 0, 20, 0)] }, { parts: [cube("on", 10, 0, 20, 0)] }); assert.deepStrictEqual(r.added.map((i) => i.key), ["floor"], "the model now hangs above the floor (true), but the last part is not 'floating'");
+  // a part added by the change that is itself a problem is reported
+  r = P.editCheck(set("lid"), set("lid", [cube("new bit", 5, 60, 70, 0)])); assert.deepStrictEqual(r.added.map((i) => i.key), ["floating:new bit"]);
+  // an empty model
+  assert.deepStrictEqual(P.editCheck(set("lid"), { parts: [] }).added.map((i) => i.key), ["empty"]);
+  assert.deepStrictEqual(P.editCheck({ parts: [] }, { parts: [] }).added, []);
+});
+t("edit check · a check that did not finish says so, reports nothing as fixed, and nothing it did not measure as added", () => {
+  const many = (lift) => ({ parts: Array.from({ length: 41 }, (_, i) => cube("c" + i, 2, i * 3, i === 7 ? lift : 0, 0)) });
+  let r = P.editCheck(many(0), many(5)); assert.strictEqual(r.partial, true); assert.deepStrictEqual([r.added, r.fixed], [[], []], "more than 40 parts: how they meet was not compared, so nothing is said about floating");
+  const lid = (g, name) => C.newPart(name || "lid", g.pos, g.idx), b = C.boxGeom(20, 20, 20), shut = (a) => ({ parts: [...(a || []), lid(b)] }), openLid = (a) => ({ parts: [...(a || []), lid({ pos: b.pos, idx: b.idx.slice(0, 30) })] });
+  const crowd = (n, lift) => Array.from({ length: n }, (_, i) => cube("d" + i, 2, i * 3, i === 7 ? lift : 0, 40));
+  r = P.editCheck({ parts: [...crowd(41, 0), ...openLid().parts] }, { parts: [...crowd(41, 0), ...shut().parts] }); assert.strictEqual(r.partial, true); assert.deepStrictEqual(r.fixed, [], "the hole is gone, but this check did not finish: no fix is claimed"); assert.ok(r.added.every((i) => i.key !== "open:lid"));
+  // a part that is not a closed solid makes the model's how-parts-meet note, yet pairs of the closed parts are still compared and a new overlap is still found
+  const has = (x) => ({ parts: [cube("base", 20, 0, 0, 0), cube("mover", 20, x, 0, 0), ...openLid().parts.map((p) => ({ ...p, name: "hole" }))] });
+  r = P.editCheck(has(60), has(15)); assert.strictEqual(r.partial, true); assert.deepStrictEqual(r.added.map((i) => i.key), ["overlap:base|mover"], JSON.stringify(r)); assert.deepStrictEqual(r.fixed, []);
+  // …and the open part's own old error is never reported again, and a floating test is not guessed at
+  const fl = (y) => ({ parts: [cube("base", 20, 0, 0, 0), cube("top", 10, 0, y, 0), ...openLid().parts.map((p) => ({ ...p, name: "hole" }))] });
+  r = P.editCheck(fl(20), fl(25)); assert.deepStrictEqual(r.added, [], "floating is only judged when every part could be compared: " + JSON.stringify(r)); assert.strictEqual(r.partial, true);
+  // a ready-made check of the first model gives the same answer, and is not recomputed
+  const before = { parts: [cube("base", 20, 0, 0, 0), cube("gear", 20, 40, 0, 0)] }, after = { parts: [cube("base", 20, 0, 0, 0), cube("gear", 20, 15, 0, 0)] }, bc = P.printCheck(before);
+  assert.deepStrictEqual(P.editCheck(before, after, { beforeCheck: bc }), P.editCheck(before, after));
+  assert.deepStrictEqual(P.editCheck(before, after, { beforeCheck: P.printCheck(after) }).added, [], "the ready-made check is the one used (here: a check of the later model, so nothing is new)");
+});
+
 // ------------------------------------------------------------------ the Manifold engine (app/vendor/manifold), as the screen uses it
 // Everything above ran on the built-in cutter (no engine is loaded in Node until someone hands one over). Now the vendored
 // engine is loaded exactly as the browser loads it, the checks about cutting are run again through it, and then the things only
