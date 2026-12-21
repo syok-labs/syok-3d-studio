@@ -19,7 +19,7 @@ Open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it, and download it again. Everyt
 
 This repository is where Syok 3D Studio's code is developed and tested. Every change is tested here first; syok-ai.com only takes 3D Studio files that match this repository's `main` and passed its tests.
 
-It is not a complete standalone app: the page that loads these files (the Syok AI app page and its shell) is not included. The tests take those from the live site at https://syok-ai.com/app/.
+`syok-3d-studio/` is the standalone page served at https://syok-ai.com/syok-3d-studio (a Blender-style window layout; sign-in, AI builders and Team use the site's own sign-in through `bridge.js`). The tests of the older embedded view take the app page and shell from the live site at https://syok-ai.com/app/.
 
 ## Running the tests
 

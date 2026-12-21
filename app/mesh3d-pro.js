@@ -106,22 +106,31 @@
     ["Export", [["x:glb", "⬇ GLB (web, AR)", ""], ["x:stl", "⬇ STL (3D print)", ""], ["x:3mf", "⬇ 3MF (modern slicers)", ""], ["x:obj", "⬇ OBJ", ""], ["x:ply", "⬇ PLY", ""], ["sep"], ["x:embed", "🌐 Interactive web page (.html)", ""], ["x:ar", "📱 View in AR…", ""], ["x:blender", "🅱️ Send to Blender (+script)", ""], ["sep"], ["x:shot", "📷 Screenshot (PNG)", ""], ["x:turn", "🎞 Turntable video", ""], ["x:render", "🖼 Studio render (PNG)", ""]]],
     ["View", [["v:wire", "◫ Wireframe", ""], ["v:grid", "▦ Grid", ""], ["v:spin", "⟳ Auto-spin", ""], ["v:cam", "🎯 Reset camera", ""], ["v:full", "⛶ Full screen", ""]]],
   ];
+  // Screen layouts. The default is the one below (menu bar, icon rail, viewer, inspector) that the app's 3D Studio sheet uses.
+  // A page can ask for another one: window.SyokMesh3DOptions.layout = "blender" (set BEFORE mesh3d.js loads) picks the entry of
+  // the same name in window.SyokMesh3DLayouts, e.g. app/mesh3d-blender.js. An entry is { html(parts) → string, afterBuild(root, api, Pro) }.
+  // `parts` hands over the pieces this file already builds (the menus, the rail buttons, the viewer's button column), so the same
+  // ids and handlers keep working; the entry's html() must contain #m3Pro.m3p, #m3View, #m3Side, #m3Msg, #m3Name and #m3File.
+  const altLayout = () => { const o = window.SyokMesh3DOptions, L = window.SyokMesh3DLayouts; return o && L && typeof o.layout === "string" && L[o.layout] && typeof L[o.layout].html === "function" ? L[o.layout] : null; };
   function layout() {
     ensureCss();
     const menus = MENUS.map(([label, items]) => `<div class="m3p-menu"><button type="button" class="m3p-mb" aria-haspopup="true" aria-expanded="false" data-menu="${label}">${label} ▾</button><div class="m3p-dd" role="menu" hidden>${items.map((it) => it[0] === "sep" ? '<div class="m3p-sep"></div>' : `<button type="button" role="menuitem" class="m3p-it" ${/^m3/.test(it[0]) ? `id="${it[0]}"` : `data-act="${it[0]}"`}>${it[1]}${it[2] ? `<small>${it[2]}</small>` : ""}</button>`).join("")}</div></div>`).join("");
+    const rail = RAIL.map(([k, ic, tip]) => `<button type="button" class="m3p-rb" data-tab="${k}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ic}</button>`).join("");
+    const viewTools = `<button type="button" class="m3p-vb" data-act="v:wire" title="Wireframe" aria-label="Wireframe">◫</button><button type="button" class="m3p-vb" data-act="v:grid" title="Grid" aria-label="Grid">▦</button><button type="button" class="m3p-vb" data-act="v:spin" title="Auto-spin" aria-label="Auto-spin">⟳</button><button type="button" class="m3p-vb" data-act="v:cam" title="Reset camera" aria-label="Reset camera">🎯</button><button type="button" class="m3p-vb" data-act="x:shot" title="Screenshot" aria-label="Screenshot">📷</button><button type="button" class="m3p-vb" data-act="v:full" title="Full screen" aria-label="Full screen">⛶</button>`;
+    const alt = altLayout(); if (alt) return alt.html({ menus, rail, viewTools, RAIL, esc });
     return `<div class="m3p" id="m3Pro">
-<div class="m3p-bar">${menus}<span class="m3p-sp"></span><span class="m3p-name" id="m3Name" hidden></span><input type="file" id="m3File" accept=".glb,.gltf,.obj,.stl,.ply" hidden></div>
+<div class="m3p-bar">${menus}<span class="m3p-sp"></span><span class="m3p-name" id="m3Name" hidden></span><input type="file" id="m3File" accept=".glb,.gltf,.obj,.stl,.ply,image/*" hidden></div>
 <p class="note" id="m3Msg"></p>
 <div class="m3p-body">
-  <nav class="m3p-rail" aria-label="3D Studio panels">${RAIL.map(([k, ic, tip]) => `<button type="button" class="m3p-rb" data-tab="${k}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ic}</button>`).join("")}</nav>
-  <div class="m3-view" id="m3View"><div class="m3p-vt">
-    <button type="button" class="m3p-vb" data-act="v:wire" title="Wireframe" aria-label="Wireframe">◫</button><button type="button" class="m3p-vb" data-act="v:grid" title="Grid" aria-label="Grid">▦</button><button type="button" class="m3p-vb" data-act="v:spin" title="Auto-spin" aria-label="Auto-spin">⟳</button><button type="button" class="m3p-vb" data-act="v:cam" title="Reset camera" aria-label="Reset camera">🎯</button><button type="button" class="m3p-vb" data-act="x:shot" title="Screenshot" aria-label="Screenshot">📷</button><button type="button" class="m3p-vb" data-act="v:full" title="Full screen" aria-label="Full screen">⛶</button></div></div>
+  <nav class="m3p-rail" aria-label="3D Studio panels">${rail}</nav>
+  <div class="m3-view" id="m3View"><div class="m3p-vt">${viewTools}</div></div>
   <div class="m3-side" id="m3Side"></div>
 </div></div>`;
   }
   function afterBuild() {
     Pro.engine(); // start fetching the cutting engine as soon as 3D Studio is on screen
     const root = $("m3Pro"); if (!root || root.dataset.bound) return; root.dataset.bound = "1";
+    { const alt = altLayout(); if (alt && alt.afterBuild) { try { alt.afterBuild(root, A(), Pro); } catch (e) { console.error(e); } } } // (an alternative layout wires its own areas)
     const closeAll = () => root.querySelectorAll(".m3p-dd").forEach((d) => { d.hidden = true; d.parentNode.querySelector(".m3p-mb").setAttribute("aria-expanded", "false"); });
     root.querySelectorAll(".m3p-mb").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const dd = b.parentNode.querySelector(".m3p-dd"), was = dd.hidden; closeAll(); dd.hidden = !was; b.setAttribute("aria-expanded", String(was)); if (was) { fitMenu(dd); if (window.SyokAstra && window.SyokAstra.hideTip) window.SyokAstra.hideTip(); } }));
     // a menu near the right edge (View, Export, Tools on a phone) used to run past the screen and made the panel scroll sideways: slide it left to fit
@@ -265,7 +274,7 @@
     if (st.tab === "astra" && a.S.view === "edit" && window.SyokAstra) { window.SyokAstra.render(side, a); return true; }
     const m = a.S.hist ? a.S.hist.model : null; let h = "";
     if (!m) {
-      h = bx("Start here", `<p class="note" style="margin:0 0 8px">New to 3D? Pick one:</p><div class="m3p-grid"><button type="button" class="m3p-tile" data-act="new"><i>🆕</i>New project</button><button type="button" class="m3p-tile" id="m3pOpen"><i>📂</i>Open a file</button><button type="button" class="m3p-tile" data-act="m3PhotosBtn-go"><i>📷</i>From photos</button></div><p class="note">Drop a GLB, OBJ, STL or PLY file onto the 3D view, or make a model with AI from the Generate menu.</p>`);
+      h = bx("Start here", `<p class="note" style="margin:0 0 8px">New to 3D? Pick one:</p><div class="m3p-grid"><button type="button" class="m3p-tile" data-act="new"><i>🆕</i>New project</button><button type="button" class="m3p-tile" id="m3pOpen"><i>📂</i>Open a file</button><button type="button" class="m3p-tile" data-act="m3PhotosBtn-go"><i>📷</i>From photos</button></div><p class="note">Drop a GLB, OBJ, STL or PLY file onto the 3D view, or make a model with AI from the Generate menu. Drop a picture of a character sheet (several views side by side) and the model is built for you.</p>`);
       side.innerHTML = h; $("m3pOpen")?.addEventListener("click", () => $("m3File")?.click()); side.querySelector('[data-act="m3PhotosBtn-go"]')?.addEventListener("click", () => go("generate")); side.querySelector('[data-act="new"]')?.addEventListener("click", newProject); return true;
     }
     const T = { edit: tabEdit, look: tabLook, tools: tabTools, library: tabLibrary, animate: tabAnimate, check: tabCheck, export: tabExport }[st.tab] || tabEdit;
@@ -645,6 +654,37 @@
     await a.openFile(new File([buf], "tripo.glb", { type: "model/gltf-binary" }), { open: false }); a.S.name = "Tripo model"; a.S.view = "edit"; st.tab = "edit"; a.render();
     a.setNote("✓ Tripo model ready, with its texture. AI guesses the shape, not the size — type the real height in Exact size so measurements are exact.", "ok");
   }
+
+
+  /** From a character sheet (3D Studio calls this after the quick carve): Tripo multiview from the straight views, else the front piece alone.
+   *  Returns { file, name } and loads nothing itself. pics = [[view, {canvas}]]; say(text) shows progress. */
+  Pro.sheetTripo = async function (a, pics, say) {
+    const k = (() => { try { return localStorage.getItem(TRIPO_KEY) || ""; } catch { return ""; } })(); if (!/^tsk_[\w-]{10,}$/.test(k)) throw new Error("no Tripo key");
+    const call = tripoCall(a, k), by = {}; for (const [n, p] of pics) if (!by[n]) by[n] = p;
+    const up = async (p) => { const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("file", blob, "view.png"); const r = await tripoJson(await call("upload", { method: "POST", body: fd })); const tok = (r.data && (r.data.image_token || r.data.file_token)) || ""; if (!tok) throw new Error("Tripo did not accept a picture upload."); return tok; };
+    const views = ["front", "left", "back", "right"].filter((v) => by[v]);
+    say("Uploading the pictures to Tripo…");
+    let tokens = {}; for (const v of (by.front ? views : [])) tokens[v] = await up(by[v]);
+    const front = by.front || Object.values(by)[0]; if (!by.front) tokens.front = await up(front);
+    let id = "", multi = Object.keys(tokens).length >= 2, mnote = "";
+    say(multi ? "Sending the views to Tripo (multi-view)…" : "Sending the front picture to Tripo…");
+    if (multi) {
+      try { const sub = await tripoJson(await call("task", { method: "POST", json: { type: "multiview_to_model", inputs: Object.keys(tokens).map((v) => ({ [v]: { file_token: tokens[v] } })) } })); id = sub.data && sub.data.task_id; } catch (e) { if (/did not accept that key/.test(e.message)) throw e; multi = false; mnote = " (multi-view was not accepted, used the front picture only)"; }
+    }
+    if (!id) { const sub = await tripoJson(await call("task", { method: "POST", json: { type: "image_to_model", file: { type: "png", file_token: tokens.front || await up(front) } } })); id = sub.data && sub.data.task_id; }
+    if (!id) throw new Error("Tripo did not return a job number.");
+    const t0 = Date.now(); let out = null;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, st.pollMs || 4000)); if (Date.now() - t0 > 12 * 60 * 1000) throw new Error("Tripo is taking longer than 12 minutes");
+      const q = await tripoJson(await call("task/" + encodeURIComponent(id))), d = q.data || {};
+      if (d.status === "success") { out = d.output || {}; break; }
+      if (["failed", "cancelled", "banned", "expired"].includes(d.status)) throw new Error("Tripo could not make this model (" + d.status + ")");
+      say(`Tripo is building your model${multi ? " from " + Object.keys(tokens).length + " views" : ""}… ${typeof d.progress === "number" ? d.progress + "%" : ""} (${Math.round((Date.now() - t0) / 1000)} s)`);
+    }
+    const url = out.pbr_model || out.model || out.base_model; if (!url) throw new Error("Tripo finished but sent no model file");
+    say("Downloading the model…"); const r = await call("file?u=" + encodeURIComponent(url)); if (!r.ok) throw new Error("could not download the model (" + r.status + ")");
+    return { file: new File([await r.arrayBuffer()], "tripo.glb", { type: "model/gltf-binary" }), name: "Tripo model", multi, mnote };
+  };
 
   /** The print-bed setting and, when the Print check was last run on exactly this model with this bed, that check (so a change check need not redo it). */
   Pro.checkInfo = function (model) { const bed = st.bed.split(",").map(Number); return { bed: bed.length === 3 && bed.every((v) => Number.isFinite(v) && v > 0) ? bed : undefined, check: st.check && st.checkFor === model && st.checkBed === st.bed ? st.check : undefined }; };

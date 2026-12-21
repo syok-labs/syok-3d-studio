@@ -23,7 +23,7 @@
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
-  const S = { hist: null, name: "", fileName: "", selected: null, busy: false, note: "", noteKind: "", log: [], shared: null, baseVersion: 0, photos: {}, hfBusy: false, view: "edit", source: null, lastReply: "", ai: null };
+  const S = { hist: null, name: "", fileName: "", selected: null, busy: false, note: "", noteKind: "", log: [], shared: null, baseVersion: 0, photos: {}, extra: {}, hfBusy: false, view: "edit", source: null, lastReply: "", ai: null };
   const MESH_EXT = /\.(glb|gltf|obj|stl|ply)$/i;
   const setNote = (text, kind) => { S.note = text || ""; S.noteKind = kind || ""; const el = $("m3Msg"); if (el) { el.textContent = S.note; el.className = "note" + (kind ? " " + kind : ""); } };
 
@@ -228,7 +228,7 @@
   <button class="btn secondary small" type="button" id="m3PhotosBtn">📷 Photos → 3D</button>
   <button class="btn secondary small" type="button" id="m3SharedBtn">👥 Team models</button>
   <span class="m3-chip" id="m3Name" hidden></span>
-  <input type="file" id="m3File" accept=".glb,.gltf,.obj,.stl,.ply" hidden>
+  <input type="file" id="m3File" accept=".glb,.gltf,.obj,.stl,.ply,image/*" hidden>
 </div>
 <p class="note" id="m3Msg"></p>
 <div class="m3-wrap">
@@ -236,14 +236,14 @@
   <div class="m3-side" id="m3Side"></div>
 </div>`;
       $("m3Open").addEventListener("click", () => $("m3File").click());
-      $("m3File").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) openFile(f).catch((err) => setNote(err.message, "err")); });
+      $("m3File").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) openAny(f).catch((err) => setNote(err.message, "err")); });
       $("m3PhotosBtn").addEventListener("click", () => { S.view = S.view === "photos" ? "edit" : "photos"; renderSide(); });
       $("m3SharedBtn").addEventListener("click", () => { S.view = S.view === "shared" ? "edit" : "shared"; renderSide(); if (S.view === "shared") loadShared(); });
       // While "Before" is shown the model is read-only: any click outside the AI change bar and the 3D view (which has its own view buttons and picks nothing) goes back to After and is not used.
       r.addEventListener("click", (e) => { if (!showingBefore() || !e.target.closest) return; if (e.target.closest("#m3AiBar, #m3View")) return; e.stopPropagation(); e.preventDefault(); refuseInBefore(); }, true);
       const view = $("m3View");
       view.addEventListener("dragover", (e) => { e.preventDefault(); });
-      view.addEventListener("drop", (e) => { e.preventDefault(); const f = [...(e.dataTransfer?.files || [])][0]; if (f) openFile(f).catch((err) => setNote(err.message, "err")); });
+      view.addEventListener("drop", (e) => { e.preventDefault(); const f = [...(e.dataTransfer?.files || [])][0]; if (f) openAny(f).catch((err) => setNote(err.message, "err")); });
       if (window.SyokMesh3DPro && window.SyokMesh3DPro.afterBuild) window.SyokMesh3DPro.afterBuild(api());
     }
     const nm = $("m3Name"); nm.hidden = !S.name; nm.textContent = S.name + (S.shared ? ` · v${S.shared.version}` : "");
@@ -380,7 +380,8 @@ ${aiCheckHtml(ai)}</div>`;
   async function openFile(file, opts = {}) {
     setNote("Opening " + (file.name || "file") + "…", "");
     const model = await readFile(file);
-    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file;
+    if (!opts.sheet) { S.alt = null; S.sheetId = null; }
+    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; paintAlt();
     V.framed = false;
     setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
@@ -560,7 +561,7 @@ ${aiCheckHtml(ai)}</div>`;
 </div>
 <div class="m3-row"><button class="btn secondary small" type="button" id="m3Back">← Back to editing</button></div>`;
     side.querySelectorAll("[data-slot]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.dataset.x) { delete S.photos[e.target.dataset.x]; renderPhotos(side); return; } S.slot = el.dataset.slot; $("m3Photo").click(); }));
-    $("m3Photo").addEventListener("change", async (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f || !S.slot) return; try { S.photos[S.slot] = await loadPhoto(f); } catch (err) { setNote(err.message, "err"); } renderPhotos(side); });
+    $("m3Photo").addEventListener("change", async (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f || !S.slot) return; try { await takePicture(f, { slot: S.slot }); } catch (err) { setNote(err.message, "err"); } if (S.view === "photos") renderPhotos(side); });
     $("m3Cut").addEventListener("click", () => cutAll().catch((e) => setNote(e.message, "err")));
     $("m3Hull").addEventListener("click", () => buildHull().catch((e) => setNote(e.message, "err")));
     $("m3Hf").addEventListener("change", (e) => { try { localStorage.setItem(HF_KEY, e.target.value.trim()); } catch { /* ok */ } });
@@ -593,36 +594,178 @@ ${aiCheckHtml(ai)}</div>`;
     }
     setNote("✓ Backgrounds removed.", "ok");
   }
+  /** The silhouette of a photo, best source first: (1) the mask stored with it (a sheet piece's true outline from splitSheet);
+   *  (2) the picture's own transparency (a cut-out, or a PNG saved without background); (3) colour against the corner pixel (plain-background photos). */
   function alphaOf(p) {
+    if (p.mask && p.mask.alpha && p.mask.w > 0 && p.mask.h > 0) return { w: p.mask.w, h: p.mask.h, alpha: p.mask.alpha };
     const c = p.canvas, ctx = c.getContext("2d"), d = ctx.getImageData(0, 0, c.width, c.height).data; const a = new Uint8Array(c.width * c.height);
-    if (p.cut) { for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3]; }
+    let clear = 0; for (let i = 0; i < a.length; i++) if (d[i * 4 + 3] < 128) clear++;
+    if (p.cut || clear > a.length * 0.005) { for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3]; }
     else { // no cut-out yet: treat near-white / near-uniform border colour as background
       const bg = [d[0], d[1], d[2]]; for (let i = 0; i < a.length; i++) { const dr = d[i * 4] - bg[0], dg = d[i * 4 + 1] - bg[1], db = d[i * 4 + 2] - bg[2]; a[i] = Math.sqrt(dr * dr + dg * dg + db * db) > 40 ? 255 : 0; } }
     return { w: c.width, h: c.height, alpha: a };
   }
+  // ---------------------------------------------------------------- Pictures: one door (takePicture) for every way a picture comes in
+  // A character / turnaround SHEET (several views of one object side by side on a plain background) is recognised, split, carved
+  // and loaded at once, with no question asked. A single ordinary photo goes to the front photo slot, as before.
+  const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i, SHEET_MAX = 2048, PIC_MAX = 768;
+  const isImage = (f) => !!f && (/^image\//.test(f.type || "") || IMG_EXT.test(f.name || ""));
+  const openAny = (f) => (isImage(f) ? takePicture(f) : openFile(f));
+  const allPics = () => [...Object.entries(S.photos), ...Object.entries(S.extra || {})];
+  async function decodePicture(file) {
+    let bmp = null;
+    try { if (window.createImageBitmap) bmp = await createImageBitmap(file); } catch { bmp = null; }
+    if (!bmp) bmp = await new Promise((res, rej) => { const url = URL.createObjectURL(file), img = new Image(); img.onload = () => { URL.revokeObjectURL(url); res(img); }; img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Could not open that picture (save it as JPG or PNG).")); }; img.src = url; });
+    const bw = bmp.width || bmp.naturalWidth, bh = bmp.height || bmp.naturalHeight; if (!(bw > 0 && bh > 0)) throw new Error("Could not open that picture (save it as JPG or PNG).");
+    const k = Math.min(1, SHEET_MAX / Math.max(bw, bh)), w = Math.max(1, Math.round(bw * k)), h = Math.max(1, Math.round(bh * k));
+    const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; const ctx = canvas.getContext("2d", { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0, w, h); if (bmp.close) bmp.close();
+    const id = ctx.getImageData(0, 0, w, h);
+    return { w, h, data: id.data, ctx };
+  }
+  /** One piece of a sheet as a cut-out picture: its own colours, alpha from the piece's mask, long side at most 768 px. */
+  function pieceCanvas(img, pc) {
+    const src = img.ctx.getImageData(pc.x, pc.y, pc.w, pc.h), d = src.data, a = pc.alpha;
+    for (let i = 0; i < pc.w * pc.h; i++) { const on = a[i] > 127; d[i * 4 + 3] = on ? 255 : 0; if (!on) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; } }
+    const full = document.createElement("canvas"); full.width = pc.w; full.height = pc.h; full.getContext("2d").putImageData(src, 0, 0);
+    const k = Math.min(1, PIC_MAX / Math.max(pc.w, pc.h)); if (k === 1) return full;
+    const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(pc.w * k)); c.height = Math.max(1, Math.round(pc.h * k)); const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(full, 0, 0, c.width, c.height); return c;
+  }
+  async function takePicture(file, opts = {}) {
+    if (!isImage(file)) throw new Error("That is not a picture.");
+    const t0 = Date.now();
+    setNote("Looking at the picture…", "");
+    const img = await decodePicture(file);
+    let sheet = null; try { sheet = C.splitSheet({ w: img.w, h: img.h, data: img.data }); } catch { sheet = null; }
+    if (!sheet || !sheet.pieces || sheet.pieces.length < 2) {
+      // an ordinary photo: exactly what a photo slot always did; anywhere else it goes to the front slot and the Photos panel opens
+      const slot = opts.slot || "front";
+      S.photos[slot] = await loadPhoto(file); S.extra = {}; // the angled pictures of an earlier sheet no longer belong to this set
+      if (!opts.slot) { S.view = "photos"; renderSide(); setNote(`Picture added to the ${slot} photo slot. Add a side view too (all six views give the best shape), then press “Build shape”.`, "ok"); }
+      return { sheet: false };
+    }
+    return sheetFlow(img, sheet, t0);
+  }
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  async function sheetFlow(img, sheet, t0) {
+    const pieces = sheet.pieces, guesses = C.guessViews(pieces), hv = C.hullViews(pieces, guesses) || {};
+    // the pieces the carve needs get their slot first; every other piece takes its own view's slot if free, else it is kept as an extra picture
+    const order = [hv.front, hv.side, hv.top].filter((i) => i != null).concat(pieces.map((_, i) => i).filter((i) => ![hv.front, hv.side, hv.top].includes(i)));
+    const photos = {}, extra = {}, slotOf = {}; let na = 0;
+    for (const i of order) { const v = guesses[i].view, p = { canvas: pieceCanvas(img, pieces[i]), cut: true, mask: { w: pieces[i].w, h: pieces[i].h, alpha: pieces[i].alpha } }; p.url = p.canvas.toDataURL("image/png"); if (VIEWS.includes(v) && !photos[v]) { photos[v] = p; slotOf[i] = v; } else { extra["angle" + ++na] = p; slotOf[i] = "angle"; } }
+    S.photos = photos; S.extra = extra; if (S.view === "photos") renderSide();
+    const names = VIEWS.filter((v) => photos[v]), n = pieces.length;
+    const found = `Found a sheet with ${plural(n, "view")} (${names.join(", ")}${na ? (names.length ? " + " : "") + na + " angled" : ""}).`;
+    if (hv.front == null) { S.view = "photos"; renderSide(); setNote(`${found} I could not tell which one is the front, so nothing was built. The pieces are in the photo slots: move them to the right slots and press “Build shape”.`, "err"); return { sheet: true, built: false }; }
+    const hmm = Number(($("m3Hmm") || {}).value) || S.hmm || 100; S.hmm = hmm;
+    const used0 = [hv.front, hv.side, hv.top].filter((i) => i != null).map((i) => slotOf[i]);
+    const views = used0.map((v) => ({ view: v, ...alphaOf(photos[v]) }));
+    setNote(found + " Building the shape…", "");
+    const model = await carve(views, hmm), used = model._used || used0;
+    const carvedFile = new File([C.toSTL(model)], "from-sheet.stl", { type: "model/stl" });
+    const id = S.sheetId = Math.random().toString(36).slice(2); S.alt = null;
+    await openFile(carvedFile, { open: false, sheet: true }); S.sheetId = id; S.name = "from sheet"; S.view = "edit"; render();
+    const secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
+    const base = `${found} Built the shape from ${used.length === 1 ? used[0] : used.slice(0, -1).join(", ") + " and " + used[used.length - 1]} — ${secs} s. The size is a guess (${hmm} mm tall): type the real height, e.g. “the height is 120 mm”.`;
+    S.sheetBase = base; setNote(base, "ok");
+    const hist = S.hist; autoAi(id, hist, allPics()).catch(() => {});
+    return { sheet: true, built: true, id };
+  }
+  const lsGet = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
+  /** After the quick carve: if an AI 3D builder is connected, send the pictures to the best one (Tripo, else Tencent, else TRELLIS) and swap its model in. */
+  async function autoAi(id, hist, pics) {
+    if (!(App.workerUrl && App.workerUrl())) return;
+    const Pro = window.SyokMesh3DPro, say = (m) => { if (S.sheetId === id && S.hist === hist) setNote(S.sheetBase + " " + m, ""); };
+    let label = "", run = null;
+    if (Pro && Pro.sheetTripo && /^tsk_[\w-]{10,}$/.test(lsGet("syok.tripoKey"))) { label = "Tripo"; run = () => Pro.sheetTripo(api(), pics, say); }
+    else if (window.SyokTencent && window.SyokTencent.hasAccount && await window.SyokTencent.hasAccount().catch(() => false)) { label = "Tencent Hunyuan 3D"; run = () => generateTencent({ auto: true, pics, say }); }
+    else if (/^hf_/.test(lsGet(HF_KEY).trim())) { label = "TRELLIS"; run = () => generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); }
+    if (!run) return;
+    if (S.sheetId !== id) return;
+    say(`Sending the pictures to ${label} for a textured model… your carved shape stays here meanwhile.`);
+    let out = null;
+    try { out = await run(); } catch (e) { S.hfBusy = false; S.tcBusy = false; if (S.sheetId === id) setNote(`${S.sheetBase} ${label} could not finish (${e.message}) — the carved shape stays.`, "err"); return; }
+    S.hfBusy = false; S.tcBusy = false;
+    if (S.sheetId !== id) return; // another file was opened meanwhile
+    if (S.hist !== hist || hist.ops.length) { setNote(`${S.sheetBase} ${label} finished, but you had already changed the carved shape, so it was left as it is.`, "ok"); return; }
+    const carved = { file: S.source, name: S.name };
+    await openFile(out.file, { open: false, sheet: true }); S.sheetId = id; S.name = out.name; S.view = "edit"; render();
+    S.alt = { ...carved, label: "Use the carved shape" }; S.altBack = { file: out.file, name: out.name }; paintAlt();
+    setNote(`✓ ${label} model ready and loaded in place of the carved shape${out.mnote || ""}. AI guesses the shape, not the size — type the real height (e.g. “the height is 120 mm”).`, "ok");
+  }
+  /** The one small button that swaps between the carved shape and the AI model of the same sheet. */
+  function paintAlt() {
+    let bar = $("m3SheetBar"); const msg = $("m3Msg");
+    if (!S.alt) { if (bar) bar.hidden = true; return; }
+    if (!bar) { if (!msg) return; bar = document.createElement("div"); bar.id = "m3SheetBar"; bar.style.cssText = "margin:0 0 6px"; msg.after(bar); }
+    bar.hidden = false; bar.innerHTML = `<button type="button" class="btn secondary small" id="m3Alt" style="font-size:12px">${esc(S.alt.label)}</button>`;
+    $("m3Alt").addEventListener("click", async () => {
+      const a = S.alt, back = S.altBack || { file: S.source, name: S.name }, id = S.sheetId; if (!a) return;
+      const was = { file: S.source, name: S.name };
+      await openFile(a.file, { open: false, sheet: true }); S.sheetId = id; S.name = a.name; S.view = "edit"; render();
+      S.altBack = was; S.alt = { file: was.file, name: was.name, label: a.label === "Use the carved shape" ? "Use the AI model again" : "Use the carved shape" }; paintAlt();
+      setNote(a.label === "Use the carved shape" ? "Showing the carved shape. The AI model is one click away." : "Showing the AI model again.", "ok");
+    });
+  }
+  // pasting a picture (Ctrl+V) while 3D Studio is on screen
+  if (!window.__m3PasteBound) { window.__m3PasteBound = true; document.addEventListener("paste", (e) => {
+    const root = $("m3Root"); if (!root || !root.isConnected || !root.checkVisibility || !root.checkVisibility({ visibilityProperty: true })) return;
+    const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    const f = [...(e.clipboardData?.files || [])].find(isImage) || [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file" && /^image\//.test(i.type)).map((i) => i.getAsFile()).find(Boolean);
+    if (f) { e.preventDefault(); takePicture(f).catch((err) => setNote(err.message, "err")); }
+  }); }
+
   async function buildHull() {
     const hmm = Number($("m3Hmm").value) || 100; S.hmm = hmm;
     const views = Object.entries(S.photos).map(([view, p]) => ({ view, ...alphaOf(p) }));
     if (!views.some((v) => v.view === "front" || v.view === "back")) throw new Error("Add at least the front (or back) photo.");
+    const model = await carve(views, hmm);
+    const file = new File([C.toSTL(model)], "from-photos.stl", { type: "model/stl" });
+    await openFile(file, { open: false }); S.name = "from photos"; S.view = "edit"; render();
+    setNote(`✓ Shape built from ${views.length} photo${views.length === 1 ? "" : "s"}: ${C.sizeLine(model)}. Fine-tune it with words, or download the STL.`, "ok");
+  }
+  /** How much of a top (or bottom) picture's outline, stretched over the box, lies inside the plan outline of the carve made from the other views (0..1, "contain"), and the plain overlap ("iou"). The front and side carve is an upper bound for the plan, so a true plan view of the same object sits (almost) wholly inside it (an oval top inside a rounded-square plan scores about 1) and is not tiny next to it. */
+  function planOverlap(plan, tv, size) {
+    const m = C.visualHull(plan.map((v) => ({ ...v })), size, 40), W = 60, H = 60, g = new Uint8Array(W * H);
+    for (const part of m.parts) for (let t = 0; t < part.idx.length; t += 3) {
+      const P = [0, 1, 2].map((k) => { const i = part.idx[t + k] * 3; return [(part.pos[i] + size.x / 2) / size.x * W, (part.pos[i + 2] + size.z / 2) / size.z * H]; });
+      const x0 = Math.max(0, Math.floor(Math.min(P[0][0], P[1][0], P[2][0]))), x1 = Math.min(W - 1, Math.ceil(Math.max(P[0][0], P[1][0], P[2][0]))), y0 = Math.max(0, Math.floor(Math.min(P[0][1], P[1][1], P[2][1]))), y1 = Math.min(H - 1, Math.ceil(Math.max(P[0][1], P[1][1], P[2][1])));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const [a, b, c] = P, d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]); if (Math.abs(d) < 1e-9) continue; const l1 = ((b[1] - c[1]) * (x + 0.5 - c[0]) + (c[0] - b[0]) * (y + 0.5 - c[1])) / d, l2 = ((c[1] - a[1]) * (x + 0.5 - c[0]) + (a[0] - c[0]) * (y + 0.5 - c[1])) / d; if (l1 >= -0.001 && l2 >= -0.001 && 1 - l1 - l2 >= -0.001) g[y * W + x] = 1; }
+    }
+    const mb = C.maskBox(tv.alpha, tv.w, tv.h); if (!mb) return { contain: 0, iou: 0 }; let i = 0, u = 0, pl = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const px = Math.min(tv.w - 1, Math.floor(mb.x0 + (x + 0.5) / W * mb.w)), py = Math.min(tv.h - 1, Math.floor(mb.y0 + (y + 0.5) / H * mb.h)), on = tv.alpha[py * tv.w + px] > 127; if (on && g[y * W + x]) i++; if (on) u++; if (g[y * W + x]) pl++; }
+    return { contain: u ? i / u : 0, iou: u + pl - i ? i / (u + pl - i) : 0 };
+  }
+  /** The silhouette carve: views = [{view, w, h, alpha}], hmm = the real height. Returns the carved model. */
+  async function carve(views, hmm) {
+    views = views.slice();
     const boxes = {}; for (const v of views) { const mb = C.maskBox(v.alpha, v.w, v.h); if (!mb) throw new Error(`The ${v.view} photo looks empty after cut-out.`); boxes[v.view] = mb; }
     // proportions from the silhouettes: height from front/side, width from front/top, depth from side/top
     const f = boxes.front || boxes.back, s = boxes.left || boxes.right, t = boxes.top || boxes.bottom;
     const pxPerMm = f.h / hmm; const x = f.w / pxPerMm; let z = s ? (s.w / s.h) * hmm : t ? (t.h / t.w) * x : x * 0.6;
     setNote("Carving the shape… (a few seconds)", "");
     await new Promise((r) => setTimeout(r, 30));
-    const model = C.visualHull(views, { x, y: hmm, z }, 128);
-    const file = new File([C.toSTL(model)], "from-photos.stl", { type: "model/stl" });
-    await openFile(file, { open: false }); S.name = "from photos"; S.view = "edit"; render();
-    setNote(`✓ Shape built from ${views.length} photo${views.length === 1 ? "" : "s"}: ${C.sizeLine(model)}. Fine-tune it with words, or download the STL.`, "ok");
+    // The carve stretches every picture over the box it implies (width from the front, depth from the side), so a slightly foreshortened top view is fitted automatically.
+    // A top/bottom view is only left out if, once fitted, its outline does not even resemble the plan outline of the front-and-side carve (it is not a plan view of this object).
+    const plan = views.filter((v) => v.view !== "top" && v.view !== "bottom"), tv = views.find((v) => v.view === "top" || v.view === "bottom");
+    if (tv && plan.length >= 2) { const ov = planOverlap(plan, tv, { x, y: hmm, z }); S.planOverlap = ov.contain; S.planIou = ov.iou; if (ov.contain < 0.8 || ov.iou < 0.5) views = plan; } else S.planOverlap = null;
+    // Round cross-sections: the front gives each height slice its width and the side its depth; the slice is filled with a superellipse inside that rectangle
+    // (not the whole rectangle, which makes every carve a box with creases). How round: from the sheet's 45° pictures when there are any (a box fits n = 10, a ball n = 2); else 2.5.
+    const hasF = views.some((v) => v.view === "front" || v.view === "back"), hasS = views.some((v) => v.view === "left" || v.view === "right"); let sec = null;
+    if (hasF && hasS) { const angles = Object.values(S.extra || {}).map((p) => alphaOf(p)); const fit = C.fitSection(views.map((v) => ({ ...v })), { x, y: hmm, z }, angles); sec = fit.n; S.sectionN = fit.n; S.sectionIou = fit.iou; } else { S.sectionN = null; S.sectionIou = null; }
+    const model = C.visualHull(views, { x, y: hmm, z }, 128, sec ? { section: sec } : {}); model._used = views.map((v) => v.view);
+    for (const part of model.parts) C.taubin(part); // iron out the voxel staircase; the outline and size stay
+    { const b = C.modelBox(model); if (b.size[1] > 0 && Math.abs(b.size[1] / hmm - 1) > 1e-4) { const k = hmm / b.size[1], y0 = b.min[1]; for (const part of model.parts) for (let i = 0; i < part.pos.length; i += 3) { part.pos[i] *= k; part.pos[i + 1] = y0 + (part.pos[i + 1] - y0) * k; part.pos[i + 2] *= k; } } } // the smoothing of the outline trims the very tips a little: bring the height back to exactly what was typed
+    return model;
   }
-  async function generateAI() {
-    const token = ($("m3Hf").value || "").trim(); if (!/^hf_/.test(token)) throw new Error("Paste your Hugging Face token first (it starts with hf_).");
+  async function generateAI(opts = {}) {
+    const auto = !!opts.auto;
+    const token = (auto ? opts.token : $("m3Hf").value || "").trim(); if (!/^hf_/.test(token)) throw new Error("Paste your Hugging Face token first (it starts with hf_).");
     try { localStorage.setItem(HF_KEY, token); } catch { /* ok */ }
-    const side = $("m3Side"); S.hfBusy = true; S.genMsg = "Uploading photos…"; renderPhotos(side);
+    const side = $("m3Side"); const say = (m) => { S.genMsg = m; if (auto) opts.say(m); else renderPhotos(side); }; S.hfBusy = true; say("Uploading photos…");
     const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
     const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token } });
     const session = Math.random().toString(36).slice(2, 13);
-    const entries = Object.entries(S.photos);
+    const entries = auto ? opts.pics : allPics();
     const files = [];
     for (const [v, p] of entries) { const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("files", blob, v + ".png"); const r = await hf("upload", { method: "POST", body: fd }); const j = await r.json(); if (!r.ok || !Array.isArray(j)) throw new Error("Upload to Hugging Face failed (" + r.status + "). Check the token."); files.push({ path: j[0], orig_name: v + ".png", mime_type: "image/png", size: blob.size, meta: { _type: "gradio.FileData" } }); }
     const call = async (fn, data) => {
@@ -635,44 +778,46 @@ ${aiCheckHtml(ai)}</div>`;
       return out;
     };
     await call("start_session", []);
-    S.genMsg = "Preparing photos (background removal on the Space)…"; renderPhotos(side);
+    say("Preparing photos (background removal on the Space)…");
     let single = null, multi = [];
     if (files.length === 1) { single = (await call("preprocess_image", [files[0]]))[0]; }
     else { const g = await call("preprocess_images", [files.map((f) => ({ image: f, caption: null }))]); multi = g[0].map((x) => ({ image: x.image || x, caption: null })); }
-    S.genMsg = "Generating the model (1–3 min; a queue on the free GPU adds waiting)…"; renderPhotos(side);
+    say("Generating the model (1–3 min; a queue on the free GPU adds waiting)…");
     const out = await call("generate_and_extract_glb", [single, multi, Math.floor(Math.random() * 1e6), 7.5, 12, 3.0, 12, "multidiffusion", 0.95, 1024]);
     const glb = out[2] || out[1]; const p = glb && (glb.path || glb.url || glb);
     if (!p) throw new Error("The Space returned no GLB.");
-    S.genMsg = "Downloading the model…"; renderPhotos(side);
+    say("Downloading the model…");
     const r = await hf("file=" + (typeof p === "string" && p.startsWith("http") ? new URL(p).pathname.replace(/^\/gradio_api\/file=/, "") : p));
     if (!r.ok) throw new Error("Could not download the GLB (" + r.status + ").");
     const buf = await r.arrayBuffer();
     S.hfBusy = false; S.genMsg = "";
+    if (auto) return { file: new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), name: "AI from photos" };
     await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false }); S.name = "AI from photos"; S.view = "edit"; render();
     setNote("✓ AI model ready. Type the real height (e.g. “the height is 120 mm”) so measurements are exact — AI guesses the shape, not the size.", "ok");
   }
 
   /** Tencent Hunyuan 3D with the user's OWN Tencent account (through their Worker: /v1/tencent/3d). */
-  async function generateTencent() {
+  async function generateTencent(opts = {}) {
+    const auto = !!opts.auto;
     const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
-    const side = $("m3Side");
+    const side = $("m3Side"); const say = (m) => { S.tcMsg = m; if (auto) opts.say(m); else renderPhotos(side); };
     const tc = async (path, init = {}) => {
       const r = await fetch(base + "/v1/tencent/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body ? { "Content-Type": "application/json" } : {}) } });
       return r;
     };
     const jsonOf = async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.message || ("Tencent step failed (" + r.status + ").")); e.code = j.error; throw e; } return j; };
-    const prompt = ($("m3TcPrompt").value || "").trim(); S.tcPrompt = prompt;
-    const mode = $("m3TcMode").value === "pro" ? "pro" : "rapid"; S.tcMode = mode;
+    const prompt = auto ? "" : ($("m3TcPrompt").value || "").trim(); if (!auto) S.tcPrompt = prompt;
+    const mode = auto ? "rapid" : $("m3TcMode").value === "pro" ? "pro" : "rapid"; if (!auto) S.tcMode = mode;
     let imageBase64 = "";
     if (!prompt) {
-      const p = S.photos.front || Object.values(S.photos)[0];
+      const p = auto ? opts.pics.find(([n]) => n === "front")?.[1] || opts.pics[0]?.[1] : S.photos.front || Object.values(S.photos)[0];
       if (!p) throw new Error("Type a short description, or add a photo first.");
       imageBase64 = p.canvas.toDataURL("image/png").split(",")[1];
     }
-    S.tcBusy = true; S.tcMsg = "Checking your Tencent account…"; renderPhotos(side);
+    S.tcBusy = true; say("Checking your Tencent account…");
     const st = await jsonOf(await tc("status")).catch((e) => { throw new Error(e.code === "not_found" ? "Your personal Worker is still updating (about 4 minutes after a new version). Sign in again and retry." : e.message); });
-    if (!st.account) { if (window.SyokTencent) window.SyokTencent.open(); throw new Error("Connect your Tencent Cloud account first (the setup page just opened)."); }
-    S.tcMsg = "Sending to Tencent…"; renderPhotos(side);
+    if (!st.account) { if (window.SyokTencent && !auto) window.SyokTencent.open(); throw new Error("Connect your Tencent Cloud account first (the setup page just opened)."); }
+    say("Sending to Tencent…");
     const sub = await jsonOf(await tc("3d", { method: "POST", body: JSON.stringify(imageBase64 ? { mode, imageBase64 } : { mode, prompt }) }));
     const t0 = Date.now();
     let files = null;
@@ -682,16 +827,17 @@ ${aiCheckHtml(ai)}</div>`;
       const q = await jsonOf(await tc("3d/" + encodeURIComponent(sub.jobId) + "?mode=" + mode));
       if (q.status === "fail") throw new Error(q.error || "Tencent could not make this model.");
       if (q.status === "done") { files = q.files || []; break; }
-      S.tcMsg = (q.status === "run" ? "Tencent is building your model…" : "Waiting in Tencent's queue…") + " (" + Math.round((Date.now() - t0) / 1000) + " s)"; const m = $("m3TcMsg"); if (m) m.textContent = S.tcMsg;
+      S.tcMsg = (q.status === "run" ? "Tencent is building your model…" : "Waiting in Tencent's queue…") + " (" + Math.round((Date.now() - t0) / 1000) + " s)"; if (auto) opts.say(S.tcMsg); else { const m = $("m3TcMsg"); if (m) m.textContent = S.tcMsg; }
     }
     const pick = files.find((f) => f.type === "GLB") || files.find((f) => f.type === "OBJ" && !/\.zip(\?|$)/i.test(f.url)) || files.find((f) => f.type === "STL");
     if (!pick) throw new Error("Tencent finished, but sent a format 3D Studio can't open yet (" + (files.map((f) => f.type).join(", ") || "none") + ").");
-    S.tcMsg = "Downloading the model…"; renderPhotos(side);
+    say("Downloading the model…");
     const r = await tc("3d/file?u=" + encodeURIComponent(pick.url));
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "Could not download the model (" + r.status + ").");
     const buf = await r.arrayBuffer();
     S.tcBusy = false; S.tcMsg = "";
     const ext = pick.type.toLowerCase();
+    if (auto) return { file: new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), name: "Tencent Hunyuan 3D" };
     await openFile(new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), { open: false }); S.name = "Tencent Hunyuan 3D"; S.view = "edit"; render();
     setNote("✓ Tencent model ready. AI guesses the shape, not the size — type the real height (e.g. “the height is 120 mm”) so measurements are exact.", "ok");
   }
@@ -706,7 +852,8 @@ ${aiCheckHtml(ai)}</div>`;
     api,
     init(bridge) { App = bridge || {}; },
     onOpen() { render(); S.sharedList = undefined; },
-    openFile: (f) => openFile(f),
+    openFile: (f) => openAny(f),
+    takePicture: (f) => takePicture(f),
     openShared: (id) => { App.openSheet && App.openSheet(SHEET); render(); return openShared(id); },
     isMeshFile: (name) => MESH_EXT.test(String(name || "")),
     looksLikeMeshJob, chatIntro,

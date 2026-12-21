@@ -2,6 +2,7 @@ name: tests
 # Runs every 3D Studio test on every pull request and on every change to main.
 # This repository is public, so these runs cost nothing. The live app (syok-ai.com) only takes 3D Studio code whose exact
 # files passed here on main: its own build checks that its copy matches this repository's main and that this workflow passed.
+# (The job is called "t" on purpose: syok-ai-web's test/mesh3d-public-sync.test.cjs looks for a passed check run of that name.)
 on:
   pull_request:
   push:
@@ -19,18 +20,32 @@ jobs:
       # jsdom and Playwright in ONE command: a second `npm install --no-save` removes what the first one put in.
       - run: npm install --no-save --no-audit --no-fund jsdom playwright
       - run: npx playwright install --with-deps chromium
-      # The Pro browser test shows 3D Studio the way the signed-in app does, with the app page's own styles and the app shell.
-      # Those three files are part of the public site, not of this repository: take the live copies.
-      - name: Fetch the app page and shell from syok-ai.com
+      # The standalone page (syok-3d-studio/: index.html, studio.css, studio.js, bridge.js) and its two tests are all in THIS
+      # repository, so they need nothing from the live site: they run first, before anything is fetched.
+      # REQUIRE_BROWSER: a browser test that cannot find Playwright fails instead of skipping itself.
+      - name: Standalone page tests (no live site needed)
+        env:
+          REQUIRE_BROWSER: "1"
+        run: |
+          rc=0
+          for f in test/syok-3d-studio-standalone.test.cjs test/syok-3d-studio-bridge.test.cjs; do
+            echo "== $f"; node "$f" || rc=1
+          done
+          exit $rc
+      # The Pro browser test shows 3D Studio the way the signed-in app does, with the app page's own styles and the app shell
+      # (the old embedded sheet). Those three files are part of the public site, not of this repository: take the live copies.
+      # Only the tests below need them; the standalone page tests above do not.
+      - name: Fetch the app page and shell from syok-ai.com (for the embedded-sheet browser tests only)
         run: |
           set -e
+          mkdir -p app
           curl -fsSL https://syok-ai.com/app/ -o app/index.html
           curl -fsSL https://syok-ai.com/app/shell.css -o app/shell.css
           curl -fsSL https://syok-ai.com/app/shell.js -o app/shell.js
           grep -q 'id="sheet-mesh"' app/index.html
-      # REQUIRE_BROWSER: a browser test that cannot find Playwright fails instead of skipping itself.
       # M3_ALL: run the cutting checks on both engines (the built-in cutter and Manifold).
-      - env:
+      - name: Engine and embedded-sheet tests
+        env:
           REQUIRE_BROWSER: "1"
           M3_ALL: "1"
         run: |
