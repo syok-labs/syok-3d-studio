@@ -10,12 +10,26 @@ Open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it, and download it again. Everyt
 - `app/mesh3d-core.js`: the editing operations (plain code, no browser needed).
 - `app/mesh3d-pro.js` and `app/mesh3d-pro-core.js`: the Pro screen and its operations (hole, combine, hollow, print checks and exports).
 - `app/mesh3d-astra.js`: the AI assistant step. It uses your own AI key.
+- `app/vendor/manifold/`: the Manifold cutting engine (manifold-3d 3.5.5, Apache-2.0, unchanged; see `NOTICE-manifold.md` and its own `LICENSE`).
 - `test/`: the tests for the above.
+- `.github/workflows/tests.yml`: runs every test on each pull request and each change to `main`.
 - `NOTICE-manifold.md`: third-party notice for the Manifold cutting engine (Apache-2.0).
 
 ## Status
 
-This is a code release of one part of Syok 3D Studio. It is not a complete standalone app: the page that loads these files, and the Manifold engine files, are not included here. Get the engine from the official `manifold-3d` package (version 3.5.5 is the one the notice describes).
+This repository is where Syok 3D Studio's code is developed and tested. Every change is tested here first; syok-ai.com only takes 3D Studio files that match this repository's `main` and passed its tests.
+
+It is not a complete standalone app: the page that loads these files (the Syok AI app page and its shell) is not included. The tests take those from the live site at https://syok-ai.com/app/.
+
+## Running the tests
+
+```sh
+npm install --no-save jsdom playwright && npx playwright install chromium
+curl -fsSL https://syok-ai.com/app/ -o app/index.html
+curl -fsSL https://syok-ai.com/app/shell.css -o app/shell.css
+curl -fsSL https://syok-ai.com/app/shell.js -o app/shell.js
+REQUIRE_BROWSER=1 M3_ALL=1 node test/mesh3d-core.test.cjs   # and the other three files in test/
+```
 
 ## Keys
 
