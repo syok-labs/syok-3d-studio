@@ -170,7 +170,7 @@
   .bl-props{min-height:360px}
   .bl-propbody{min-height:360px}
   .bl-timeline{height:96px;flex:none}
-  .bl-status{flex-wrap:wrap}.bl-keys{white-space:normal}.bl-ver{margin-left:0}
+  .bl-status{flex-wrap:wrap}.bl-keys{white-space:normal;flex:1 1 100%;min-width:0;max-width:100%;overflow-wrap:anywhere}.bl-ver{margin-left:0}
   #m3Pro.bl .m3p-dd{max-width:94vw}
 }
 @media (prefers-reduced-motion:reduce){#m3Pro.bl *{transition:none!important;animation:none!important}}

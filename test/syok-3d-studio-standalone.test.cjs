@@ -235,7 +235,10 @@ window.SyokStudioBridge = { signedIn: () => !!window.__signedIn, signInUrl: () =
     assert.ok(sp.fits && sp.startVisible && sp.sx <= 391, JSON.stringify(sp)); assert.deepStrictEqual(await scan(p, "#splash"), [], "the splash text is 13.5px or less (its title is the one allowed exception)");
     await p.click("#splNew"); await p.waitForFunction(() => document.querySelector("#m3View canvas"), null, { timeout: 90000 }); await p.waitForTimeout(500);
     const g = await p.evaluate(() => { const R = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { l: r.left, t: r.top + scrollY, r: r.right, b: r.bottom + scrollY, w: r.width, h: r.height }; }; return { top: R("#blTop"), tb: R("#blToolbar"), vp: R("#blViewport"), out: R("#blOutArea"), pr: R("#blPropArea"), tl: R("#blTimeline"), st: R("#blStatus"), sx: document.documentElement.scrollWidth, split: getComputedStyle(document.getElementById("blSplitV")).display }; });
-    assert.ok(g.sx <= 391, "no sideways scroll: " + g.sx); assert.ok(g.top.b <= g.tb.t + 2 && g.tb.b <= g.vp.t + 2 && g.vp.b <= g.out.t + 2 && g.out.b <= g.pr.t + 2 && g.pr.b <= g.tl.t + 2 && g.tl.b <= g.st.t + 2, "stacked top to bottom: " + JSON.stringify(g));
+    assert.ok(g.sx <= 391, "no sideways scroll: " + g.sx);
+    // the same with a wide fallback font (a machine without Inter, as on GitHub's runners): nothing may grow past the screen
+    const wide = await p.evaluate(async () => { const st = document.createElement("style"); st.textContent = "*{font-family:monospace !important}"; document.head.appendChild(st); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const sx = document.documentElement.scrollWidth; st.remove(); return sx; });
+    assert.ok(wide <= 391, "no sideways scroll with a wide font either: " + wide); assert.ok(g.top.b <= g.tb.t + 2 && g.tb.b <= g.vp.t + 2 && g.vp.b <= g.out.t + 2 && g.out.b <= g.pr.t + 2 && g.pr.b <= g.tl.t + 2 && g.tl.b <= g.st.t + 2, "stacked top to bottom: " + JSON.stringify(g));
     assert.ok(g.vp.w >= 385 && g.vp.h >= 300, "the viewport is full width and tall enough"); assert.strictEqual(g.split, "none", "no drag borders on a phone");
     const big = await scan(p, "#sheet-mesh"); assert.deepStrictEqual(big, [], "phone text sizes"); await c.close();
   });
