@@ -527,15 +527,31 @@ Current model: ${JSON.stringify(describe(model))}`;
    */
   const SNAP_BYTES = 48 * 1024 * 1024;
   const modelBytes = (m) => m.parts.reduce((n, p) => n + p.pos.byteLength + (p.idx ? p.idx.byteLength : 0) + (p.uv ? p.uv.byteLength : 0), 0);
+  /**
+   * Groups: h.apply(ops) makes every op its own undo step (as always). h.applyGroup(ops) applies the same way but records ALL its ops as ONE
+   * undo step: an AI reply with three edits is undone by one Undo and put back by one Redo. Groups live in memory only —
+   * h.ops stays the flat list of every op (that is what is saved, shared and replayed), and the stored models stay one per op.
+   *   h.undo(n = 1)   takes back the last n GROUPS (all their ops); h.redo(n = 1) puts back the last n undone groups, whole.
+   *   h.groupCount()  how many groups can be undone now.
+   *   h.lastGroup()   the newest group as { size, before, after }, or null when there is none: size = its op count, after = h.model,
+   *                   before = the model as it was just before that apply. While the stored model of the step before it is still
+   *                   kept, `before` is that exact object (no recompute); if memory trimming dropped it, `before` is a faithful replay
+   *                   from the nearest stored model — the same shape and numbers, but a new object. Read-only: change nothing on it.
+   * h.reset() clears the groups too; a failing op inside apply leaves everything (groups included) untouched.
+   */
   function makeHistory(base, opts = {}) { // opts.snapBytes: memory allowed for stored steps (default SNAP_BYTES; the tests set it tiny)
-    const h = { base, ops: [], undone: [], model: base, snaps: [], undoneSnaps: [] }, room = opts.snapBytes > 0 ? opts.snapBytes : SNAP_BYTES;
+    const h = { base, ops: [], undone: [], model: base, snaps: [], undoneSnaps: [], groups: [], undoneGroups: [] }, room = opts.snapBytes > 0 ? opts.snapBytes : SNAP_BYTES; // groups / undoneGroups: op count of each group (newest last)
     const trim = () => { let sum = 0; for (let i = h.snaps.length - 1; i >= 0; i--) { if (!h.snaps[i]) continue; sum += modelBytes(h.snaps[i]); if (sum > room && i < h.snaps.length - 1) h.snaps[i] = null; } };
     /** The model after the first `count` steps: the stored one, or replayed from the nearest stored one before it. */
     const at = (count) => { if (count <= 0) return h.base; if (h.snaps[count - 1]) return h.snaps[count - 1]; let from = count - 1; while (from > 0 && !h.snaps[from - 1]) from--; let m = from > 0 ? h.snaps[from - 1] : h.base; for (let i = from; i < count; i++) m = applyOp(m, h.ops[i]); return m; };
-    h.apply = (ops) => { const made = []; let m = h.model; for (const op of ops) { m = applyOp(m, op); made.push(m); } h.model = m; h.ops.push(...ops); h.snaps.push(...made); h.undone = []; h.undoneSnaps = []; trim(); return h.model; }; // all or nothing: a step that fails leaves the history untouched
-    h.undo = (n = 1) => { for (let i = 0; i < n && h.ops.length; i++) { h.undone.push(h.ops.pop()); h.undoneSnaps.push(h.snaps.pop() || null); } h.model = at(h.ops.length); return h.model; };
-    h.redo = (n = 1) => { for (let i = 0; i < n && h.undone.length; i++) { const op = h.undone.pop(), snap = h.undoneSnaps.pop() || applyOp(h.model, op); h.ops.push(op); h.snaps.push(snap); h.model = snap; } trim(); return h.model; };
-    h.reset = () => { h.ops = []; h.undone = []; h.snaps = []; h.undoneSnaps = []; h.model = h.base; return h.model; };
+    const put = (ops, sizes) => { const made = []; let m = h.model; for (const op of ops) { m = applyOp(m, op); made.push(m); } h.model = m; h.ops.push(...ops); h.snaps.push(...made); h.groups.push(...sizes); h.undone = []; h.undoneSnaps = []; h.undoneGroups = []; trim(); return h.model; }; // all or nothing: a step that fails leaves the history untouched
+    h.apply = (ops) => put(ops, ops.map(() => 1)); // every op is its own undo step (buttons and tools)
+    h.applyGroup = (ops) => put(ops, ops.length ? [ops.length] : []); // the same, but all the ops are ONE undo step (an AI reply); an empty list is no group
+    h.undo = (n = 1) => { for (let g = 0; g < n && h.groups.length; g++) { const size = h.groups.pop(); for (let i = 0; i < size; i++) { h.undone.push(h.ops.pop()); h.undoneSnaps.push(h.snaps.pop() || null); } h.undoneGroups.push(size); } h.model = at(h.ops.length); return h.model; };
+    h.redo = (n = 1) => { for (let g = 0; g < n && h.undoneGroups.length; g++) { const size = h.undoneGroups.pop(); for (let i = 0; i < size; i++) { const op = h.undone.pop(), snap = h.undoneSnaps.pop() || applyOp(h.model, op); h.ops.push(op); h.snaps.push(snap); h.model = snap; } h.groups.push(size); } trim(); return h.model; };
+    h.reset = () => { h.ops = []; h.undone = []; h.snaps = []; h.undoneSnaps = []; h.groups = []; h.undoneGroups = []; h.model = h.base; return h.model; };
+    h.groupCount = () => h.groups.length;
+    h.lastGroup = () => { if (!h.groups.length) return null; const size = h.groups[h.groups.length - 1]; return { size, before: at(h.ops.length - size), after: h.model }; };
     return h;
   }
   /**

@@ -199,6 +199,34 @@ console.log(`mesh3d-core: all ${n} checks passed`);
   }
   console.log(" ✓ edit history: Undo/Redo equal a fresh replay (also when memory forces a replay); a failing step changes nothing");
 
+  // --- history groups: applyGroup = one undo step (an AI reply with several edits is undone and redone in one press)
+  for (const snapBytes of [undefined, 1]) {
+    const h = C.makeHistory(C.cloneModel(pristine), { snapBytes });
+    assert.strictEqual(h.lastGroup(), null, "nothing applied yet: no group"); assert.strictEqual(h.groupCount(), 0);
+    h.apply([ops[0]]); assert.deepStrictEqual([h.groupCount(), h.lastGroup().size], [1, 1], "a one-op apply is a group of one");
+    const after1 = h.model; h.applyGroup(ops.slice(1, 4)); // a reply with 3 edits
+    assert.strictEqual(h.groupCount(), 2); assert.strictEqual(h.ops.length, 4, "h.ops stays the flat list of every op");
+    const g = h.lastGroup(); assert.strictEqual(g.size, 3); assert.strictEqual(g.after, h.model); assert.ok(same(g.before, replay(1)), "before = the model just before that reply");
+    if (snapBytes === 1) assert.ok(!h.snaps[0], "memory ran out: the step before the group is no longer stored (before is a replay)"); else assert.strictEqual(g.before, after1, "while it is stored, before is that exact model object");
+    h.undo(); assert.ok(same(h.model, replay(1)), "ONE undo takes back all 3 ops"); assert.strictEqual(h.ops.length, 1); assert.strictEqual(h.groupCount(), 1); assert.strictEqual(h.undone.length, 3);
+    h.redo(); assert.ok(same(h.model, replay(4)), "ONE redo puts all 3 back"); assert.strictEqual(h.ops.length, 4); assert.strictEqual(h.undone.length, 0); assert.strictEqual(h.groupCount(), 2);
+    h.redo(); assert.ok(same(h.model, replay(4)), "redo with nothing to redo changes nothing");
+    h.undo(2); assert.ok(same(h.model, pristine), "undo(2) spans the group of 3 and the group of 1"); assert.strictEqual(h.groupCount(), 0); assert.strictEqual(h.lastGroup(), null);
+    h.redo(2); assert.ok(same(h.model, replay(4)), "redo(2) puts both groups back"); assert.deepStrictEqual(h.ops, ops);
+    // mixed sizes: [1] [2] [1] — undo(2) takes the last two groups (3 ops), redo(1) returns the older of the two, whole
+    h.reset(); assert.strictEqual(h.groupCount(), 0, "reset clears the groups"); assert.strictEqual(h.lastGroup(), null); assert.ok(same(h.model, pristine));
+    h.apply([ops[0]]); h.applyGroup(ops.slice(1, 3)); h.apply([ops[3]]); assert.deepStrictEqual(h.groups, [1, 2, 1]);
+    h.undo(2); assert.ok(same(h.model, replay(1)), "undo(2) over a group of 1 and a group of 2"); assert.strictEqual(h.ops.length, 1);
+    h.redo(); assert.ok(same(h.model, replay(3)), "redo(1) brings back the whole 2-op group, not one op"); assert.strictEqual(h.lastGroup().size, 2);
+    h.undo(); h.applyGroup(ops.slice(2, 4)); assert.strictEqual(h.undone.length, 0, "a new apply after undo clears redo"); assert.strictEqual(h.undoneGroups.length, 0);
+    h.redo(); assert.strictEqual(h.ops.length, 3, "nothing left to redo"); assert.deepStrictEqual(h.groups, [1, 2]);
+    h.undo(); assert.ok(same(h.model, replay(1)), "undo the new 2-op group"); h.reset(); h.undo(); h.redo(); assert.strictEqual(h.ops.length, 0, "undo/redo after reset do nothing");
+    h.apply([ops[0]]); assert.throws(() => h.applyGroup([ops[1], { op: "color", target: { part: "no such part" }, hex: "#00ff00" }])); assert.deepStrictEqual(h.groups, [1], "a failing apply adds no group");
+    h.applyGroup([]); assert.strictEqual(h.groupCount(), 1, "an empty applyGroup is not a group");
+    h.reset(); h.apply(ops.slice(0, 2)); assert.deepStrictEqual(h.groups, [1, 1], "plain apply keeps the old contract: each op its own step"); h.undo(); assert.strictEqual(h.ops.length, 1, "apply with 2 ops is still undone one op at a time");
+  }
+  console.log(" ✓ edit history groups: applyGroup = one Undo/Redo step; lastGroup/groupCount; reset clears; works with trimmed memory");
+
   // --- operations made now carry the shape version; saved ones keep whatever they have
   const fresh = [{ op: "add_model", kind: "text", text: "A" }, { op: "split_pieces", target: { part: "text" } }, { op: "move", y: 2 }, { op: "add_model", kind: "stairs", v: 1 }];
   assert.strictEqual(C.stampNew(fresh), fresh); assert.deepStrictEqual(fresh.map((o) => o.v), [C.SHAPE_VERSION, C.SHAPE_VERSION, undefined, 1]);

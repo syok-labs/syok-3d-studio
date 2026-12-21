@@ -130,7 +130,7 @@
     document.addEventListener("click", (e) => { if (!root.contains(e.target) || !e.target.closest(".m3p-menu")) closeAll(); });
     // a menu is open: Escape only closes the menu. The app's own Escape (close the whole 3D Studio panel, app/index.html) must not also run, so stop it here, before it, wherever the focus is.
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && root.isConnected && root.querySelector(".m3p-dd:not([hidden])")) { closeAll(); e.stopPropagation(); } }, true);
-    root.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeAll(); if (st.tool) setTool(null); else { const a = A(); if (a.S.selected) { a.S.selected = null; a.rebuildScene(a.S.hist.model, false); a.render(); } } } });
+    root.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeAll(); if (A().showingBefore && A().showingBefore()) return; if (st.tool) setTool(null); else { const a = A(); if (a.S.selected) { a.S.selected = null; a.rebuildScene(a.S.hist.model, false); a.render(); } } } });
     root.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b) act(b.dataset.act); const t = e.target.closest(".m3p-rb"); if (t) go(t.dataset.tab); });
     window.addEventListener("keydown", (e) => { const sh = $("sheet-mesh"); if (!sh || !sh.classList.contains("open") || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "")) return; const a = A(); if (!a.S.hist) return; if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); act("undo"); } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); act("redo"); } });
     syncChrome();
@@ -177,6 +177,7 @@
   const needModel = () => { const a = A(); if (!a.S.hist) { a.setNote("Open a 3D file or start a New project first (File menu).", "err"); return null; } return a; };
   function run(ops, say) {
     const a = needModel(); if (!a) return false;
+    if (a.refuseInBefore && a.refuseInBefore()) return false; // "Before" is on screen: it is read-only
     // Rounding edges can only be made by the cutting engine. While that is still arriving, such a step is checked for its
     // settings only (a wrong radius is said at once); it then waits below and is tried out properly once the engine is there.
     if (Pro.engineState === "loading" && ops.some((o) => ENGINE_ONLY.includes(o.op))) { const early = ops.filter((o) => ENGINE_ONLY.includes(o.op)).map((o) => C.validateOp(o, a.S.hist.model)).filter(Boolean); if (early.length) { a.setNote("Could not do that: " + early[0].replace(/^#\d+: /, ""), "err"); return false; } }
@@ -206,6 +207,7 @@
   function needSel(msg) { const a = needModel(); if (!a) return null; if (!a.S.selected) { a.setNote(msg || "Tap a part in the 3D view (or in the Parts list) first.", "err"); return null; } return a; }
   function act(name) {
     const a = A(); const [k, v] = name.split(":");
+    if (k !== "v" && a.refuseInBefore && a.refuseInBefore()) return; // (the view buttons only change how the model is looked at)
     try {
       if (k === "tab") { if (v === "library" && !a.S.hist) newProject(); return go(v); } // no model yet: start a new project first, so the Library has something to add to
       if (k === "lib") { if (!a.S.hist) newProject(); st.lib = v; return go("library"); }
@@ -214,8 +216,8 @@
       if (k === "x") return exportAs(v);
       if (k === "v") return viewAct(v);
       switch (name) {
-        case "undo": if (a.S.hist && a.S.hist.ops.length) { a.S.hist.undo(); a.afterEdit("Undone."); st.check = null; } break;
-        case "redo": if (a.S.hist && a.S.hist.undone.length) { a.S.hist.redo(); a.afterEdit("Redone."); st.check = null; } break;
+        case "undo": if (a.S.hist && a.S.hist.ops.length) { a.afterEdit(a.undoStep()); st.check = null; } break;
+        case "redo": if (a.S.hist && a.S.hist.undone.length) { a.afterEdit(a.redoStep()); st.check = null; } break;
         case "reset": if (a.S.hist) { a.S.hist.reset(); a.S.log.push({ role: "a", text: "Back to the original file." }); a.afterEdit(""); } break;
         case "history": go("edit"); setTimeout(() => $("m3pHist")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); break;
         case "dup": if (needSel()) run([{ op: "duplicate_part", target: tgt(), x: 10 }], "Duplicated " + a.S.selected + "."); break;
@@ -228,7 +230,7 @@
     } catch (e) { a.setNote(e.message || String(e), "err"); }
   }
   function newProject() {
-    const a = A(); const g = C.boxGeom(120, 4, 120); const p = C.newPart("base plate", g.pos, g.idx, [0.62, 0.55, 0.9]); for (let i = 1; i < p.pos.length; i += 3) p.pos[i] += 2;
+    const a = A(); if (a.refuseInBefore && a.refuseInBefore()) return; const g = C.boxGeom(120, 4, 120); const p = C.newPart("base plate", g.pos, g.idx, [0.62, 0.55, 0.9]); for (let i = 1; i < p.pos.length; i += 3) p.pos[i] += 2;
     a.S.hist = C.makeHistory({ parts: [p] }); a.S.name = "New project"; a.S.fileName = "project.glb"; a.S.selected = null; a.S.log = []; a.S.shared = null; a.S.source = null; a.S.view = "edit"; a.V.framed = false; st.tab = "library"; // source = null: a new project has no file; Share must not send the file that was open before
     a.render(); a.setNote("New project: a 120 × 4 × 120 mm base plate. Add shapes from the Library, cut holes, then export for printing.", "ok");
   }
@@ -250,7 +252,7 @@
   function acc(key, title, inner) { return `<details class="m3p-acc" data-acc="${key}"${st.open[key] ? " open" : ""}><summary>${title}</summary><div class="in">${inner}</div></details>`; }
   function opText(op) { const t = op.target && op.target.part && op.target.part !== "all" ? ` · ${op.target.part}` : ""; const bits = Object.entries(op).filter(([k, v]) => !["op", "target", "dabs", "v"].includes(k) && (typeof v === "number" || typeof v === "string" || typeof v === "boolean")).slice(0, 4).map(([k, v]) => `${k} ${typeof v === "number" ? +v.toFixed(2) : v}`); return op.op.replace(/_/g, " ") + t + (bits.length ? " — " + bits.join(", ") : "") + (op.dabs ? ` (${op.dabs.length} dabs)` : ""); }
   function removeStep(i) {
-    const a = needModel(); if (!a) return; const keep = a.S.hist.ops.filter((_, k) => k !== i); const h = C.makeHistory(a.S.hist.base); let skipped = 0;
+    const a = needModel(); if (!a) return; if (a.refuseInBefore && a.refuseInBefore()) return; const keep = a.S.hist.ops.filter((_, k) => k !== i); const h = C.makeHistory(a.S.hist.base); let skipped = 0;
     for (const op of keep) { try { h.apply([op]); } catch { skipped++; } }
     a.S.hist = h; a.S.log.push({ role: "a", text: `Removed step ${i + 1}.` + (skipped ? ` (${skipped} later step${skipped === 1 ? "" : "s"} no longer applied and were dropped.)` : "") }); a.afterEdit(""); st.check = null;
   }
@@ -275,6 +277,7 @@
   function tabEdit(a, m) {
     const sel = a.S.selected ? m.parts.find((p) => p.name === a.S.selected) : null, b = sel ? C.partBox(sel) : C.modelBox(m);
     return partsBox(a, m) + bx("Edit with words", `<div class="m3-prompt"><textarea id="m3Prompt" placeholder="e.g. make it 150 mm tall · lengthen the handle by 20 mm · drill a 6 mm hole through the middle" ${a.S.busy ? "disabled" : ""}></textarea><button class="m3p-btn" type="button" id="m3Go" ${a.S.busy ? "disabled" : ""}>Apply</button></div><div class="m3-log" id="m3Log">${a.S.log.map((l) => `<div class="${l.role === "u" ? "u" : "a"}">${l.role === "u" ? "🗣 " : ""}${esc(l.text)}</div>`).join("")}</div><p class="note">Your own AI turns the sentence into exact steps. Sizes are in millimetres.</p>`)
+      + (a.aiBarHtml ? a.aiBarHtml() : "")
       + bx(`Exact size <span class="m3-chip">${esc(sel ? sel.name : "whole model")}</span>`, `<div class="m3p-row">${fld("Width (x)", "m3pW", b ? C.round(b.size[0], 2) : "", 'type="number" step="0.1" min="0.01"')}${fld("Height (y)", "m3pH", b ? C.round(b.size[1], 2) : "", 'type="number" step="0.1" min="0.01"')}${fld("Depth (z)", "m3pD", b ? C.round(b.size[2], 2) : "", 'type="number" step="0.1" min="0.01"')}</div><div class="m3p-row"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="m3pLock" checked> keep proportions</label><button type="button" class="m3p-btn sm" id="m3pSize">Set size</button></div>`)
       + bx(`Edit history <span class="m3-chip">${a.S.hist.ops.length}</span>`, a.S.hist.ops.length ? a.S.hist.ops.map((op, i) => `<div class="m3p-step"><span title="${esc(opText(op))}">${i + 1}. ${esc(opText(op))}</span><button type="button" class="m3p-x" data-rm="${i}" aria-label="Remove step ${i + 1}" title="Remove this step">✕</button></div>`).join("") + `<div class="m3p-row"><button type="button" class="m3p-btn alt sm" data-act="undo">↶ Undo</button><button type="button" class="m3p-btn alt sm" data-act="redo">↷ Redo</button><button type="button" class="m3p-btn alt sm" data-act="reset">↺ Original</button></div>` : '<p class="note">Every change you make shows up here, and you can remove any single step later.</p>', "m3pHist");
   }
@@ -365,7 +368,7 @@
       + bx("Share", `<div class="m3p-row"><button type="button" class="m3p-btn" data-act="share">${a.S.shared ? "💾 Save new version to team" : "👥 Share with team"}</button></div>`);
   }
   function bindTab(side, a, m) {
-    const tab = st.tab;
+    const tab = st.tab; if (a.bindAi) a.bindAi(side);
     side.querySelectorAll("[data-part]").forEach((el) => el.addEventListener("click", () => { a.S.selected = a.S.selected === el.dataset.part ? null : el.dataset.part; a.rebuildScene(m, false); a.render(); }));
     $("m3pRen")?.addEventListener("click", () => { const s = needSel(); if (!s) return; const nm = prompt("New name for " + a.S.selected + ":", a.S.selected); if (nm && nm.trim()) run([{ op: "rename_part", target: tgt(), name: nm.trim() }], "Renamed to " + nm.trim() + "."); });
     $("m3Go")?.addEventListener("click", () => a.runPrompt().catch((e) => a.setNote(e.message, "err")));
@@ -445,7 +448,7 @@
     $("m3pEmbed")?.addEventListener("click", () => exportAs("embed"));
     // check
     $("m3pBed")?.addEventListener("change", (e) => { st.bed = e.target.value; });
-    $("m3pChk")?.addEventListener("click", () => { const bed = st.bed.split(",").map(Number); a.setNote("Checking…", ""); setTimeout(() => { st.check = Pro.printCheck(m, { bed }); st.flag = st.check.issues.filter((i) => i.part && i.level !== "info").map((i) => i.part); a.rebuildScene(m, false); a.renderSide(); a.setNote(!st.check.ok ? "Print check found problems." : st.check.warnings ? `Print check: printable, but check ${st.check.warnings} warning${st.check.warnings === 1 ? "" : "s"}.` : "✓ Print check passed.", !st.check.ok ? "err" : st.check.warnings ? "" : "ok"); }, 30); });
+    $("m3pChk")?.addEventListener("click", () => { const bed = st.bed.split(",").map(Number); a.setNote("Checking…", ""); setTimeout(() => { st.check = Pro.printCheck(m, { bed }); st.checkFor = m; st.checkBed = st.bed; st.flag = st.check.issues.filter((i) => i.part && i.level !== "info").map((i) => i.part); a.rebuildScene(m, false); a.renderSide(); a.setNote(!st.check.ok ? "Print check found problems." : st.check.warnings ? `Print check: printable, but check ${st.check.warnings} warning${st.check.warnings === 1 ? "" : "s"}.` : "✓ Print check passed.", !st.check.ok ? "err" : st.check.warnings ? "" : "ok"); }, 30); });
     side.querySelectorAll("[data-flag]").forEach((el) => { const go = () => { a.S.selected = el.dataset.flag; a.rebuildScene(m, false); a.render(); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }); });
   }
   const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -468,7 +471,7 @@
   };
   function ensureHandlers(a) {
     const V = a.V, el = V.renderer && V.renderer.domElement; if (!el || el.dataset.m3p) return; el.dataset.m3p = "1";
-    el.addEventListener("pointerdown", (e) => { if (st.tool !== "sculpt" || !a.S.selected || e.button !== 0) return; const hit = rayHit(a, e, true); if (!hit) return; const part = a.S.hist.model.parts.find((p) => p.name === a.S.selected); if (!part) return; if (part.pos.length / 3 > 60000) { a.setNote("This part has too many triangles to sculpt live (over 60,000 points). Use a lighter file.", "err"); return; } V.controls.enabled = false; el.setPointerCapture && el.setPointerCapture(e.pointerId); st.stroke = { name: a.S.selected, work: { pos: new Float32Array(part.pos), idx: part.idx }, dabs: [], last: null };
+    el.addEventListener("pointerdown", (e) => { if (a.showingBefore && a.showingBefore()) return; if (st.tool !== "sculpt" || !a.S.selected || e.button !== 0) return; const hit = rayHit(a, e, true); if (!hit) return; const part = a.S.hist.model.parts.find((p) => p.name === a.S.selected); if (!part) return; if (part.pos.length / 3 > 60000) { a.setNote("This part has too many triangles to sculpt live (over 60,000 points). Use a lighter file.", "err"); return; } V.controls.enabled = false; el.setPointerCapture && el.setPointerCapture(e.pointerId); st.stroke = { name: a.S.selected, work: { pos: new Float32Array(part.pos), idx: part.idx }, dabs: [], last: null };
       // The picture on screen shares its points with the model itself. The live preview must not write into those (it used to:
       // the stroke was then applied a second time on top of its own preview, and Undo could not take it back), so for the
       // length of the stroke the picture gets its own copy of the points.
@@ -643,6 +646,8 @@
     a.setNote("✓ Tripo model ready, with its texture. AI guesses the shape, not the size — type the real height in Exact size so measurements are exact.", "ok");
   }
 
+  /** The print-bed setting and, when the Print check was last run on exactly this model with this bed, that check (so a change check need not redo it). */
+  Pro.checkInfo = function (model) { const bed = st.bed.split(",").map(Number); return { bed: bed.length === 3 && bed.every((v) => Number.isFinite(v) && v > 0) ? bed : undefined, check: st.check && st.checkFor === model && st.checkBed === st.bed ? st.check : undefined }; };
   Object.assign(Pro, { layout, afterBuild, renderSide, glb: glbBuffer, _st: st, _act: act, _go: go });
   // if the screen was already drawn (old layout) before this file finished loading, redraw with the new layout
   try { const r = document.getElementById("m3Root"); if (r && r.dataset.built && !r.querySelector("#m3Pro") && window.SyokMesh3D && window.SyokMesh3D.onOpen) { delete r.dataset.built; r.innerHTML = ""; window.SyokMesh3D.onOpen(); } } catch { /* ok */ }
