@@ -984,7 +984,7 @@ const sx_html = (() => {
   });
 
   await check("sheet text sizes (signed in, sx-on): the note and the “Use the carved shape” button are at most 13.5px, at 12px as the style sheet sets", async () => {
-    const pg = await ctx.newPage(); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx");
+    const pg = await ctx.newPage(); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx"); await pg.bringToFront(); // a tab left in the background has its timers slowed (Chromium 161+), and Tripo's polling runs on timers
     await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.sheetTripo && document.querySelector("#m3Pro"), null, { timeout: 90000 }); await pg.evaluate(() => { window.SyokMesh3DPro._st.pollMs = 80; localStorage.setItem("syok.tripoKey", "tsk_test1234567890"); });
     await pg.evaluate(MK => { (0, eval)(MK); }, MK_SHEET.replace(/^const MK_SHEET = `|`;$/g, "")); const b64 = await pg.evaluate(() => window.__mkSheet(false));
     await pg.evaluate((b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([b], "sheet.png", { type: "image/png" })); document.getElementById("m3View").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); }, b64);
