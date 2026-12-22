@@ -1024,6 +1024,26 @@ const sx_html = (() => {
     const mine = errors.filter((e) => /status of (400|500)/.test(e)); assert.deepStrictEqual(mine, want); for (const w of want) errors.splice(errors.indexOf(w), 1);
   });
 
+  await check("view buttons: Zoom in / Zoom out change how near the camera is; Undo / Redo are real buttons that are greyed out until there is something to undo or redo", async () => {
+    await openBoxes(two); await W(300);
+    const q = (a) => page.evaluate((x) => { const b = document.querySelector(`#m3Pro .m3p-vb[data-act="${x}"]`); return b ? { dis: b.disabled, title: b.title } : null; }, a);
+    for (const a of ["v:zin", "v:zout", "undo", "redo"]) assert.ok(await q(a), a + " button is on screen");
+    const camDist = () => page.evaluate(() => { const v = window.SyokMesh3D.api().V; return v && v.camera ? v.camera.position.distanceTo(v.controls.target) : null; });
+    const d0 = await camDist(); assert.ok(d0 > 0, "camera distance is readable");
+    await page.click('#m3Pro .m3p-vb[data-act="v:zin"]'); await W(150); const d1 = await camDist(); assert.ok(d1 < d0 * 0.85, `zoom in moves nearer: ${d0} -> ${d1}`);
+    await page.click('#m3Pro .m3p-vb[data-act="v:zout"]'); await page.click('#m3Pro .m3p-vb[data-act="v:zout"]'); await W(150); const d2 = await camDist(); assert.ok(d2 > d1 * 1.4, `zoom out moves farther: ${d1} -> ${d2}`);
+    assert.strictEqual((await q("undo")).dis, true, "nothing to undo yet: Undo is greyed out"); assert.strictEqual((await q("redo")).dis, true, "nothing to redo yet: Redo is greyed out");
+    await ai([{ op: "color", hex: "#00ff00", target: { part: "left_box" } }], "Green."); await ask("make it green"); await W(300);
+    assert.strictEqual((await q("undo")).dis, false, "after an edit Undo is on"); await page.click('#m3Pro .m3p-vb[data-act="undo"]'); await W(300);
+    assert.strictEqual((await state()).ops, 0, "the Undo button undid the edit"); assert.strictEqual((await q("undo")).dis, true); assert.strictEqual((await q("redo")).dis, false, "Redo is on after an Undo");
+    await page.click('#m3Pro .m3p-vb[data-act="redo"]'); await W(300); assert.strictEqual((await state()).ops, 1, "the Redo button brought the edit back");
+  });
+  await check("Edit with words: while the AI is working the page says so in plain words next to the button (it can take minutes), and the Apply button reads Working…", async () => {
+    await openBoxes(two); await W(200);
+    const html = await page.evaluate(() => { const S = window.SyokMesh3D._state(); S.busy = true; window.SyokMesh3D.api().renderSide(); const go = document.querySelector("#m3Go"), w = document.querySelector("#m3Working"); const r = { go: go && go.textContent, dis: go && go.disabled, w: w && w.textContent }; S.busy = false; window.SyokMesh3D.api().renderSide(); return r; });
+    assert.strictEqual(html.go, "Working…"); assert.strictEqual(html.dis, true); assert.ok(/AI is working/.test(html.w || ""), "the waiting line is shown");
+    assert.ok(await page.evaluate(() => !document.querySelector("#m3Working")), "and it is gone when the AI is done");
+  });
   await check("no errors were thrown on the page during the whole run", async () => { assert.deepStrictEqual(errors.filter((e) => !/favicon|net::ERR_FAILED/.test(e)), []); });
 
   await browser.close(); server.close();
