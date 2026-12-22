@@ -1073,6 +1073,17 @@ const sx_html = (() => {
     await pg.evaluate(async () => { for (const r of await window.SyokMesh3DSave.list()) await window.SyokMesh3DSave.remove(r.id); });
     assert.deepStrictEqual(thrown, []); await own.close();
   });
+  await check("autosave: on syok-ai.com the browser database name carries the signed-in account (two people on one browser never see each other's last project)", async () => {
+    const own = await browser.newContext({ viewport: { width: 1360, height: 900 } }), pg = await own.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message));
+    await pg.addInitScript(() => { window.SyokScope = { dbName: (n) => Promise.resolve(n + "__u-test") }; });
+    await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });
+    await pg.evaluate(() => document.querySelector('[data-act="new"]').click());
+    await pg.waitForFunction(() => window.SyokMesh3DSave.status() === "saved", null, { timeout: 90000 });
+    const names = await pg.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
+    assert.ok(names.includes("syok-3d-studio__u-test"), "scoped database exists: " + JSON.stringify(names));
+    assert.ok(!names.includes("syok-3d-studio"), "no unscoped database: " + JSON.stringify(names));
+    assert.deepStrictEqual(thrown, []); await own.close();
+  });
   await check("cloud copy: when signed in the project is also kept in the person's own cloud (one file per project, newest wins, last 20 kept); My projects lists, opens and deletes it even when this browser's copy is gone", async () => {
     const own = await browser.newContext({ viewport: { width: 1360, height: 900 } }), pg = await own.newPage(), thrown = [], asked = []; pg.on("pageerror", (e) => thrown.push(e.message)); pg.on("dialog", (d) => { asked.push(d.message()); d.accept(); });
     await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });

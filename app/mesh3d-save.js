@@ -15,9 +15,12 @@
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
       try {
-        const q = indexedDB.open(DB, 1);
-        q.onupgradeneeded = () => { q.result.createObjectStore(STORE, { keyPath: "id" }); };
-        q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error || new Error("IndexedDB failed")); q.onblocked = () => rej(new Error("IndexedDB blocked"));
+        // On syok-ai.com the database name carries the signed-in account (SyokScope), so two people on one browser never see each other's last project. The standalone page has no SyokScope and uses the plain name.
+        (window.SyokScope && window.SyokScope.dbName ? window.SyokScope.dbName(DB) : Promise.resolve(DB)).then((name) => {
+          const q = indexedDB.open(name, 1);
+          q.onupgradeneeded = () => { q.result.createObjectStore(STORE, { keyPath: "id" }); };
+          q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error || new Error("IndexedDB failed")); q.onblocked = () => rej(new Error("IndexedDB blocked"));
+        }).catch(rej);
       } catch (e) { rej(e); }
     });
     dbp.catch(() => { status = "off"; });
