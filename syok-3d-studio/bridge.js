@@ -20,7 +20,7 @@
 (function (root) {
   "use strict";
   var TOKEN_KEY = "syok_access_token", REFRESH_KEY = "syok_refresh_token", EXPIRY_KEY = "syok_token_expiry"; // as in app/index.html
-  var BASE_KEY = "myok_base_url", DEFAULT_BASE_URL = "https://syok-ai-router.hosehmanagement.workers.dev";
+  var BASE_KEY = "myok_base_url", DEFAULT_BASE_URL = "https://api.syok-ai.com";
   var REFRESH_EARLY_MS = 5 * 60000;
   var TJS_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0/dist/transformers.min.js";
   var HOME = "/syok-3d-studio/";
