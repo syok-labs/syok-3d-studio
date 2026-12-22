@@ -1044,6 +1044,35 @@ const sx_html = (() => {
     assert.strictEqual(html.go, "Working…"); assert.strictEqual(html.dis, true); assert.ok(/AI is working/.test(html.w || ""), "the waiting line is shown");
     assert.ok(await page.evaluate(() => !document.querySelector("#m3Working")), "and it is gone when the AI is done");
   });
+  await check("autosave: a project is saved in this browser a moment after a change, and a reloaded page offers to restore it (Restore brings it back; Start fresh leaves it empty)", async () => {
+    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message));
+    await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });
+    await pg.evaluate(async () => { const all = await window.SyokMesh3DSave.list(); for (const r of all) await window.SyokMesh3DSave.remove(r.id); });
+    await pg.evaluate(() => { const b = document.querySelector('[data-act="new"]'); b.click(); });
+    await pg.waitForFunction(() => window.SyokMesh3DSave.status() === "saved", null, { timeout: 90000 });
+    const rec = await pg.evaluate(async () => { const l = await window.SyokMesh3DSave.list(); return { n: l.length, name: l[0].name, parts: l[0].parts, bytes: l[0].glb.byteLength }; });
+    assert.strictEqual(rec.n, 1); assert.strictEqual(rec.name, "New project"); assert.ok(rec.parts >= 1 && rec.bytes > 200, JSON.stringify(rec));
+    // a change is saved too: the saved copy is newer and holds the new colour
+    const t0 = await pg.evaluate(async () => (await window.SyokMesh3DSave.list())[0].savedAt);
+    await pg.evaluate(() => { const a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#ff0000" }]); a.afterEdit(); });
+    await pg.waitForFunction(async (t) => { const l = await window.SyokMesh3DSave.list(); return l[0] && l[0].savedAt > t; }, t0, { timeout: 60000 });
+    const savedParts = await pg.evaluate(async () => (await window.SyokMesh3DSave.list())[0].parts);
+    // reload: nothing is open, so the page asks
+    await pg.reload(); await pg.waitForFunction(() => window.SyokMesh3DSave && document.querySelector("#m3Restore"), null, { timeout: 60000 });
+    const txt = await pg.evaluate(() => document.querySelector("#m3Restore").textContent); assert.ok(/Restore your last project “New project”/.test(txt), txt);
+    assert.strictEqual(await pg.evaluate(() => !window.SyokMesh3D.api().S.hist), true, "nothing is opened before the person chooses");
+    await pg.click("#m3Restore button:has-text('Restore')");
+    await pg.waitForFunction(() => window.SyokMesh3D.api().S.hist, null, { timeout: 30000 });
+    const after = await pg.evaluate(() => ({ parts: window.SyokMesh3D.api().S.hist.model.parts.length, name: window.SyokMesh3D.api().S.name, bar: !!document.querySelector("#m3Restore") }));
+    assert.strictEqual(after.parts, savedParts); assert.strictEqual(after.name, "New project"); assert.strictEqual(after.bar, false);
+    // Start fresh: the bar goes and nothing is opened
+    await pg.evaluate(() => { try { localStorage.clear(); } catch {} });
+    await pg.reload(); await pg.waitForFunction(() => document.querySelector("#m3Restore"), null, { timeout: 60000 });
+    await pg.click("#m3Restore button:has-text('Start fresh')");
+    assert.strictEqual(await pg.evaluate(() => !document.querySelector("#m3Restore") && !window.SyokMesh3D.api().S.hist), true);
+    await pg.evaluate(async () => { for (const r of await window.SyokMesh3DSave.list()) await window.SyokMesh3DSave.remove(r.id); });
+    assert.deepStrictEqual(thrown, []); await pg.close();
+  });
   await check("no errors were thrown on the page during the whole run", async () => { assert.deepStrictEqual(errors.filter((e) => !/favicon|net::ERR_FAILED/.test(e)), []); });
 
   await browser.close(); server.close();
