@@ -978,7 +978,7 @@ const sx_html = (() => {
     assert.strictEqual(sh.hf.filter((x) => x === "upload").length, 4, "front, back, left, right only: " + sh.hf.join(","));
     const d = sh.hyGen.data; assert.strictEqual(d.length, 13); assert.strictEqual(d[0], null); assert.strictEqual(d[1], null);
     assert.deepStrictEqual(d.slice(2, 6).map((x) => x.orig_name), ["front.png", "back.png", "left.png", "right.png"]); assert.ok(d.slice(2, 6).every((x) => /^\/tmp\/up\d+\.png$/.test(x.path) && x.meta._type === "gradio.FileData"));
-    assert.deepStrictEqual(d.slice(6), [30, 5, 1234, 256, true, 8000, false]);
+    assert.deepStrictEqual(d.slice(6), [30, 5, 1234, 256, true, 8000, false]); assert.deepStrictEqual(Object.keys(sh.hyGen).sort(), ["data"], "the call body is only {data}: a session_hash makes the real Space answer \"404: Session not found\"");
     assert.ok(sh.hdr.length >= 6 && sh.hdr.every((h) => h === "tencent-hunyuan3d-2mv.hf.space|legacy"), sh.hdr.join(" ")); assert.ok(!sh.hf.some((x) => /^(start_session|preprocess|generate_and_extract)/.test(x)), "TRELLIS not called"); assert.deepStrictEqual(sh.tc, [], "Tencent not called");
     assert.deepStrictEqual(s.size, [20, 30, 20]); assert.ok(/^✓ Hunyuan3D multi-view model ready and loaded in place of the carved shape \(shape only, no colours; built from front, back, left, right\)\./.test(s.note), s.note); assert.strictEqual(s.alt, "Use the carved shape");
   });

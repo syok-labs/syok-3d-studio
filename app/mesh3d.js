@@ -830,7 +830,8 @@ ${aiCheckHtml(ai)}</div>`;
     say("Building the shape from " + Object.keys(up).filter((v) => up[v]).join(", ") + " (the free GPU can queue; about a minute)…");
     // order = the Space's own: caption, image, front, back, left, right, steps, guidance, seed, octree resolution, remove background, chunks, random seed
     const data = [null, null, up.front, up.back, up.left, up.right, 30, 5, 1234, 256, true, 8000, false];
-    const r = await hf("call/shape_generation", { method: "POST", body: JSON.stringify({ data, session_hash: Math.random().toString(36).slice(2, 13) }) }); const j = await r.json().catch(() => ({}));
+    // Do NOT send a session_hash here: this Gradio 4 Space then answers the result stream with "404: Session not found" (proved live 22 Dec).
+    const r = await hf("call/shape_generation", { method: "POST", body: JSON.stringify({ data }) }); const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.event_id) throw new Error(`Hugging Face refused the call (${r.status}): ${j.detail || j.message || "try again in a minute"}`);
     const txt = await (await hf("call/shape_generation/" + j.event_id)).text();
     let ev = "", out = null;
