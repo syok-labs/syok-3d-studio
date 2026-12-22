@@ -38,7 +38,7 @@ This repository is where Syok 3D Studio's code is developed and tested. Every ch
 
 **Sizes.** GNM works in metres and 3D Studio in millimetres, so every point is multiplied by 1000. A head with its neck comes out about 340 mm tall. It faces the same way as the app's front (+z), with y up.
 
-**The 32 MB download.** The head data is 32 MB (five files, the largest 13.5 MB). Nothing is downloaded when 3D Studio opens. It is fetched only after you press **Load head model** in the panel, from this site's own `app/gnm/` folder (never from another website), and is kept only for that visit. If a file cannot be loaded, the panel tells you which one and offers **Try again**.
+**The 32 MB download.** The head data is 32 MB (five files, the largest 13.5 MB). Nothing is downloaded when 3D Studio opens. It is fetched only after you press **Load head model** in the panel, from this site's own `app/gnm/` folder (never from another website), and is kept in memory for that visit (your browser's own cache may also keep a copy). If a file cannot be loaded, the panel tells you which one and offers **Try again**.
 
 **How accurate it is.** We use our own JavaScript version of Google's maths and Google's weights, rounded to make them small enough for a browser. Checked against Google's own Python code: our maths gives the same surface to 0.0001 mm, and the rounding of the weights moves the surface by at most 0.17 mm (in the most extreme poses and expressions; usually under 0.1 mm). The tests are in `test/gnm.test.mjs` and `test/golden.json`.
 

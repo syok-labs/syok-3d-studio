@@ -3,8 +3,8 @@
  * The maths is in app/mesh3d-gnm-core.js (pure) and app/gnm/gnm.mjs (Google's GNM Head, our own copy, Apache-2.0; see NOTICE-gnm.md).
  *
  * Nothing about GNM is fetched when 3D Studio opens. The 32 MB of head data (app/gnm/data/) is fetched only after the person presses
- * "Load head model" in this panel, from the same folder as this script (a relative address, never another site), and is kept for the
- * rest of the visit. If a file cannot be loaded the panel says so and offers "Try again"; nothing fails silently.
+ * "Load head model" in this panel, from the same folder as this script (a relative address, never another site), and is kept in memory for the
+ * rest of the visit (the browser's own cache may also keep it). If a file cannot be loaded the panel says so and offers "Try again"; nothing fails silently.
  */
 (function () {
   "use strict";
@@ -41,7 +41,7 @@
   const slider = (id, label, min, max, step, val, unit, left, right) => `<label style="font-size:12px">${label} <span id="${id}V">${val}${unit}</span><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"${left ? ` title="${esc(left)} ↔ ${esc(right)}"` : ""}></label>`;
 
   function html() {
-    if (g.status === "idle") return bx("👤 Human head <span class=\"m3-chip\">GNM</span>", `<p class="note" style="margin-top:0">A realistic, editable human head (Google GNM Head, Apache-2.0). You choose the look; it is added as normal parts you can colour, cut, sculpt and export. It needs a one-time download of about 32 MB, kept only for this visit. It runs on your device.</p><div class="m3p-row"><button type="button" class="m3p-btn" id="m3gLoad">Load head model (32 MB)</button></div>`);
+    if (g.status === "idle") return bx("👤 Human head <span class=\"m3-chip\">GNM</span>", `<p class="note" style="margin-top:0">A realistic, editable human head (Google GNM Head, Apache-2.0). You choose the look; it is added as normal parts you can colour, cut, sculpt and export. It needs a download of about 32 MB (your browser may keep a normal cached copy so the next visit is faster). It runs on your device.</p><div class="m3p-row"><button type="button" class="m3p-btn" id="m3gLoad">Load head model (32 MB)</button></div>`);
     if (g.status === "loading") return bx("👤 Human head", `<p class="note" style="margin-top:0" id="m3gProg" role="status">Loading the head model… ${g.loaded} of ${FILES} files</p>`);
     if (g.status === "error") return bx("👤 Human head", `<p class="note err" role="alert" style="margin-top:0">Could not load the head model: ${esc(g.error)}</p><p class="note">Check your connection, then try again. Nothing was added to your model.</p><div class="m3p-row"><button type="button" class="m3p-btn" id="m3gLoad">Try again</button></div>`);
     const labels = g.head.manifest.samplerLabels.expression;
