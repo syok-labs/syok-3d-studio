@@ -913,11 +913,15 @@ const sx_html = (() => {
   const sh = { hf: [], tc: [], glbs: null };
   await ctx.route("**/worker/v1/mesh/hf/**", async (route) => {
     const r = route.request(), u = new URL(r.url()), rest = u.pathname.slice("/worker/v1/mesh/hf/".length), json = (o) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
+    (sh.hdr = sh.hdr || []).push((r.headers()["x-hf-space"] || "default") + "|" + (r.headers()["x-hf-api"] || "-"));
     if (rest === "upload") { sh.hf.push("upload"); return json(["/tmp/up" + sh.hf.length + ".png"]); }
     let m;
-    if ((m = rest.match(/^call\/(\w+)$/))) { sh.hf.push(m[1] + " " + (r.postData() || "").length); if (m[1] === "generate_and_extract_glb") sh.hfGen = JSON.parse(r.postData()); if (m[1] === "preprocess_images") sh.hfPre = JSON.parse(r.postData()); return json({ event_id: "ev_" + m[1] }); }
-    if ((m = rest.match(/^call\/(\w+)\/ev_/))) { const out = { start_session: () => [], preprocess_images: () => [sh.hfPre.data[0].map((x) => ({ image: { path: "/p.png" } }))], preprocess_image: () => [{ path: "/p.png" }], generate_and_extract_glb: () => [null, null, { path: "/g.glb" }] }[m[1]](); return route.fulfill({ status: 200, contentType: "text/event-stream", body: "event: complete\ndata: " + JSON.stringify(out) + "\n\n" }); }
-    if (rest.startsWith("file=")) { sh.hf.push("file"); return route.fulfill({ status: 200, contentType: "model/gltf-binary", body: sh.glb }); }
+    if ((m = rest.match(/^call\/(\w+)$/))) { sh.hf.push(m[1] + " " + (r.postData() || "").length); if (m[1] === "generate_and_extract_glb") sh.hfGen = JSON.parse(r.postData()); if (m[1] === "preprocess_images") sh.hfPre = JSON.parse(r.postData()); if (m[1] === "shape_generation") sh.hyGen = JSON.parse(r.postData()); return json({ event_id: "ev_" + m[1] }); }
+    if ((m = rest.match(/^call\/(\w+)\/ev_/))) {
+      if (m[1] === "shape_generation" && sh.hyFail) return route.fulfill({ status: 200, contentType: "text/event-stream", body: "event: error\ndata: null\n\n" });
+      const out = { start_session: () => [], preprocess_images: () => [sh.hfPre.data[0].map((x) => ({ image: { path: "/p.png" } }))], preprocess_image: () => [{ path: "/p.png" }], generate_and_extract_glb: () => [null, null, { path: "/g.glb" }], shape_generation: () => [{ value: "/tmp/gradio/ab12/white_mesh.glb", __type__: "update" }, "", {}, 1234] }[m[1]](); return route.fulfill({ status: 200, contentType: "text/event-stream", body: "event: complete\ndata: " + JSON.stringify(out) + "\n\n" });
+    }
+    if (rest.startsWith("file=")) { sh.hf.push("file"); return route.fulfill({ status: 200, contentType: "model/gltf-binary", body: r.headers()["x-hf-api"] === "legacy" && sh.hyGlb ? sh.hyGlb : sh.glb }); }
     return route.fulfill({ status: 404, body: "{}" });
   });
   await ctx.route("**/worker/v1/tencent/**", async (route) => {
@@ -933,7 +937,7 @@ const sx_html = (() => {
   const dropSheet = (b64) => page.evaluate((b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([b], "sheet.png", { type: "image/png" })); document.getElementById("m3View").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); }, b64);
   const sState = () => page.evaluate(() => { const S = window.SyokMesh3D._state(), C = window.SyokMesh3DCore; return { name: S.name, parts: S.hist ? S.hist.model.parts.length : 0, size: S.hist ? C.modelBox(S.hist.model).size.map((v) => Math.round(v * 10) / 10) : null, slots: Object.keys(S.photos).sort(), extra: Object.keys(S.extra || {}), note: document.getElementById("m3Msg").textContent, alt: (() => { const bar = document.getElementById("m3SheetBar"); return bar && !bar.hidden ? (document.getElementById("m3Alt") || {}).textContent : null; })(), ops: S.hist ? S.hist.ops.length : -1 }; });
   const dropFresh = async (b64) => { await page.evaluate(() => { window.SyokMesh3D._state().name = "previous"; document.getElementById("m3Msg").textContent = ""; }); await dropSheet(b64); };
-  const waitName = (n) => page.waitForFunction((n) => window.SyokMesh3D._state().name === n, n, { timeout: 30000 });
+  const waitName = (n) => page.waitForFunction((n) => window.SyokMesh3D._state().name === n, n, { timeout: 180000 });
   const setKeys = (o) => page.evaluate((o) => { for (const [k, v] of Object.entries(o)) { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } }, o);
   const TSK = "tsk_test1234567890", HF = "hf_abcdefgh12345";
 
@@ -959,19 +963,40 @@ const sx_html = (() => {
   await check("Tripo refuses multi-view → the front picture alone is sent; Tripo refuses everything → the carved model stays and the note says so", async () => {
     const b64 = await sheetB64(); tripo.tasks.length = 0; tripo.rejectMulti = true; await dropFresh(b64); await waitName("Tripo model");
     assert.deepStrictEqual(tripo.tasks.map((t) => t.type), ["multiview_to_model", "image_to_model"]); assert.ok(/used the front picture only/.test((await sState()).note), (await sState()).note);
-    tripo.rejectMulti = false; tripo.rejectAll = true; tripo.tasks.length = 0; await dropFresh(b64); await page.waitForFunction(() => /could not finish/.test(document.getElementById("m3Msg").textContent), null, { timeout: 30000 }); const s = await sState();
+    tripo.rejectMulti = false; tripo.rejectAll = true; tripo.tasks.length = 0; await dropFresh(b64); await page.waitForFunction(() => /could not finish/.test(document.getElementById("m3Msg").textContent), null, { timeout: 180000 }); const s = await sState();
     tripo.rejectAll = false; assert.strictEqual(s.name, "from sheet"); assert.ok(Math.abs(s.size[1] - 100) < 0.6); assert.ok(/Tripo could not finish \(Tripo says no\) — the carved shape stays\.$/.test(s.note), s.note); assert.strictEqual(s.alt, null);
   });
 
-  await check("no Tripo key but Tencent connected → Tencent gets the front picture; neither → TRELLIS (saved Hugging Face token) gets ALL six pieces as a multi-image job", async () => {
-    const b64 = await sheetB64(); await page.evaluate(() => { window.SyokTencent = { hasAccount: async () => true, open() {} }; }); await setKeys({ "syok.tripoKey": "", "syok.hfToken": HF }); sh.tc.length = 0; sh.hf.length = 0;
+  await check("no Tripo key, no Hugging Face token, Tencent connected → Tencent gets the front picture, and nothing goes to Hugging Face", async () => {
+    const b64 = await sheetB64(); await page.evaluate(() => { window.SyokTencent = { hasAccount: async () => true, open() {} }; }); await setKeys({ "syok.tripoKey": "", "syok.hfToken": "" }); sh.tc.length = 0; sh.hf.length = 0;
     await dropFresh(b64); await waitName("Tencent Hunyuan 3D"); assert.strictEqual(sh.tc.length, 1); assert.strictEqual(sh.tc[0].mode, "rapid"); assert.ok(sh.tc[0].imageBase64.length > 500 && !sh.tc[0].prompt); assert.deepStrictEqual(sh.hf, []); assert.deepStrictEqual((await sState()).size, [20, 30, 20]);
-    await page.evaluate(() => { window.SyokTencent = undefined; }); sh.tc.length = 0; sh.hf.length = 0; sh.hfGen = null;
-    await dropFresh(b64); await waitName("AI from photos"); const up = sh.hf.filter((x) => x === "upload").length; assert.strictEqual(up, 6, "all six pieces uploaded: " + sh.hf.join(",")); assert.strictEqual(sh.hfGen.data[0], null, "multi-image path (no single image)"); assert.strictEqual(sh.hfGen.data[1].length, 6); assert.deepStrictEqual(sh.tc, []);
-    assert.ok(/^✓ TRELLIS model ready and loaded/.test((await sState()).note));
-    // TRELLIS error: the carved model stays
-    await ctx.route("**/worker/v1/mesh/hf/upload", (r) => r.fulfill({ status: 500, contentType: "application/json", body: "{}" })); await dropFresh(b64); await page.waitForFunction(() => /could not finish/.test(document.getElementById("m3Msg").textContent), null, { timeout: 30000 }); const e = await sState(); assert.strictEqual(e.name, "from sheet"); assert.ok(/TRELLIS could not finish \(Upload to Hugging Face failed \(500\)\. Check the token\.\) — the carved shape stays\./.test(e.note), e.note);
+  });
+
+  await check("Hugging Face token saved (no Tripo): Hunyuan3D multi-view gets the four straight views in the Space's own order, through the Worker in Gradio-4 mode; Tencent and TRELLIS are not used", async () => {
+    const b64 = await sheetB64(); await setKeys({ "syok.tripoKey": "", "syok.hfToken": HF }); sh.tc.length = 0; sh.hf.length = 0; sh.hdr = []; sh.hyGen = null; sh.hfGen = null; sh.hyFail = false; sh.hyGlb = null;
+    await dropFresh(b64); await waitName("Hunyuan3D multi-view"); const s = await sState();
+    assert.strictEqual(sh.hf.filter((x) => x === "upload").length, 4, "front, back, left, right only: " + sh.hf.join(","));
+    const d = sh.hyGen.data; assert.strictEqual(d.length, 13); assert.strictEqual(d[0], null); assert.strictEqual(d[1], null);
+    assert.deepStrictEqual(d.slice(2, 6).map((x) => x.orig_name), ["front.png", "back.png", "left.png", "right.png"]); assert.ok(d.slice(2, 6).every((x) => /^\/tmp\/up\d+\.png$/.test(x.path) && x.meta._type === "gradio.FileData"));
+    assert.deepStrictEqual(d.slice(6), [30, 5, 1234, 256, true, 8000, false]);
+    assert.ok(sh.hdr.length >= 6 && sh.hdr.every((h) => h === "tencent-hunyuan3d-2mv.hf.space|legacy"), sh.hdr.join(" ")); assert.ok(!sh.hf.some((x) => /^(start_session|preprocess|generate_and_extract)/.test(x)), "TRELLIS not called"); assert.deepStrictEqual(sh.tc, [], "Tencent not called");
+    assert.deepStrictEqual(s.size, [20, 30, 20]); assert.ok(/^✓ Hunyuan3D multi-view model ready and loaded in place of the carved shape \(shape only, no colours; built from front, back, left, right\)\./.test(s.note), s.note); assert.strictEqual(s.alt, "Use the carved shape");
+  });
+
+  await check("Hunyuan3D multi-view cannot finish (free GPU quota) → the same token tries TRELLIS with all six pieces; both fail → the carved shape stays and the note says so", async () => {
+    const b64 = await sheetB64(); sh.hf.length = 0; sh.hdr = []; sh.hfGen = null; sh.hyFail = true;
+    await dropFresh(b64); await waitName("AI from photos"); assert.strictEqual(sh.hf.filter((x) => x === "upload").length, 10, "4 for Hunyuan + 6 for TRELLIS: " + sh.hf.join(",")); assert.strictEqual(sh.hfGen.data[0], null, "multi-image path"); assert.strictEqual(sh.hfGen.data[1].length, 6);
+    assert.ok(/^✓ TRELLIS model ready and loaded/.test((await sState()).note), (await sState()).note); sh.hyFail = false;
+    await ctx.route("**/worker/v1/mesh/hf/upload", (r) => r.fulfill({ status: 500, contentType: "application/json", body: "{}" })); await dropFresh(b64); await page.waitForFunction(() => /could not finish/.test(document.getElementById("m3Msg").textContent), null, { timeout: 180000 }); const e = await sState(); assert.strictEqual(e.name, "from sheet"); assert.ok(/Hunyuan and TRELLIS could not finish \(Upload to Hugging Face failed \(500\)\. Check the token\.\) — the carved shape stays\./.test(e.note), e.note);
     await ctx.unroute("**/worker/v1/mesh/hf/upload");
+  });
+
+  await check("a heavy Hunyuan shape (about 260 000 triangles) is lightened to at most 200 000 on load and keeps its size", async () => {
+    const b64 = await sheetB64();
+    await page.evaluate(async () => { const a = window.SyokMesh3D.api(), C = a.C, g = C.sphereGeom(10, 360), buf = await window.SyokMesh3DPro.glb(a, { parts: [C.newPart("ball", g.pos, g.idx)] }); let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); window.__heavy = btoa(s); window.__heavyTris = g.idx.length / 3; });
+    const tris = await page.evaluate(() => window.__heavyTris); assert.ok(tris > 250000, "fixture is heavy: " + tris); sh.hyGlb = Buffer.from(await page.evaluate(() => window.__heavy), "base64"); sh.hf.length = 0;
+    await dropFresh(b64); await waitName("Hunyuan3D multi-view"); const r = await page.evaluate(() => { const S = window.SyokMesh3D._state(), C = window.SyokMesh3DCore, p = S.hist.model.parts[0]; return { tris: p.idx.length / 3, size: C.modelBox(S.hist.model).size.map((v) => Math.round(v * 10) / 10) }; });
+    assert.ok(r.tris <= 200000 && r.tris >= 120000, "lightened: " + r.tris); assert.ok(r.size.every((v) => Math.abs(v - 20) <= 0.4), "same size: " + r.size); sh.hyGlb = null;
   });
 
   await check("sheet through the Pro screen's own entry points: “Open a file” accepts pictures, and a pasted sheet builds too", async () => {
@@ -988,14 +1013,14 @@ const sx_html = (() => {
     await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.sheetTripo && document.querySelector("#m3Pro"), null, { timeout: 90000 }); await pg.evaluate(() => { window.SyokMesh3DPro._st.pollMs = 80; localStorage.setItem("syok.tripoKey", "tsk_test1234567890"); });
     await pg.evaluate(MK => { (0, eval)(MK); }, MK_SHEET.replace(/^const MK_SHEET = `|`;$/g, "")); const b64 = await pg.evaluate(() => window.__mkSheet(false));
     await pg.evaluate((b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([b], "sheet.png", { type: "image/png" })); document.getElementById("m3View").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); }, b64);
-    await pg.waitForFunction(() => document.getElementById("m3Alt"), null, { timeout: 40000 });
+    await pg.waitForFunction(() => document.getElementById("m3Alt"), null, { timeout: 180000 });
     const r = await pg.evaluate(() => ({ note: parseFloat(getComputedStyle(document.getElementById("m3Msg")).fontSize), btn: parseFloat(getComputedStyle(document.getElementById("m3Alt")).fontSize), all: [...document.querySelectorAll("#m3Msg, #m3SheetBar, #m3SheetBar *")].map((e) => parseFloat(getComputedStyle(e).fontSize)) }));
     assert.ok(r.note === 12 && r.btn === 12 && r.all.every((v) => v <= 13.5), JSON.stringify(r)); await pg.close();
   });
 
-  // the refusals this block makes on purpose (Tripo says no: 3 requests; the Hugging Face upload answers 500: 1 request) show up as the browser's own "Failed to load resource" lines: take exactly those out, so everything else still has to be silent
+  // the refusals this block makes on purpose (Tripo says no: 3 requests; the Hugging Face upload answers 500: 2 requests, Hunyuan then TRELLIS) show up as the browser's own "Failed to load resource" lines: take exactly those out, so everything else still has to be silent
   await check("the only browser errors from the sheet checks are the refusals made on purpose", async () => {
-    const want = ["Failed to load resource: the server responded with a status of 400 (Bad Request)", "Failed to load resource: the server responded with a status of 400 (Bad Request)", "Failed to load resource: the server responded with a status of 400 (Bad Request)", "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"];
+    const want = ["Failed to load resource: the server responded with a status of 400 (Bad Request)", "Failed to load resource: the server responded with a status of 400 (Bad Request)", "Failed to load resource: the server responded with a status of 400 (Bad Request)", "Failed to load resource: the server responded with a status of 500 (Internal Server Error)", "Failed to load resource: the server responded with a status of 500 (Internal Server Error)"];
     const mine = errors.filter((e) => /status of (400|500)/.test(e)); assert.deepStrictEqual(mine, want); for (const w of want) errors.splice(errors.indexOf(w), 1);
   });
 

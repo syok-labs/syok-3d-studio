@@ -55,6 +55,8 @@
         const list = []; gltf.scene.updateMatrixWorld(true);
         gltf.scene.traverse((o) => { if (o.isMesh && o.geometry) { const g = o.geometry.clone().applyMatrix4(o.matrixWorld); const mat = Array.isArray(o.material) ? o.material[0] : o.material; list.push({ geom: g, name: trueName(o) || o.name || (mat && mat.name) || "", color: mat && mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null, metal: mat && typeof mat.metalness === "number" ? mat.metalness : 0.1, rough: mat && typeof mat.roughness === "number" ? mat.roughness : 0.6, opacity: mat && mat.transparent ? mat.opacity : 1, map: window.SyokMesh3DPro && window.SyokMesh3DPro.grabMap ? window.SyokMesh3DPro.grabMap(mat) : null }); } });
         model = fromGeometries(list);
+        // AI models can arrive with millions of triangles: a File marked with .syokSimplify is lightened on load (the picture-less ones only)
+        if (file.syokSimplify) for (const p of model.parts) if (p.idx && !p.uv && p.idx.length / 3 > file.syokSimplify) { const g = C.simplify({ pos: p.pos, idx: p.idx }, file.syokSimplify); p.pos = g.pos; p.idx = g.idx; }
         for (const p of model.parts) for (let i = 0; i < p.pos.length; i++) p.pos[i] *= 1000; // glTF is in metres → mm
       }
     }
@@ -671,19 +673,28 @@ ${aiCheckHtml(ai)}</div>`;
     return { sheet: true, built: true, id };
   }
   const lsGet = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
-  /** After the quick carve: if an AI 3D builder is connected, send the pictures to the best one (Tripo, else Tencent, else TRELLIS) and swap its model in. */
+  /** After the quick carve: if an AI 3D builder is connected, send the pictures to the best one (Tripo, else Hunyuan multi-view when several views and a Hugging Face token are saved, else Tencent, else TRELLIS) and swap its model in. */
   async function autoAi(id, hist, pics) {
     if (!(App.workerUrl && App.workerUrl())) return;
     const Pro = window.SyokMesh3DPro, say = (m) => { if (S.sheetId === id && S.hist === hist) setNote(S.sheetBase + " " + m, ""); };
     let label = "", run = null;
     if (Pro && Pro.sheetTripo && /^tsk_[\w-]{10,}$/.test(lsGet("syok.tripoKey"))) { label = "Tripo"; run = () => Pro.sheetTripo(api(), pics, say); }
+    else if (/^hf_/.test(lsGet(HF_KEY).trim()) && hyViews(pics)) { label = "Hunyuan3D multi-view"; run = () => generateHunyuanMV({ token: lsGet(HF_KEY), pics, say }); }
     else if (window.SyokTencent && window.SyokTencent.hasAccount && await window.SyokTencent.hasAccount().catch(() => false)) { label = "Tencent Hunyuan 3D"; run = () => generateTencent({ auto: true, pics, say }); }
     else if (/^hf_/.test(lsGet(HF_KEY).trim())) { label = "TRELLIS"; run = () => generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); }
     if (!run) return;
     if (S.sheetId !== id) return;
     say(`Sending the pictures to ${label} for a textured model… your carved shape stays here meanwhile.`);
     let out = null;
-    try { out = await run(); } catch (e) { S.hfBusy = false; S.tcBusy = false; if (S.sheetId === id) setNote(`${S.sheetBase} ${label} could not finish (${e.message}) — the carved shape stays.`, "err"); return; }
+    try { out = await run(); }
+    catch (e) {
+      S.hfBusy = false; S.tcBusy = false;
+      // Hunyuan multi-view and TRELLIS both use the same free Hugging Face token: if the first cannot finish, try the other before giving up.
+      if (label === "Hunyuan3D multi-view" && S.sheetId === id) {
+        say(`Hunyuan could not finish (${e.message}). Trying TRELLIS instead…`); label = "TRELLIS";
+        try { out = await generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); } catch (e2) { S.hfBusy = false; if (S.sheetId === id) setNote(`${S.sheetBase} Hunyuan and TRELLIS could not finish (${e2.message}) — the carved shape stays.`, "err"); return; }
+      } else { if (S.sheetId === id) setNote(`${S.sheetBase} ${label} could not finish (${e.message}) — the carved shape stays.`, "err"); return; }
+    }
     S.hfBusy = false; S.tcBusy = false;
     if (S.sheetId !== id) return; // another file was opened meanwhile
     if (S.hist !== hist || hist.ops.length) { setNote(`${S.sheetBase} ${label} finished, but you had already changed the carved shape, so it was left as it is.`, "ok"); return; }
@@ -794,6 +805,44 @@ ${aiCheckHtml(ai)}</div>`;
     if (auto) return { file: new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), name: "AI from photos" };
     await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false }); S.name = "AI from photos"; S.view = "edit"; render();
     setNote("✓ AI model ready. Type the real height (e.g. “the height is 120 mm”) so measurements are exact — AI guesses the shape, not the size.", "ok");
+  }
+
+  /** Tencent's Hunyuan3D-2mv on Hugging Face (free GPU time on the user's own token): builds the SHAPE from several views at once (front plus
+   *  back / left / right), so it can show hollows (visor, face opening) that a silhouette carve cannot. Runs only from the automatic sheet step.
+   *  It is a Gradio 4 Space, so the Worker is told to use the root paths (X-HF-Api: legacy). The result is lightened to about 200 000 triangles. */
+  const HY_SPACE = "tencent-hunyuan3d-2mv.hf.space", HY_FACES = 200000;
+  const hyViews = (pics) => { const get = (n) => (pics.find(([v]) => v === n) || [])[1]; const m = { front: get("front"), back: get("back"), left: get("left"), right: get("right") }; return m.front && (m.back || m.left || m.right) ? m : null; };
+  async function generateHunyuanMV(opts) {
+    const token = String(opts.token || "").trim(); if (!/^hf_/.test(token)) throw new Error("Paste your Hugging Face token first (it starts with hf_).");
+    const views = hyViews(opts.pics); if (!views) throw new Error("Hunyuan needs the front view and at least one more.");
+    const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
+    const say = opts.say || (() => {});
+    const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token, "x-hf-space": HY_SPACE, "x-hf-api": "legacy" } });
+    say("Uploading the views…");
+    const up = {};
+    for (const [v, p] of Object.entries(views)) {
+      if (!p) { up[v] = null; continue; }
+      const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("files", blob, v + ".png");
+      const r = await hf("upload", { method: "POST", body: fd }); const j = await r.json().catch(() => null);
+      if (!r.ok || !Array.isArray(j) || !j[0]) throw new Error("Upload to Hugging Face failed (" + r.status + "). Check the token.");
+      up[v] = { path: j[0], orig_name: v + ".png", mime_type: "image/png", size: blob.size, meta: { _type: "gradio.FileData" } };
+    }
+    say("Building the shape from " + Object.keys(up).filter((v) => up[v]).join(", ") + " (the free GPU can queue; about a minute)…");
+    // order = the Space's own: caption, image, front, back, left, right, steps, guidance, seed, octree resolution, remove background, chunks, random seed
+    const data = [null, null, up.front, up.back, up.left, up.right, 30, 5, 1234, 256, true, 8000, false];
+    const r = await hf("call/shape_generation", { method: "POST", body: JSON.stringify({ data, session_hash: Math.random().toString(36).slice(2, 13) }) }); const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.event_id) throw new Error(`Hugging Face refused the call (${r.status}): ${j.detail || j.message || "try again in a minute"}`);
+    const txt = await (await hf("call/shape_generation/" + j.event_id)).text();
+    let ev = "", out = null;
+    for (const ln of txt.split("\n")) { if (ln.startsWith("event:")) ev = ln.slice(6).trim(); else if (ln.startsWith("data:")) { const d = ln.slice(5).trim(); if (ev === "complete") out = JSON.parse(d); else if (ev === "error") throw new Error("Hugging Face error: " + (d && d !== "null" ? d.slice(0, 200) : "the free GPU quota is used up for now — try again later")); } }
+    if (!out) throw new Error("No result from Hugging Face.");
+    let f = out[0]; if (f && typeof f === "object" && f.value !== undefined) f = f.value;
+    const p = f && (f.path || f.url || f); if (!p || typeof p !== "string") throw new Error("The Space returned no shape.");
+    say("Downloading the shape…");
+    const fp = p.startsWith("http") ? new URL(p).pathname.replace(/^\/(gradio_api\/)?file=/, "") : p;
+    const dl = await hf("file=" + fp, { method: "GET" }); if (!dl.ok) throw new Error("Could not download the shape (" + dl.status + ").");
+    const file = new File([await dl.arrayBuffer()], "hunyuan3d-multiview.glb", { type: "model/gltf-binary" }); file.syokSimplify = HY_FACES;
+    return { file, name: "Hunyuan3D multi-view", mnote: " (shape only, no colours; built from " + Object.keys(up).filter((v) => up[v]).join(", ") + ")" };
   }
 
   /** Tencent Hunyuan 3D with the user's OWN Tencent account (through their Worker: /v1/tencent/3d). */

@@ -556,6 +556,43 @@ Current model: ${JSON.stringify(describe(model))}`;
     for (let it = 0; it < iters; it++) { step(lambda); step(mu); }
     return geom;
   }
+  /** Lighter copy of a dense indexed triangle surface ({pos, idx} in, new {pos, idx} out; the input is not changed).
+   *  Vertices that fall in the same cell of a regular 3D grid are merged into one (at their average), triangles that collapse or repeat are
+   *  dropped, and the cell size is searched so the result lands at or just under `maxTris` triangles. A surface that is already small is
+   *  returned as it is. Used for AI-made models, which can arrive with millions of triangles. */
+  function simplify(geom, maxTris = 200000) {
+    const pos = geom.pos, idx = geom.idx; if (!idx || idx.length / 3 <= maxTris) return geom;
+    const nv = pos.length / 3, nt = idx.length / 3;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < nv; i++) { const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const ext = Math.max(x1 - x0, y1 - y0, z1 - z0) || 1;
+    const cid = new Int32Array(nv);
+    const cluster = (cell) => {
+      const map = new Map(); let n = 0;
+      for (let i = 0; i < nv; i++) {
+        const key = (Math.floor((pos[3 * i] - x0) / cell) * 4096 + Math.floor((pos[3 * i + 1] - y0) / cell)) * 4096 + Math.floor((pos[3 * i + 2] - z0) / cell);
+        let c = map.get(key); if (c === undefined) { c = n++; map.set(key, c); } cid[i] = c;
+      }
+      return n;
+    };
+    const alive = () => { let k = 0; for (let t = 0; t < idx.length; t += 3) { const a = cid[idx[t]], b = cid[idx[t + 1]], c = cid[idx[t + 2]]; if (a !== b && b !== c && a !== c) k++; } return k; };
+    // bigger cell → fewer triangles (repeats are rare, so the count before removing them is a close guide).
+    let lo = ext / 4000, hi = ext / 2, best = hi;
+    for (let it = 0; it < 14; it++) { const mid = Math.sqrt(lo * hi); cluster(mid); if (alive() <= maxTris) { best = mid; hi = mid; } else lo = mid; }
+    const nc = cluster(best);
+    const sum = new Float64Array(nc * 3), cnt = new Int32Array(nc);
+    for (let i = 0; i < nv; i++) { const c = cid[i]; sum[3 * c] += pos[3 * i]; sum[3 * c + 1] += pos[3 * i + 1]; sum[3 * c + 2] += pos[3 * i + 2]; cnt[c]++; }
+    const np = new Float32Array(nc * 3); for (let c = 0; c < nc; c++) { np[3 * c] = sum[3 * c] / cnt[c]; np[3 * c + 1] = sum[3 * c + 1] / cnt[c]; np[3 * c + 2] = sum[3 * c + 2] / cnt[c]; }
+    const seen = new Set(), out = [];
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = cid[idx[t]], b = cid[idx[t + 1]], c = cid[idx[t + 2]]; if (a === b || b === c || a === c) continue;
+      // the same three clusters in the same order = a repeated triangle; the rotation that starts at the smallest id makes them equal
+      const m = Math.min(a, b, c); const [p, q, r] = m === a ? [a, b, c] : m === b ? [b, c, a] : [c, a, b];
+      const key = (p * nc + q) * nc + r; if (nc < 200000) { if (seen.has(key)) continue; seen.add(key); }
+      out.push(a, b, c);
+    }
+    return { pos: np, idx: Uint32Array.from(out) };
+  }
   /** Silhouette bounding box of a mask (so the hull box maps onto the object, not the whole photo). */
   function maskBox(alpha, w, h) {
     let x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -909,7 +946,7 @@ Current model: ${JSON.stringify(describe(model))}`;
     return { front, side, top };
   }
 
-  const api = { OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, hullField, fitSection, taubin, splitSheet, guessViews, hullViews, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
+  const api = { OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, hullField, fitSection, taubin, simplify, splitSheet, guessViews, hullViews, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SyokMesh3DCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

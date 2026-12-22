@@ -6,6 +6,18 @@ const box = (w, h, d, name = "box", at = [0, 0, 0]) => { const g = C.boxGeom(w, 
 const size = (m, part) => C.modelBox(m, part ? C.resolveTarget(m, { part }).parts : undefined).size;
 let n = 0; const t = (name, fn) => { fn(); n++; console.log(" ✓", name); };
 
+t("simplify: a dense surface is lightened to the target, keeps its size and stays a valid surface; a light one is returned as it is; the input is not changed", () => {
+  const g = C.sphereGeom(10, 300); const tris = g.idx.length / 3; assert.ok(tris > 170000, "heavy fixture: " + tris);
+  const copy = { pos: Float32Array.from(g.pos), idx: Uint32Array.from(g.idx) };
+  const r = C.simplify({ pos: g.pos, idx: g.idx }, 50000);
+  const rt = r.idx.length / 3; assert.ok(rt <= 50000 && rt >= 30000, "triangles " + rt);
+  assert.deepStrictEqual(Array.from(g.pos.slice(0, 300)), Array.from(copy.pos.slice(0, 300))); assert.strictEqual(g.idx.length, copy.idx.length);
+  const nv = r.pos.length / 3; assert.ok(r.idx.every((i) => i >= 0 && i < nv), "indices in range");
+  for (let t = 0; t < r.idx.length; t += 3) { const a = r.idx[t], b = r.idx[t + 1], c = r.idx[t + 2]; assert.ok(a !== b && b !== c && a !== c, "no collapsed triangle"); }
+  const m = { parts: [C.newPart("ball", r.pos, r.idx)] }; for (const v of size(m)) near(v, 20, 0.6, "keeps its size");
+  let rad = 0; for (let i = 0; i < nv; i++) rad = Math.max(rad, Math.hypot(r.pos[3 * i], r.pos[3 * i + 1], r.pos[3 * i + 2])); near(rad, 10, 0.5, "still a ball of radius 10");
+  const small = C.boxGeom(5, 5, 5); assert.strictEqual(C.simplify(small, 50000), small, "a light surface is returned as it is");
+});
 t("describe gives sizes in mm and part names", () => {
   const m = { parts: [box(10, 20, 30, "body"), box(4, 50, 4, "handle", [0, 35, 0])] };
   const d = C.describe(m);
