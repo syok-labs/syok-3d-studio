@@ -951,7 +951,7 @@ const sx_html = (() => {
   });
 
   await check("Tripo key saved: the straight views go to Tripo as ONE multi-view job (front, left, back, right), its model replaces the carved shape, and one click brings the carved shape back", async () => {
-    const b64 = await sheetB64(); await setKeys({ "syok.tripoKey": TSK, "syok.hfToken": HF }); tripo.tasks.length = 0; tripo.uploads = 0; sh.hf.length = 0; sh.tc.length = 0;
+    const b64 = await sheetB64(); await setKeys({ "syok.tripoKey": TSK, "syok.hfToken": "" }); tripo.tasks.length = 0; tripo.uploads = 0; sh.hf.length = 0; sh.tc.length = 0;
     await dropFresh(b64); await waitName("Tripo model"); const s = await sState();
     assert.strictEqual(tripo.tasks.length, 1); assert.strictEqual(tripo.tasks[0].type, "multiview_to_model"); assert.deepStrictEqual(tripo.tasks[0].inputs.map((x) => Object.keys(x)[0]), ["front", "left", "back", "right"]); assert.ok(tripo.tasks[0].inputs.every((x) => /^tok\d+$/.test(Object.values(x)[0].file_token))); assert.strictEqual(tripo.uploads, 4);
     assert.deepStrictEqual(sh.hf, [], "Tripo is chosen first: TRELLIS was not called"); assert.deepStrictEqual(sh.tc, []);
@@ -972,9 +972,9 @@ const sx_html = (() => {
     await dropFresh(b64); await waitName("Tencent Hunyuan 3D"); assert.strictEqual(sh.tc.length, 1); assert.strictEqual(sh.tc[0].mode, "rapid"); assert.ok(sh.tc[0].imageBase64.length > 500 && !sh.tc[0].prompt); assert.deepStrictEqual(sh.hf, []); assert.deepStrictEqual((await sState()).size, [20, 30, 20]);
   });
 
-  await check("Hugging Face token saved (no Tripo): Hunyuan3D multi-view gets the four straight views in the Space's own order, through the Worker in Gradio-4 mode; Tencent and TRELLIS are not used", async () => {
-    const b64 = await sheetB64(); await setKeys({ "syok.tripoKey": "", "syok.hfToken": HF }); sh.tc.length = 0; sh.hf.length = 0; sh.hdr = []; sh.hyGen = null; sh.hfGen = null; sh.hyFail = false; sh.hyGlb = null;
-    await dropFresh(b64); await waitName("Hunyuan3D multi-view"); const s = await sState();
+  await check("Hugging Face token saved (a Tripo key too): the free Hunyuan3D multi-view goes first and Tripo is not used; it gets the four straight views in the Space's own order, through the Worker in Gradio-4 mode; Tencent and TRELLIS are not used", async () => {
+    const b64 = await sheetB64(); await setKeys({ "syok.tripoKey": TSK, "syok.hfToken": HF }); tripo.tasks.length = 0; tripo.uploads = 0; sh.tc.length = 0; sh.hf.length = 0; sh.hdr = []; sh.hyGen = null; sh.hfGen = null; sh.hyFail = false; sh.hyGlb = null;
+    await dropFresh(b64); await waitName("Hunyuan3D multi-view"); const s = await sState(); assert.strictEqual(tripo.tasks.length, 0, "free first: a saved Tripo key is not used while the free Hunyuan route is ready"); assert.strictEqual(tripo.uploads, 0);
     assert.strictEqual(sh.hf.filter((x) => x === "upload").length, 4, "front, back, left, right only: " + sh.hf.join(","));
     const d = sh.hyGen.data; assert.strictEqual(d.length, 13); assert.strictEqual(d[0], null); assert.strictEqual(d[1], null);
     assert.deepStrictEqual(d.slice(2, 6).map((x) => x.orig_name), ["front.png", "back.png", "left.png", "right.png"]); assert.ok(d.slice(2, 6).every((x) => /^\/tmp\/up\d+\.png$/.test(x.path) && x.meta._type === "gradio.FileData"));
