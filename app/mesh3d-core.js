@@ -801,7 +801,13 @@ Current model: ${JSON.stringify(describe(model))}`;
     });
     const at = (c, x, y) => plane[c][0] + plane[c][1] * x + plane[c][2] * y;
     const dev = cells.map(([i, x, y]) => Math.max(Math.abs(px[i] - at(0, x, y)), Math.abs(px[i + 1] - at(1, x, y)), Math.abs(px[i + 2] - at(2, x, y)))).sort((a, b) => a - b);
-    if (q(dev, 0.9) > 22) return null; // a busy border: not a studio sheet
+    if (q(dev, 0.9) > 22) {
+      // a vignette or a lit floor is not one tilted plane. If the border is still smooth from one pixel to the next (JPEG noise only), the background is
+      // found by growing in from the border across small steps; a busy border (a real photo) still fails.
+      const st = []; for (let k = 1; k < cells.length; k++) { const a = cells[k - 1][0], b = cells[k][0]; st.push(Math.max(Math.abs(px[a] - px[b]), Math.abs(px[a + 1] - px[b + 1]), Math.abs(px[a + 2] - px[b + 2]))); }
+      st.sort((x, y) => x - y); if (q(st, 0.9) > 8) return null;
+      return { bg, plane: null, flood: true, thr: 26 };
+    }
     return { bg, plane, thr: Math.max(26, Math.min(60, q(dev, 0.98) * 1.6 + 8)) };
   }
   function splitSheet(img, opts = {}) {
@@ -820,6 +826,18 @@ Current model: ${JSON.stringify(describe(model))}`;
     const B = sheetBackground(px, W, H, S); if (!B) return null;
     const mask = new Uint8Array(N); let fg = 0;
     const P = B.plane;
+    if (B.flood) {
+      // grow the background in from the border across small pixel-to-pixel steps (a vignette, a lit floor); everything it cannot reach is the figure
+      const STEP = 4, seen = new Uint8Array(N), qq = new Int32Array(N); let h = 0, t = 0;
+      const put = (i) => { if (!seen[i]) { seen[i] = 1; qq[t++] = i; } };
+      for (let x = 0; x < W; x++) { put(x); put((H - 1) * W + x); } for (let y = 0; y < H; y++) { put(y * W); put(y * W + W - 1); }
+      while (h < t) {
+        const i = qq[h++], x = i % W, y = (i / W) | 0, o = i * S;
+        const tryN = (j) => { if (seen[j]) return; const p = j * S; if (Math.max(Math.abs(px[o] - px[p]), Math.abs(px[o + 1] - px[p + 1]), Math.abs(px[o + 2] - px[p + 2])) <= STEP) put(j); };
+        if (x > 0) tryN(i - 1); if (x < W - 1) tryN(i + 1); if (y > 0) tryN(i - W); if (y < H - 1) tryN(i + W);
+      }
+      for (let i = 0; i < N; i++) if (!seen[i]) { mask[i] = 1; fg++; }
+    } else
     for (let y = 0, i = 0, o = 0; y < H; y++) for (let x = 0; x < W; x++, i++, o += S) {
       const r0 = P ? P[0][0] + P[0][1] * (x / W) + P[0][2] * (y / H) : B.bg[0], g0 = P ? P[1][0] + P[1][1] * (x / W) + P[1][2] * (y / H) : B.bg[1], b0 = P ? P[2][0] + P[2][1] * (x / W) + P[2][2] * (y / H) : B.bg[2];
       if (Math.max(Math.abs(px[o] - r0), Math.abs(px[o + 1] - g0), Math.abs(px[o + 2] - b0)) > B.thr) { mask[i] = 1; fg++; }
