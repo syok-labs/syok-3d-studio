@@ -99,7 +99,7 @@
   // ------------------------------------------------------------------ the menu bar and the rail
   const RAIL = [["edit", "✏️", "Edit — parts, words, sizes, history"], ["look", "🎨", "Look — colours and materials"], ["tools", "🧰", "Tools — holes, combine, round edges, copies, sculpt, measure"], ["library", "➕", "Library — gears, bolts, text and more"], ["animate", "🎬", "Animate — move, spin, click effects"], ["check", "✅", "Print check — find problems before printing"], ["astra", "🤖", "Astra — AI director: idea to parts plan to 3D"], ["generate", "✨", "Generate — photos or AI to 3D"], ["team", "👥", "Team — share and open versions"], ["export", "📤", "Export & share — files, AR, render"]];
   const MENUS = [
-    ["File", [["m3Open", "📂 Open 3D file…", ""], ["new", "🆕 New project (flat base)", ""], ["m3SharedBtn", "👥 Team models…", ""], ["share", "💾 Share / save version to team", ""], ["sep"], ["reset", "↺ Back to the original file", ""]]],
+    ["File", [["m3Open", "📂 Open 3D file…", ""], ["new", "🆕 New project (flat base)", ""], ["projects", "🗂 My projects…", ""], ["m3SharedBtn", "👥 Team models…", ""], ["share", "💾 Share / save version to team", ""], ["sep"], ["reset", "↺ Back to the original file", ""]]],
     ["Edit", [["undo", "↶ Undo", "Ctrl+Z"], ["redo", "↷ Redo", "Ctrl+Y"], ["history", "🕘 Edit history…", ""], ["sep"], ["dup", "⧉ Duplicate selected part", ""], ["del", "🗑 Delete selected part", ""], ["floor", "⤓ Centre on the floor", ""], ["desel", "▢ Deselect", "Esc"]]],
     ["Add", [["lib:rounded_box", "▢ Rounded box", ""], ["lib:gear", "⚙️ Gear", ""], ["lib:bolt", "🔩 Bolt", ""], ["lib:nut", "⬡ Nut", ""], ["lib:thread", "🌀 Screw thread", ""], ["lib:text", "🔤 3D text", ""], ["lib:tube", "⭕ Pipe / ring", ""], ["lib:star", "★ Star", ""], ["lib:gnm", "👤 Human head (GNM)…", ""], ["sep"], ["tab:library", "➕ All shapes…", ""]]],
     ["Tools", [["tool:hole", "🕳 Hole / cut…", ""], ["tool:combine", "➕ Combine parts…", ""], ["tool:hollow", "🥚 Hollow out…", ""], ["tool:round", "🔘 Round edges…", ""], ["tool:split", "✂️ Split…", ""], ["tool:pattern", "🔁 Repeat copies…", ""], ["tool:sculpt", "🖌 Sculpt…", ""], ["tool:measure", "📏 Measure…", ""], ["sep"], ["tab:check", "✅ Print check…", ""]]],
@@ -236,6 +236,7 @@
         case "floor": run([{ op: "center", floor: true }], "Centred on the floor."); break;
         case "desel": a.S.selected = null; if (a.S.hist) { a.rebuildScene(a.S.hist.model, false); a.render(); } break;
         case "new": newProject(); break;
+        case "projects": if (window.SyokMesh3DSave && window.SyokMesh3DSave.openList) window.SyokMesh3DSave.openList(); else a.setNote("My projects is not available in this browser.", "err"); break;
         case "share": if (needModel()) a.share().catch((e) => a.setNote(e.message, "err")); break;
       }
     } catch (e) { a.setNote(e.message || String(e), "err"); }

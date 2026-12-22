@@ -1045,7 +1045,7 @@ const sx_html = (() => {
     assert.ok(await page.evaluate(() => !document.querySelector("#m3Working")), "and it is gone when the AI is done");
   });
   await check("autosave: a project is saved in this browser a moment after a change, and a reloaded page offers to restore it (Restore brings it back; Start fresh leaves it empty)", async () => {
-    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message));
+    const own = await browser.newContext({ viewport: { width: 1360, height: 900 } }), pg = await own.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message)); // its own browser profile: the other test pages must not save into this one
     await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });
     await pg.evaluate(async () => { const all = await window.SyokMesh3DSave.list(); for (const r of all) await window.SyokMesh3DSave.remove(r.id); });
     await pg.evaluate(() => { const b = document.querySelector('[data-act="new"]'); b.click(); });
@@ -1071,7 +1071,55 @@ const sx_html = (() => {
     await pg.click("#m3Restore button:has-text('Start fresh')");
     assert.deepStrictEqual(await pg.evaluate(() => ({ bar: !!document.querySelector("#m3Restore"), hist: !!window.SyokMesh3D.api().S.hist })), { bar: false, hist: false }, "after Start fresh");
     await pg.evaluate(async () => { for (const r of await window.SyokMesh3DSave.list()) await window.SyokMesh3DSave.remove(r.id); });
-    assert.deepStrictEqual(thrown, []); await pg.close();
+    assert.deepStrictEqual(thrown, []); await own.close();
+  });
+  await check("cloud copy: when signed in the project is also kept in the person's own cloud (one file per project, newest wins, last 20 kept); My projects lists, opens and deletes it even when this browser's copy is gone", async () => {
+    const own = await browser.newContext({ viewport: { width: 1360, height: 900 } }), pg = await own.newPage(), thrown = [], asked = []; pg.on("pageerror", (e) => thrown.push(e.message)); pg.on("dialog", (d) => { asked.push(d.message()); d.accept(); });
+    await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });
+    await pg.evaluate(async () => {
+      for (const r of await window.SyokMesh3DSave.list()) await window.SyokMesh3DSave.remove(r.id);
+      const A = window.SyokMesh3D.api().App; window.__cloud = { files: [], n: 0, puts: 0 };
+      const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
+      A.workerUrl = () => "https://personal.example"; A.apiRaw = async (path, opts = {}) => {
+        const u = new URL(path, "https://x.example"), C = window.__cloud;
+        if (u.pathname === "/v1/store/files" && (!opts.method || opts.method === "GET")) return J({ files: C.files.map((f) => ({ ...f })) });
+        if (u.pathname === "/v1/store/files" && opts.method === "PUT") {
+          const folder = u.searchParams.get("folder"); let name = u.searchParams.get("name"); const buf = opts.body; C.puts++;
+          while (C.files.some((f) => f.folder === folder && f.name === name)) name = name.replace(/(\.glb)$/, " (2)$1");
+          const f = { id: "f" + (++C.n), name, folder, path: folder + "/" + name, kind: "file", size: buf.byteLength, createdAt: Date.now() + C.n, url: URL.createObjectURL(new Blob([buf])), _type: (opts.headers || {})["Content-Type"] }; C.files.push(f); return J({ file: f }, 201);
+        }
+        const d = /^\/v1\/store\/files\/(\w+)$/.exec(u.pathname); if (d && opts.method === "DELETE") { C.files = C.files.filter((f) => f.id !== d[1]); return J({ ok: true }); }
+        return J({ error: "nope" }, 404);
+      };
+      // 22 older projects already in the cloud: after the next save only the newest 20 projects may remain
+      for (let i = 0; i < 22; i++) window.__cloud.files.push({ id: "o" + i, name: "old " + i + "__ptest" + i + ".glb", folder: "3D Studio", path: "x", kind: "file", size: 5, createdAt: 1000 + i, url: "blob:none" });
+    });
+    await pg.evaluate(() => document.querySelector('[data-act="new"]').click());
+    await pg.waitForFunction(() => window.SyokMesh3DSave.cloudStatus() === "saved", null, { timeout: 90000 });
+    let st = await pg.evaluate(() => ({ files: window.__cloud.files.map((f) => ({ n: f.name, folder: f.folder, type: f._type })), ids: new Set(window.__cloud.files.map((f) => (/__(p\w+)\.glb/.exec(f.name) || [])[1])).size }));
+    assert.strictEqual(st.ids, 20, "the last 20 projects are kept: " + JSON.stringify(st.ids));
+    const mine = st.files.filter((f) => /^New project__p/.test(f.n)); assert.strictEqual(mine.length, 1, JSON.stringify(st.files.slice(-3))); assert.strictEqual(mine[0].folder, "3D Studio"); assert.strictEqual(mine[0].type, "model/gltf-binary");
+    // a later change replaces the file (still one per project) with a newer one
+    const created0 = await pg.evaluate(() => window.__cloud.files.find((f) => /^New project__p/.test(f.name)).createdAt);
+    await pg.evaluate(() => { const a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#00ff00" }]); a.afterEdit(); });
+    await pg.waitForFunction((t) => { const f = window.__cloud.files.filter((x) => /^New project__p/.test(x.name)); return f.length === 1 && f[0].createdAt > t; }, created0, { timeout: 90000 });
+    // this browser's copy is gone (cleared site data): My projects still lists it, from the cloud, and opens it
+    await pg.evaluate(async () => { for (const r of await window.SyokMesh3DSave.list()) await window.SyokMesh3DSave.remove(r.id); });
+    await pg.evaluate(() => document.querySelector('[data-act="projects"]').click());
+    await pg.waitForSelector("#m3Projects .m3-proj", { timeout: 30000 });
+    const row = await pg.evaluate(() => [...document.querySelectorAll("#m3Projects .m3-proj")].map((r) => r.textContent).find((t) => /New project/.test(t)));
+    assert.ok(/your cloud/.test(row) && !/this browser/.test(row), row);
+    await pg.evaluate(() => window.SyokMesh3D.api().S.hist && (window.SyokMesh3D.api().S.hist = null)); // as after a fresh start
+    const nrow = await pg.evaluate(() => [...document.querySelectorAll("#m3Projects .m3-proj")].findIndex((r) => /New project/.test(r.textContent)));
+    await pg.evaluate((i) => [...document.querySelectorAll("#m3Projects .m3-proj")][i].querySelectorAll("button")[0].click(), nrow);
+    await pg.waitForFunction(() => window.SyokMesh3D.api().S.hist && window.SyokMesh3D.api().S.name === "New project" && !document.querySelector("#m3Projects"), null, { timeout: 30000 });
+    // delete it from My projects: gone from the cloud
+    await pg.evaluate(() => document.querySelector('[data-act="projects"]').click()); await pg.waitForSelector("#m3Projects .m3-proj", { timeout: 30000 });
+    const drow = await pg.evaluate(() => [...document.querySelectorAll("#m3Projects .m3-proj")].findIndex((r) => /New project/.test(r.textContent)));
+    await pg.evaluate((i) => [...document.querySelectorAll("#m3Projects .m3-proj")][i].querySelectorAll("button")[1].click(), drow);
+    await pg.waitForFunction(() => !window.__cloud.files.some((f) => /^New project__p/.test(f.name)), null, { timeout: 30000 });
+    assert.ok(asked.some((m) => /Delete “New project”/.test(m)), "asks before deleting: " + JSON.stringify(asked));
+    assert.deepStrictEqual(thrown, []); await own.close();
   });
   await check("no errors were thrown on the page during the whole run", async () => { assert.deepStrictEqual(errors.filter((e) => !/favicon|net::ERR_FAILED/.test(e)), []); });
 
