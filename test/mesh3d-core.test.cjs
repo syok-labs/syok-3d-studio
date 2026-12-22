@@ -195,6 +195,22 @@ t("visual hull: six silhouettes of a box give a box of the right size; a round f
     const r = checkRow([214, 216, 221]); assert.ok(r.bg.every((v, k) => Math.abs(v - [214, 216, 221][k]) <= 2), "background found " + r.bg);
     assert.ok(r.pieces[0].alpha[Math.floor(r.pieces[0].h / 2) * r.pieces[0].w + (r.pieces[0].w >> 1)] === 255 && r.pieces[0].alpha[0] === 0, "alpha is 255 on the object, 0 at the box corner");
   });
+  t("a studio shot with a vignette and a lit floor (not one flat or tilted colour) is still split: three tall figures, feet and all, none cut off by the floor", () => {
+    const w = 672, h = 378, img = mkImg(w, h, [100, 100, 98], 0); let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5) * 4;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, dx = (x / w - 0.5) * 2, vig = 28 * (1 - Math.min(1, Math.hypot(dx, (y / h - 0.35) * 1.4))), floor = 70 * Math.max(0, Math.min(1, (y / h - 0.62) / 0.3));
+      const v = 88 + vig + floor; img.data[i] = v + rnd(); img.data[i + 1] = v + rnd(); img.data[i + 2] = v + 3 + rnd(); img.data[i + 3] = 255;
+    }
+    const figs = [[94, 15], [301, 15], [483, 15]], want = [];
+    for (const [bx, by] of figs) { const f = any(ell(bx + 48, by + 40, 40, 36), ell(bx + 48, by + 190, 46, 150)); paint(img, f, [205, 160, 150], bx - 2, by - 2, bx + 100, by + 345); want.push([bx + 2, by + 4, 92, 336]); }
+    const r = C.splitSheet(img);
+    assert.ok(r, "recognised as a sheet"); assert.strictEqual(r.pieces.length, 3);
+    r.pieces.forEach((p, i) => { assert.ok(p.y + p.h >= 15 + 330, `figure ${i} reaches its feet: bottom at ${p.y + p.h}`); assert.ok(p.w >= 80 && p.w <= 110, `figure ${i} width ${p.w}`); });
+  });
+  t("a busy border (a real photo, not a studio sheet) is still refused by the smooth-background fallback", () => {
+    const w = 300, h = 200, img = mkImg(w, h, [120, 120, 120], 0); let seed = 3; for (let i = 0; i < w * h; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; const v = (seed % 200) + 20; img.data[i * 4] = v; img.data[i * 4 + 1] = 255 - v; img.data[i * 4 + 2] = (v * 7) % 255; }
+    assert.strictEqual(C.splitSheet(img), null);
+  });
   t("guessViews: the symmetric egg is the front, the lopsided straight one the side, the odd wide oval the top; back/left are mirrors", () => {
     const r = C.splitSheet(sheetOf(800, 200, [214, 216, 221], rowLayout).img), g = C.guessViews(r.pieces);
     assert.strictEqual(g.length, 6); g.forEach((x) => assert.ok(["front", "back", "left", "right", "top", "bottom", "angle"].includes(x.view) && x.confidence >= 0 && x.confidence <= 1));
