@@ -552,7 +552,9 @@ ${aiCheckHtml(ai)}</div>`;
 <div class="m3-row"><label style="margin:0">Height <input type="number" id="m3Hmm" value="${S.hmm || 100}" min="1" step="0.1" style="width:90px"> mm</label><button class="btn small" type="button" id="m3Hull" ${Object.keys(S.photos).length ? "" : "disabled"}>Build shape</button></div>
 </div>
 <div class="box"><h3>AI shape (Microsoft TRELLIS, free on Hugging Face)</h3>
-<p class="note" style="margin:0 0 6px">Guesses a full textured model from the photos (1–3 minutes). Needs a free Hugging Face token (huggingface.co → Settings → Access Tokens → “Read”). It stays in this browser only.</p>
+<p class="note" style="margin:0 0 6px">Needs a free Hugging Face token. It stays in this browser only, and it also runs the free Hunyuan3D step for character sheets.</p>
+<ol class="note" style="margin:0 0 6px;padding-left:18px"><li>Press <b>Get my free token</b> (opens Hugging Face; sign in or sign up, it is free).</li><li>Press <b>Create new token</b>, choose <b>Read</b>, name it anything, then <b>Create token</b>.</li><li>Press <b>Copy</b>, come back here and paste it in the box, then press Tab.</li></ol>
+<div class="m3-row" style="margin-bottom:6px"><a class="btn small" id="m3HfGet" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Get my free token</a></div>
 <div class="m3-row"><input type="password" id="m3Hf" placeholder="hf_…" value="${esc(hf)}" style="flex:1;min-width:120px" autocomplete="off"><button class="btn small" type="button" id="m3Gen" ${Object.keys(S.photos).length && !S.hfBusy ? "" : "disabled"}>${S.hfBusy ? "Working…" : "Make 3D with AI"}</button></div>
 <p class="note" id="m3GenMsg" style="margin-top:6px">${esc(S.genMsg || "")}</p>
 </div>
@@ -673,13 +675,13 @@ ${aiCheckHtml(ai)}</div>`;
     return { sheet: true, built: true, id };
   }
   const lsGet = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
-  /** After the quick carve: if an AI 3D builder is connected, send the pictures to the best one (Tripo, else Hunyuan multi-view when several views and a Hugging Face token are saved, else Tencent, else TRELLIS) and swap its model in. */
+  /** After the quick carve: if an AI 3D builder is connected, send the pictures to the best one (the FREE Hunyuan multi-view first when several views and a Hugging Face token are saved, else Tripo, else Tencent, else TRELLIS) and swap its model in. */
   async function autoAi(id, hist, pics) {
     if (!(App.workerUrl && App.workerUrl())) return;
     const Pro = window.SyokMesh3DPro, say = (m) => { if (S.sheetId === id && S.hist === hist) setNote(S.sheetBase + " " + m, ""); };
     let label = "", run = null;
-    if (Pro && Pro.sheetTripo && /^tsk_[\w-]{10,}$/.test(lsGet("syok.tripoKey"))) { label = "Tripo"; run = () => Pro.sheetTripo(api(), pics, say); }
-    else if (/^hf_/.test(lsGet(HF_KEY).trim()) && hyViews(pics)) { label = "Hunyuan3D multi-view"; run = () => generateHunyuanMV({ token: lsGet(HF_KEY), pics, say }); }
+    if (/^hf_/.test(lsGet(HF_KEY).trim()) && hyViews(pics)) { label = "Hunyuan3D multi-view"; run = () => generateHunyuanMV({ token: lsGet(HF_KEY), pics, say }); }
+    else if (Pro && Pro.sheetTripo && /^tsk_[\w-]{10,}$/.test(lsGet("syok.tripoKey"))) { label = "Tripo"; run = () => Pro.sheetTripo(api(), pics, say); }
     else if (window.SyokTencent && window.SyokTencent.hasAccount && await window.SyokTencent.hasAccount().catch(() => false)) { label = "Tencent Hunyuan 3D"; run = () => generateTencent({ auto: true, pics, say }); }
     else if (/^hf_/.test(lsGet(HF_KEY).trim())) { label = "TRELLIS"; run = () => generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); }
     if (!run) return;
@@ -830,7 +832,8 @@ ${aiCheckHtml(ai)}</div>`;
     say("Building the shape from " + Object.keys(up).filter((v) => up[v]).join(", ") + " (the free GPU can queue; about a minute)…");
     // order = the Space's own: caption, image, front, back, left, right, steps, guidance, seed, octree resolution, remove background, chunks, random seed
     const data = [null, null, up.front, up.back, up.left, up.right, 30, 5, 1234, 256, true, 8000, false];
-    const r = await hf("call/shape_generation", { method: "POST", body: JSON.stringify({ data, session_hash: Math.random().toString(36).slice(2, 13) }) }); const j = await r.json().catch(() => ({}));
+    // Do NOT send a session_hash here: this Gradio 4 Space then answers the result stream with "404: Session not found" (proved live 22 Dec).
+    const r = await hf("call/shape_generation", { method: "POST", body: JSON.stringify({ data }) }); const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.event_id) throw new Error(`Hugging Face refused the call (${r.status}): ${j.detail || j.message || "try again in a minute"}`);
     const txt = await (await hf("call/shape_generation/" + j.event_id)).text();
     let ev = "", out = null;
