@@ -10,16 +10,39 @@ Open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it, and download it again. Everyt
 - `app/mesh3d-core.js`: the editing operations (plain code, no browser needed).
 - `app/mesh3d-pro.js` and `app/mesh3d-pro-core.js`: the Pro screen and its operations (hole, combine, hollow, print checks and exports).
 - `app/mesh3d-astra.js`: the AI assistant step. It uses your own AI key.
+- `app/mesh3d-gnm-core.js` and `app/mesh3d-gnm.js`: the **Human head (GNM)** tool: the plain code that turns a GNM head into 3D Studio parts, and its small panel.
+- `app/gnm/`: our own copy of Google's GNM Head (a JavaScript port, its data files and the Apache-2.0 licence); see `NOTICE-gnm.md`. `tools/` holds the two one-off Python tools that made the data files.
 - `app/vendor/manifold/`: the Manifold cutting engine (manifold-3d 3.5.5, Apache-2.0, unchanged; see `NOTICE-manifold.md` and its own `LICENSE`).
 - `test/`: the tests for the above.
 - `.github/workflows/tests.yml`: runs every test on each pull request and each change to `main`.
 - `NOTICE-manifold.md`: third-party notice for the Manifold cutting engine (Apache-2.0).
+- `NOTICE-gnm.md`: third-party notice for Google's GNM Head (Apache-2.0).
 
 ## Status
 
 This repository is where Syok 3D Studio's code is developed and tested. Every change is tested here first; syok-ai.com only takes 3D Studio files that match this repository's `main` and passed its tests.
 
 `syok-3d-studio/` is the standalone page served at https://syok-ai.com/syok-3d-studio (a Blender-style window layout; sign-in, AI builders and Team use the site's own sign-in through `bridge.js`). The tests of the older embedded view take the app page and shell from the live site at https://syok-ai.com/app/.
+
+## Human head (GNM)
+
+**What it is.** Open **Add ▸ Human head (GNM)** to make a realistic, editable 3D human head. [GNM Head](https://github.com/google/GNM) is a model from Google that describes a head with a few hundred numbers. You pick the look and 3D Studio builds the head and adds it to your model as normal parts (skin, two eyes, upper and lower teeth and gums, tongue) that you can colour, cut, sculpt, measure and export like anything else.
+
+**What you can choose.**
+
+- Gender (a slider from female to male) and ethnicity (White, Asian, Middle Eastern, Black, or a mix of all four).
+- **New random face**: picks a face number (the seed) and shows it. The same number always gives the same face, so write it down to get the face back.
+- Expression: neutral or one of 20 (happy, surprise, wink, snarl …), with a strength from 0 to 1.5.
+- Head turn, tilt and nod, in degrees.
+- **Add to scene** adds the head standing on the floor beside your model. One Undo (Ctrl+Z) takes the whole head away.
+
+**Sizes.** GNM works in metres and 3D Studio in millimetres, so every point is multiplied by 1000. A head with its neck comes out about 340 mm tall. It faces the same way as the app's front (+z), with y up.
+
+**The 32 MB download.** The head data is 32 MB (five files, the largest 13.5 MB). Nothing is downloaded when 3D Studio opens. It is fetched only after you press **Load head model** in the panel, from this site's own `app/gnm/` folder (never from another website), and is kept in memory for that visit (your browser's own cache may also keep a copy). If a file cannot be loaded, the panel tells you which one and offers **Try again**.
+
+**How accurate it is.** We use our own JavaScript version of Google's maths and Google's weights, rounded to make them small enough for a browser. Checked against Google's own Python code: our maths gives the same surface to 0.0001 mm, and the rounding of the weights moves the surface by at most 0.17 mm (in the most extreme poses and expressions; usually under 0.1 mm). The tests are in `test/gnm.test.mjs` and `test/golden.json`.
+
+**Licence.** GNM Head is Apache-2.0, Copyright 2026 Google LLC. Our copy is a modified version (a JavaScript port with rounded data); see `NOTICE-gnm.md` and `app/gnm/LICENSE-GNM`. Our own code around it is MIT.
 
 ## Running the tests
 
@@ -29,6 +52,9 @@ curl -fsSL https://syok-ai.com/app/ -o app/index.html
 curl -fsSL https://syok-ai.com/app/shell.css -o app/shell.css
 curl -fsSL https://syok-ai.com/app/shell.js -o app/shell.js
 REQUIRE_BROWSER=1 M3_ALL=1 node test/mesh3d-core.test.cjs   # and the other three files in test/
+node --test test/gnm.test.mjs                  # the head model against Google's own code (no browser)
+node test/mesh3d-gnm-core.test.cjs             # the head tool's plain code (no browser)
+REQUIRE_BROWSER=1 node test/mesh3d-gnm-browser.test.cjs   # the head panel in a real browser (needs no live site)
 ```
 
 ## Keys
@@ -37,4 +63,4 @@ No keys are stored in this code. The AI steps use keys you enter yourself, kept 
 
 ## Licence
 
-MIT. See `LICENSE`. Manifold is Apache-2.0 (see the notice).
+MIT. See `LICENSE`. Manifold and GNM Head are Apache-2.0 (see the notices).

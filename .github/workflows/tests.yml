@@ -32,6 +32,18 @@ jobs:
             echo "== $f"; node "$f" || rc=1
           done
           exit $rc
+      # Human head (GNM): Google's model against its own Python output, the head tool's plain code, and its panel in a browser.
+      # All three use only files in this repository (the 32 MB of data is in app/gnm/data), so they need nothing from the live site.
+      - name: Human head (GNM) tests
+        env:
+          REQUIRE_BROWSER: "1"
+        run: |
+          rc=0
+          node --test test/gnm.test.mjs || rc=1
+          for f in test/mesh3d-gnm-core.test.cjs test/mesh3d-gnm-browser.test.cjs; do
+            echo "== $f"; node "$f" || rc=1
+          done
+          exit $rc
       # The Pro browser test shows 3D Studio the way the signed-in app does, with the app page's own styles and the app shell
       # (the old embedded sheet). Those three files are part of the public site, not of this repository: take the live copies.
       # Only the tests below need them; the standalone page tests above do not.
