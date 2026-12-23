@@ -142,7 +142,7 @@ const mk = () => C.makeHistory(model());
   ok("judge: more than 5% flipped fails even when the built-in rig is as bad", !J(M(0.06, 10, 0.06), M(0.07, 10, 0.06)).ok);
   const touching = { name: "left hip", part: "p", m: M(0.02, 30, 0.06), base: M(0.019, 10, 0.06), contact: true, ok: true };
   let v = U.accept(mkq({ name: "neck", part: "p", m: strict, contact: false, ok: true }, touching));
-  ok("contact bend: UniRig no worse than the built-in rig passes, and the text says why", v.ok && /left hip/.test(v.reason) && /touch/.test(v.reason), v.reason);
+  ok("contact bend: UniRig no worse than the built-in rig passes, and the text says why", v.ok && /left hip/.test(v.reason) && /built-in rig/.test(v.reason), v.reason);
   v = U.accept(mkq({ ...touching, m: M(0.04, 30, 0.06), ok: false }));
   ok("contact bend: clearly worse than the built-in rig fails and names the bend", !v.ok && /left hip/.test(v.reason) && /clearly worse/.test(v.reason), v.reason);
   v = U.accept(mkq({ name: "right shoulder", part: "p", m: M(0.02, 3, 0.5), contact: false, ok: false }));

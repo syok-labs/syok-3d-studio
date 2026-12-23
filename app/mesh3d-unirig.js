@@ -293,7 +293,7 @@
       const bad = q.bends.find((e) => !e.ok);
       if (bad) return { ok: false, reason: "The bend test failed on the " + bad.name + " bend (" + fmt(bad.m) + ")" + (bad.contact ? ", clearly worse than the built-in rig there (" + fmt(bad.base) + ")." : ".") };
       const touch = q.bends.filter((e) => e.contact).map((e) => e.name);
-      return { ok: true, reason: touch.length ? "Bend test passed. On the " + touch.join(", ") + " bend" + (touch.length > 1 ? "s" : "") + " parts of the body touch, so the skin stretches there with any rig; UniRig is no worse than the built-in rig." : "Bend test passed (no flipped triangles; edges stay between ×" + q.shrink.toFixed(2) + " and ×" + q.stretch.toFixed(2) + ")." };
+      return { ok: true, reason: touch.length ? "Bend test passed. On the " + touch.join(", ") + " bend" + (touch.length > 1 ? "s" : "") + " the built-in rig stretches or flips the skin too (parts of the model touch there); UniRig is no worse than the built-in rig." : "Bend test passed (no flipped triangles; edges stay between ×" + q.shrink.toFixed(2) + " and ×" + q.stretch.toFixed(2) + ")." };
     }
     return q.flipped < QUALITY.flipped && q.stretch < QUALITY.stretch && q.shrink > QUALITY.shrink ? { ok: true, reason: "Bend test passed (no flipped triangles; edges stay between ×" + q.shrink.toFixed(2) + " and ×" + q.stretch.toFixed(2) + ")." } : { ok: false, reason: "The bend test failed (" + (q.flipped * 100).toFixed(2) + "% of triangles flipped, edges ×" + q.shrink.toFixed(2) + " to ×" + q.stretch.toFixed(2) + ")." };
   }
