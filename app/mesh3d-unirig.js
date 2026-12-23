@@ -204,7 +204,8 @@
    * every such jump into a torn triangle, so they get the same treatment as Auto-rig's own weights: points at the same place move together (welded), and the weights
    * are averaged over the mesh neighbours for a few passes (blend about 2% of the height wide), then the 4 largest are kept.
    */
-  function smoothFold(parts, idx, w, H) {
+  function smoothFold(parts, idx, w, sk) {
+    const H = sk.height;
     const J = Rig.JOINTS.length; let off = 0, passesUsed = 0;
     for (const part of parts) {
       const P = part.pos, n = P.length / 3, I = part.idx; let mn = [Infinity, Infinity, Infinity];
@@ -213,6 +214,20 @@
       for (let i = 0; i < n; i++) { const k = Math.round((P[i * 3] - mn[0]) / cell) + Math.round((P[i * 3 + 1] - mn[1]) / cell) * 131072 + Math.round((P[i * 3 + 2] - mn[2]) / cell) * 17179869184; let u = map.get(k); if (u === undefined) { u = U++; map.set(k, u); first.push(i); } uid[i] = u; }
       let W = new Float32Array(U * J), W2 = new Float32Array(U * J);
       for (let u = 0; u < U; u++) { const v = off + first[u]; for (let k = 0; k < 4; k++) W[u * J + idx[v * 4 + k]] += w[v * 4 + k]; }
+      // locality: a bone's weight only counts near that bone (UniRig's raw numbers sometimes put a hand bone on skin far from the hand). Same kernel as Auto-rig's own weights.
+      const Dd = new Float32Array(U * J), rsum = new Float64Array(J), rcnt = new Float64Array(J);
+      for (let u = 0; u < U; u++) {
+        const q = first[u] * 3, x = P[q], y = P[q + 1], z = P[q + 2]; let best = Infinity, bj = 0;
+        for (let j = 0; j < J; j++) { const d = segDist([x, y, z], sk.pos[j], sk.end[j]); Dd[u * J + j] = d; if (d < best) { best = d; bj = j; } }
+        rsum[bj] += best; rcnt[bj]++;
+      }
+      const floor = 0.01 * H, rad = new Float64Array(J); let tot = 0, tn = 0; for (let j = 0; j < J; j++) { tot += rsum[j]; tn += rcnt[j]; }
+      for (let j = 0; j < J; j++) rad[j] = Math.max(floor, rcnt[j] ? rsum[j] / rcnt[j] : tot / Math.max(1, tn));
+      for (let u = 0; u < U; u++) {
+        let smin = Infinity; for (let j = 0; j < J; j++) { const sc = Dd[u * J + j] / rad[j]; if (sc < smin) smin = sc; }
+        let sum = 0; for (let j = 0; j < J; j++) { const v2 = W[u * J + j] * Math.exp(-3 * (Dd[u * J + j] / rad[j] - smin)); W[u * J + j] = v2; sum += v2; }
+        if (sum > 0) for (let j = 0; j < J; j++) W[u * J + j] /= sum; else { let bj = 0; for (let j = 1; j < J; j++) if (Dd[u * J + j] < Dd[u * J + bj]) bj = j; W[u * J + bj] = 1; }
+      }
       const tris = I ? I.length / 3 : Math.floor(n / 3), T = (t, c) => uid[I ? I[t * 3 + c] : t * 3 + c], deg = new Int32Array(U + 1); let eSum = 0, eN = 0;
       for (let t = 0; t < tris; t++) for (let c = 0; c < 3; c++) { const a = T(t, c), b = T(t, (c + 1) % 3); if (a !== b) { deg[a + 1]++; deg[b + 1]++; } }
       for (let u = 0; u < U; u++) deg[u + 1] += deg[u];
@@ -266,7 +281,7 @@
       if (!(s > 0)) { noInfl++; idx[v * 4] = 0; w[v * 4] = 1; mass[0] += 1; continue; }
       top.forEach(([jj, x], k) => { idx[v * 4 + k] = jj; w[v * 4 + k] = x / s; mass[jj] += x / s; });
     }
-    const smoothPasses = smoothFold(parts, idx, w, H); for (let k = 0; k < mass.length; k++) mass[k] = 0; for (let v = 0; v < n; v++) for (let k = 0; k < 4; k++) mass[idx[v * 4 + k]] += w[v * 4 + k];
+    const smoothPasses = smoothFold(parts, idx, w, sk); for (let k = 0; k < mass.length; k++) mass[k] = 0; for (let v = 0; v < n; v++) for (let k = 0; k < 4; k++) mass[idx[v * 4 + k]] += w[v * 4 + k];
     const used = []; for (let k = 0; k < mass.length; k++) if (mass[k] > 0.001 * n) used.push(sk.names[k]);
     return { idx, w, skel: derived ? { pos: derived.pos, end: derived.end } : null, stats: { skeletonFrom: derived ? "unirig" : "shape", smoothPasses, vertices: n, bonesIn: rigged.joints.length, jointsUsed: used.length, used, meanGap: sumD / n / H, maxGap: maxD / H, farFraction: far / n, noInfluence: noInfl, scale: T.s, residual: T.residual } };
   }
