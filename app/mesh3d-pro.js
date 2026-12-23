@@ -115,6 +115,7 @@
   const altLayout = () => { const o = window.SyokMesh3DOptions, L = window.SyokMesh3DLayouts; return o && L && typeof o.layout === "string" && L[o.layout] && typeof L[o.layout].html === "function" ? L[o.layout] : null; };
   function layout() {
     ensureCss();
+    { const E = window.SyokMesh3DExt; if (E) for (const it of E.items) { const m = MENUS.find((x) => x[0] === it.menu); const key = "ext:" + it.id; if (m && !m[1].some((x) => x[0] === key)) m[1].push([key, it.label, ""]); } } // features added through mesh3d-ext.js
     const menus = MENUS.map(([label, items]) => `<div class="m3p-menu"><button type="button" class="m3p-mb" aria-haspopup="true" aria-expanded="false" data-menu="${label}">${label} ▾</button><div class="m3p-dd" role="menu" hidden>${items.map((it) => it[0] === "sep" ? '<div class="m3p-sep"></div>' : `<button type="button" role="menuitem" class="m3p-it" ${/^m3/.test(it[0]) ? `id="${it[0]}"` : `data-act="${it[0]}"`}>${it[1]}${it[2] ? `<small>${it[2]}</small>` : ""}</button>`).join("")}</div></div>`).join("");
     const rail = RAIL.map(([k, ic, tip]) => `<button type="button" class="m3p-rb" data-tab="${k}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ic}</button>`).join("");
     const viewTools = `<button type="button" class="m3p-vb" data-act="v:wire" title="Wireframe" aria-label="Wireframe">◫</button><button type="button" class="m3p-vb" data-act="v:grid" title="Grid" aria-label="Grid">▦</button><button type="button" class="m3p-vb" data-act="v:spin" title="Auto-spin" aria-label="Auto-spin">⟳</button><button type="button" class="m3p-vb" data-act="v:zin" title="Zoom in" aria-label="Zoom in">＋</button><button type="button" class="m3p-vb" data-act="v:zout" title="Zoom out" aria-label="Zoom out">－</button><button type="button" class="m3p-vb" data-act="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button><button type="button" class="m3p-vb" data-act="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button><button type="button" class="m3p-vb" data-act="v:cam" title="Reset camera" aria-label="Reset camera">🎯</button><button type="button" class="m3p-vb" data-act="x:shot" title="Screenshot" aria-label="Screenshot">📷</button><button type="button" class="m3p-vb" data-act="v:full" title="Full screen" aria-label="Full screen">⛶</button>`;
@@ -224,6 +225,7 @@
       if (k === "lib") { if (!a.S.hist) newProject(); st.lib = v; return go("library"); }
       if (k === "tool") { st.tab = "tools"; st.open = { [v]: true }; if (v === "sculpt" || v === "measure") { go("tools"); return setTool(v); } return go("tools"); }
       if (k === "gen") { go("generate"); setTimeout(() => { const el = $("m3pTripoBox"); if (el && v === "tripo") el.scrollIntoView({ block: "start", behavior: "smooth" }); }, 50); return; }
+      if (k === "ext") { const E = window.SyokMesh3DExt, f = E && E.acts[v]; if (f) f(a, { run, go, needSel, needModel, tgt, esc }); return; }
       if (k === "x") return exportAs(v);
       if (k === "v") return viewAct(v);
       switch (name) {

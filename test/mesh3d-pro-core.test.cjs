@@ -794,6 +794,14 @@ t("edit check · renaming or removing a part invents nothing", () => {
   assert.deepStrictEqual(P.editCheck(set("lid"), { parts: [] }).added.map((i) => i.key), ["empty"]);
   assert.deepStrictEqual(P.editCheck({ parts: [] }, { parts: [] }).added, []);
 });
+t("extension hook: a feature file adds a menu item once, and a bad definition is refused", () => {
+  const E = require(path.join(APP, "mesh3d-ext.js")); const before = E.items.length;
+  assert.strictEqual(E.add({ id: "demo-x", menu: "Tools", label: "Demo", run() {} }), true);
+  assert.strictEqual(E.add({ id: "demo-x", run() {} }), false, "the same id is added only once");
+  assert.strictEqual(E.items.length, before + 1); assert.deepStrictEqual(E.items[before], { id: "demo-x", menu: "Tools", label: "Demo" });
+  assert.throws(() => E.add({ id: "Bad Id", run() {} })); assert.throws(() => E.add({ id: "ok" }));
+  E.items.pop(); delete E.acts["demo-x"];
+});
 t("edit check · a check that did not finish says so, reports nothing as fixed, and nothing it did not measure as added", () => {
   const many = (lift) => ({ parts: Array.from({ length: 41 }, (_, i) => cube("c" + i, 2, i * 3, i === 7 ? lift : 0, 0)) });
   let r = P.editCheck(many(0), many(5)); assert.strictEqual(r.partial, true); assert.deepStrictEqual([r.added, r.fixed], [[], []], "more than 40 parts: how they meet was not compared, so nothing is said about floating");
