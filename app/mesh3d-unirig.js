@@ -156,6 +156,48 @@
   }
   const toOurs = (T, x, y, z) => { x -= T.from[0]; y -= T.from[1]; z -= T.from[2]; return [(T.R[0] * x + T.R[1] * y + T.R[2] * z) * T.s + T.to[0], (T.R[3] * x + T.R[4] * y + T.R[5] * z) * T.s + T.to[1], (T.R[6] * x + T.R[7] * y + T.R[8] * z) * T.s + T.to[2]]; };
 
+
+  /**
+   * The 17 in-app joints read off UniRig's own skeleton (used when the shape alone does not show a head on a neck above shoulders).
+   * The tree of a humanoid has: a root (hips) with the trunk and two legs below it; the trunk's branch node carries the two arms.
+   * Left is +x (as everywhere in the rig). Returns { pos, end, height } in the model's units, or throws a plain message.
+   */
+  function deriveSkeleton(rigged, T, ours) {
+    const J = rigged.joints, N = J.length, H3 = J.map((j) => toOurs(T, j.head[0], j.head[1], j.head[2])), kids = J.map(() => []);
+    let roots = []; J.forEach((j, i) => { if (j.parent >= 0) kids[j.parent].push(i); else roots.push(i); });
+    const bad = () => new Error("UniRig's skeleton does not look like a standing person (hips, a trunk, two legs and two arms), so it cannot drive the pose sliders.");
+    if (roots.length !== 1) throw bad(); const root = roots[0];
+    const sub = (i, acc = []) => { acc.push(i); for (const c of kids[i]) sub(c, acc); return acc; };
+    const topY = (i) => Math.max(...sub(i).map((k) => H3[k][1])), lowY = (i) => Math.min(...sub(i).map((k) => H3[k][1]));
+    let lo = Infinity, hi = -Infinity; for (let i = 1; i < ours.length; i += 3) { if (ours[i] < lo) lo = ours[i]; if (ours[i] > hi) hi = ours[i]; } const height = hi - lo;
+    const rc = kids[root].slice().sort((a, b) => topY(b) - topY(a)); if (rc.length < 3) throw bad();
+    const legsRoot = rc.slice(1).filter((c) => topY(c) < H3[root][1] + 0.15 * height && lowY(c) < H3[root][1] - 0.15 * height);
+    if (legsRoot.length !== 2) throw bad();
+    // the chain of a limb: from its first joint always into the child that reaches farthest from where it began
+    const chain = (start, away) => { const out = [start]; let cur = start; while (kids[cur].length) { let best = kids[cur][0], bd = -1; for (const c of kids[cur]) { const d = Math.max(...sub(c).map((k) => Math.hypot(H3[k][0] - H3[start][0], H3[k][1] - H3[start][1], H3[k][2] - H3[start][2]))); if (d > bd) { bd = d; best = c; } } out.push(best); cur = best; } return out; };
+    // trunk: from the root upward through the child with the highest reach, until the joint that carries the arms (3+ children)
+    const trunk = [root]; let cur = rc[0], branch = -1;
+    for (;;) { trunk.push(cur); const ks = kids[cur]; if (ks.length >= 3) { branch = cur; break; } if (!ks.length) break; cur = ks.slice().sort((a, b) => topY(b) - topY(a))[0]; }
+    if (branch < 0) throw bad();
+    const bk = kids[branch].slice().sort((a, b) => topY(b) - topY(a)), up = bk[0], armsRoot = bk.slice(1).filter((c) => sub(c).length >= 3);
+    if (armsRoot.length !== 2) throw bad();
+    const neckChain = chain(up);
+    const along = (ch, f) => { const pts = ch.map((i) => H3[i]), seg = []; let tot = 0; for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]); seg.push(d); tot += d; } if (!(tot > 0)) throw bad(); let t = f * tot; for (let i = 0; i < seg.length; i++) { if (t <= seg[i] || i === seg.length - 1) { const u = seg[i] > 0 ? Math.min(1, t / seg[i]) : 0; return [0, 1, 2].map((a) => pts[i][a] + (pts[i + 1][a] - pts[i][a]) * u); } t -= seg[i]; } return pts[pts.length - 1].slice(); };
+    const side = (c) => { const e = H3[chain(c).slice(-1)[0]]; return e[0] >= H3[root][0] ? "L" : "R"; };
+    const arms = {}, legs = {};
+    for (const a of armsRoot) { const sd = side(a); if (arms[sd]) throw bad(); arms[sd] = chain(a); }
+    for (const l of legsRoot) { const sd = side(l); if (legs[sd]) throw bad(); legs[sd] = chain(l); }
+    if (!arms.L || !arms.R || !legs.L || !legs.R) throw bad();
+    const neckBase = H3[branch].slice(), headBase = neckChain.length > 1 ? H3[neckChain[1]].slice() : along(neckChain, 0.5);
+    const headTop = [H3[neckChain[neckChain.length - 1]][0], hi, H3[neckChain[neckChain.length - 1]][2]], hips = H3[root].slice();
+    const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), spine = lerp(hips, neckBase, 0.35), chest = lerp(hips, neckBase, 0.7);
+    const limb = (S) => { const A = arms[S], G = legs[S], leg = G.length >= 4 ? G.slice(0, -1) : G, shoulder = A.length > 3 ? H3[A[1]].slice() : H3[A[0]].slice(), sa = A.length > 3 ? A.slice(1) : A; return { sh: shoulder, el: along(sa, 0.5), wr: along(sa, 0.85), hand: H3[A[A.length - 1]].slice(), hip: H3[G[0]].slice(), kn: along(leg, 0.5), an: G.length >= 4 ? H3[G[G.length - 2]].slice() : along(G, 0.95), toe: H3[G[G.length - 1]].slice() }; };
+    const l = limb("L"), r = limb("R");
+    const pos = [hips, spine, chest, neckBase, headBase, l.sh, l.el, l.wr, l.hip, l.kn, l.an, r.sh, r.el, r.wr, r.hip, r.kn, r.an];
+    const end = [spine, chest, neckBase, headBase, headTop, l.el, l.wr, l.hand, l.kn, l.an, l.toe, r.el, r.wr, r.hand, r.kn, r.an, r.toe];
+    return { pos, end, height };
+  }
+
   // ------------------------------------------------------------------ 4. fold UniRig's bones into the 17 in-app joints
   const segDist = (p, a, b) => { const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2], l2 = abx * abx + aby * aby + abz * abz, t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / l2)) : 0; return Math.hypot(p[0] - a[0] - abx * t, p[1] - a[1] - aby * t, p[2] - a[2] - abz * t); };
   /**
@@ -165,8 +207,11 @@
   function foldWeights(parts, rigged) {
     const all = []; for (const p of parts) for (let i = 0; i < p.pos.length; i++) all.push(p.pos[i]);
     const ours = Float32Array.from(all), n = ours.length / 3;
-    const lm = Rig.findLandmarks(parts.map((p) => ({ pos: p.pos, idx: p.idx }))), sk = Rig.buildSkeleton(lm), H = sk.height;
     const T = alignFrame(ours, rigged.pos);
+    let sk, derived = null;
+    try { sk = Rig.buildSkeleton(Rig.findLandmarks(parts.map((p) => ({ pos: p.pos, idx: p.idx })))); } // the usual way: the in-app skeleton found from the silhouette
+    catch (e) { derived = deriveSkeleton(rigged, T, ours); sk = { names: Rig.JOINTS.slice(), pos: derived.pos, end: derived.end, height: derived.height }; } // hair over the neck, arms down...: use UniRig's own joints
+    const H = sk.height;
     const tp = new Float32Array(rigged.pos.length); for (let i = 0; i < tp.length / 3; i++) { const q = toOurs(T, rigged.pos[i * 3], rigged.pos[i * 3 + 1], rigged.pos[i * 3 + 2]); tp[i * 3] = q[0]; tp[i * 3 + 1] = q[1]; tp[i * 3 + 2] = q[2]; }
     const toApp = rigged.joints.map((j) => { const h = toOurs(T, j.head[0], j.head[1], j.head[2]); let bj = 0, bd = Infinity; for (let k = 0; k < sk.names.length; k++) { const d = segDist(h, sk.pos[k], sk.end[k]) + 0.25 * Math.hypot(h[0] - sk.pos[k][0], h[1] - sk.pos[k][1], h[2] - sk.pos[k][2]); if (d < bd) { bd = d; bj = k; } } return bj; });
     const grid = new Grid(tp, H / 60), idx = new Uint8Array(n * 4), w = new Float32Array(n * 4), mass = new Float64Array(sk.names.length);
@@ -179,27 +224,37 @@
       top.forEach(([jj, x], k) => { idx[v * 4 + k] = jj; w[v * 4 + k] = x / s; mass[jj] += x / s; });
     }
     const used = []; for (let k = 0; k < mass.length; k++) if (mass[k] > 0.001 * n) used.push(sk.names[k]);
-    return { idx, w, stats: { vertices: n, bonesIn: rigged.joints.length, jointsUsed: used.length, used, meanGap: sumD / n / H, maxGap: maxD / H, farFraction: far / n, noInfluence: noInfl, scale: T.s, residual: T.residual } };
+    return { idx, w, skel: derived ? { pos: derived.pos, end: derived.end } : null, stats: { skeletonFrom: derived ? "unirig" : "shape", vertices: n, bonesIn: rigged.joints.length, jointsUsed: used.length, used, meanGap: sumD / n / H, maxGap: maxD / H, farFraction: far / n, noInfluence: noInfl, scale: T.s, residual: T.residual } };
   }
 
   // ------------------------------------------------------------------ 5. the data-carrying operation
   const quantize = (W) => { const q = new Uint8Array(W.length); for (let v = 0; v < W.length / 4; v++) { let s = 0; for (let k = 0; k < 4; k++) s += W[v * 4 + k]; for (let k = 0; k < 4; k++) q[v * 4 + k] = s > 0 ? Math.round((W[v * 4 + k] / s) * 255) : 0; } return q; };
   /** The numbers of foldWeights → the data fields of a rig_import operation. Weights are kept in 8 bits each. */
-  function encode(fold) { return { vertsIn: fold.idx.length / 4, idx: toB64(fold.idx), w: toB64(quantize(fold.w)) }; }
+  function encode(fold) {
+    const o = { vertsIn: fold.idx.length / 4, idx: toB64(fold.idx), w: toB64(quantize(fold.w)) };
+    if (fold.skel) { const f = new Float32Array(Rig.JOINTS.length * 6); fold.skel.pos.forEach((p, i) => { f.set(p, i * 6); f.set(fold.skel.end[i], i * 6 + 3); }); o.skel = toB64(new Uint8Array(f.buffer)); }
+    return o;
+  }
   function decode(op, nv) {
     if (!(op.vertsIn === nv)) throw new Error("rig_import: the weights are for " + op.vertsIn + " points but the target has " + nv + ".");
     const idx = fromB64(op.idx), q = fromB64(op.w); if (idx.length !== nv * 4 || q.length !== nv * 4) throw new Error("rig_import: the weight data has the wrong size.");
     const w = new Float32Array(nv * 4);
     for (let v = 0; v < nv; v++) { let s = 0; for (let k = 0; k < 4; k++) { if (idx[v * 4 + k] >= Rig.JOINTS.length) throw new Error("rig_import: a weight refers to a joint that does not exist."); s += q[v * 4 + k]; } if (!(s > 0)) throw new Error("rig_import: a point has no weight at all."); for (let k = 0; k < 4; k++) w[v * 4 + k] = q[v * 4 + k] / s; }
-    return { idx: Uint8Array.from(idx), w };
+    let skel = null;
+    if (op.skel !== undefined && op.skel !== null && op.skel !== "") {
+      const raw = fromB64(op.skel), nJ = Rig.JOINTS.length; if (raw.length !== nJ * 6 * 4) throw new Error("rig_import: the skeleton data has the wrong size.");
+      const f = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)); for (const v of f) if (!Number.isFinite(v)) throw new Error("rig_import: the skeleton has a joint without a position.");
+      skel = { pos: [], end: [] }; for (let i = 0; i < nJ; i++) { skel.pos.push(Array.from(f.subarray(i * 6, i * 6 + 3))); skel.end.push(Array.from(f.subarray(i * 6 + 3, i * 6 + 6))); }
+    }
+    return { idx: Uint8Array.from(idx), w, skel };
   }
   if (C && C.registerOp && Rig && !(C.OPS && C.OPS[OP])) {
-    C.registerOp(OP, { doc: "INTERNAL (written by the rig tool, not for AI use): gives the target parts a skeleton (the 17 joints of Auto-rig) with precomputed weights, so the pose sliders work.", args: { vertsIn: "number!", idx: "string!", w: "string!" } }, (m, op, t) => {
+    C.registerOp(OP, { doc: "INTERNAL (written by the rig tool, not for AI use): gives the target parts a skeleton (the 17 joints of Auto-rig) with precomputed weights, so the pose sliders work.", args: { vertsIn: "number!", idx: "string!", w: "string!", skel: "string" } }, (m, op, t) => {
       if (!t.parts.length) throw new Error("rig_import needs a target.");
       let nv = 0; for (const p of t.parts) nv += p.pos.length / 3;
       const dec = decode(op, nv);
       for (const p of t.parts) if (p.rig && Rig.rigFresh(p) && p.rig.angles && Object.keys(p.rig.angles).length) throw new Error("\"" + p.name + "\" is posed. Put it back to the rest pose before rigging again.");
-      Rig.rigFromWeights(t.parts, dec); return m;
+      Rig.rigFromWeights(t.parts, dec, dec.skel); return m;
     }, true);
   }
 
@@ -251,7 +306,6 @@
     const parts = api.S.hist.model.parts; if (!parts.length) throw new Error("There is nothing to rig.");
     const bases = parts.map((p) => ({ pos: baseOf(p), idx: p.idx })); let nv = 0; for (const b of bases) nv += b.pos.length / 3;
     if (nv > MAX_VERTS) throw new Error("This model has " + nv + " points; reduce it below " + MAX_VERTS + " first (Tools → Reduce).");
-    Rig.findLandmarks(bases); // refuses early, in plain words, when it is not a standing character
     if (!(await confirmBox(tool.space))) return null;
     const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token, "x-hf-space": tool.space } });
     const blob = new Blob([writeGlb(bases)], { type: "model/gltf-binary" }); let up = null; const t0 = Date.now();
@@ -261,12 +315,15 @@
       if (Date.now() - t0 > 12 * 60 * 1000) throw new Error("Your Space did not wake up within 12 minutes. Open it on Hugging Face and check that it is running.");
       await sleep(6000);
     }
-    say("Rigging on your Space (1–2 minutes)…");
-    const fd0 = { path: up, orig_name: "model.glb", mime_type: "model/gltf-binary", size: blob.size, meta: { _type: "gradio.FileData" } };
-    const r = await hf("call/rig", { method: "POST", body: JSON.stringify({ data: [fd0] }) }); const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.event_id) throw new Error("Your Space refused the call (" + r.status + "): " + (j.detail || j.message || "try again in a minute"));
-    const txt = await (await hf("call/rig/" + j.event_id)).text(); let ev = "", out = null;
-    for (const ln of txt.split("\n")) { if (ln.startsWith("event:")) ev = ln.slice(6).trim(); else if (ln.startsWith("data:")) { const d = ln.slice(5).trim(); if (ev === "complete") out = JSON.parse(d); else if (ev === "error") throw new Error("Your Space reported an error: " + (d && d !== "null" ? d.slice(0, 240) : "UniRig could not rig this shape.")); } }
+    let out = null;
+    for (let attempt = 0; attempt < 2 && !out; attempt++) { // the Space may restart mid-job: the event stream then ends with no result, so ask once more
+      say(attempt ? "The stream was cut; trying once more…" : "Rigging on your Space (1–2 minutes)…");
+      const fd0 = { path: up, orig_name: "model.glb", mime_type: "model/gltf-binary", size: blob.size, meta: { _type: "gradio.FileData" } };
+      const r = await hf("call/rig", { method: "POST", body: JSON.stringify({ data: [fd0] }) }); const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.event_id) { if (attempt === 0) { await sleep(6000); continue; } throw new Error("Your Space refused the call (" + r.status + "): " + (j.detail || j.message || "try again in a minute")); }
+      let txt = ""; try { txt = await (await hf("call/rig/" + j.event_id)).text(); } catch (e) { txt = ""; } let ev = "";
+      for (const ln of txt.split("\n")) { if (ln.startsWith("event:")) ev = ln.slice(6).trim(); else if (ln.startsWith("data:")) { const d = ln.slice(5).trim(); if (ev === "complete") out = JSON.parse(d); else if (ev === "error") throw new Error("Your Space reported an error: " + (d && d !== "null" ? d.slice(0, 240) : "UniRig could not rig this shape.")); } }
+    }
     if (!out) throw new Error("No result from your Space.");
     let f = out[0]; if (f && typeof f === "object" && f.value !== undefined) f = f.value; const pth = f && (f.path || f); if (!pth || typeof pth !== "string") throw new Error("Your Space returned no rigged file.");
     say("Downloading the rigged file…");
@@ -275,7 +332,7 @@
     const fold = foldWeights(bases, parseRiggedGlb(await dl.arrayBuffer()));
     if (fold.stats.farFraction > 0.01) throw new Error("The rigged file does not follow the shape of the model closely enough (" + (fold.stats.farFraction * 100).toFixed(1) + "% of points are more than 2% of the height away).");
     if (nv * 4 * 2 * 1.4 > 1.4e6) throw new Error("The weights would be too big to save in a Team model; reduce the model first.");
-    return { ops: [{ op: OP, target: { part: "all" }, ...encode(fold) }], say: "Rigged with UniRig (" + fold.stats.bonesIn + " bones folded into " + fold.stats.jointsUsed + " pose joints).", stats: fold.stats };
+    return { ops: [{ op: OP, target: { part: "all" }, ...encode(fold) }], say: "Rigged with UniRig (" + fold.stats.bonesIn + " bones folded into " + fold.stats.jointsUsed + " pose joints" + (fold.skel ? "; the skeleton was read from UniRig because the shape alone hides the neck or shoulders" : "") + ").", stats: fold.stats };
   }
 
   async function runRig(api, ctx) {

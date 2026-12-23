@@ -127,6 +127,32 @@ const mk = () => C.makeHistory(model());
   const r = C.applyOps(m, C.normalizeOps([{ op: "rig_import", target: { part: "all" }, ...U.encode({ idx, w }) }])), v = U.accept(U.quality(r.parts)); ok("a wrong rig (every second point on the elbow, the others on the knee) FAILS the bend test: " + v.reason, !v.ok);
 }
 
+// ---------------------------------------------------------------- 4b. a character whose neck the silhouette cannot find (long hair, arms by the sides)
+{
+  const real = R.findLandmarks, plain = "This does not look like a standing character: I could not find a head on a narrower neck above wider shoulders.";
+  R.findLandmarks = () => { throw new Error(plain); }; // what the shape-only finder says for such a character
+  try {
+    const m = model(), f = U.foldWeights(m.parts.map((p) => ({ pos: p.pos, idx: p.idx })), U.parseRiggedGlb(riggedGlb({ turn: upToZ, scale: 0.001 })));
+    ok("no-landmark path: the skeleton is read from UniRig's own joints (not from the shape)", f.stats.skeletonFrom === "unirig" && f.skel && f.skel.pos.length === 17 && f.skel.end.length === 17);
+    const at = (name) => R.JOINTS.indexOf(name), near = (a, b, tol) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= tol;
+    ok("no-landmark path: elbow, hip, knee and ankle land where UniRig put them (±30 mm)", near(f.skel.pos[at("elbow_L")], [530, 1415, 0], 30) && near(f.skel.pos[at("elbow_R")], [-530, 1415, 0], 30) && near(f.skel.pos[at("hip_L")], [100, 900, 0], 30) && near(f.skel.pos[at("knee_R")], [-100, 480, 0], 30) && near(f.skel.pos[at("ankle_L")], [100, 70, 0], 30), JSON.stringify(f.skel.pos.map((p) => p.map(Math.round))));
+    ok("no-landmark path: left is +x and right is -x (never swapped)", f.skel.pos[at("shoulder_L")][0] > 0 && f.skel.pos[at("shoulder_R")][0] < 0 && f.skel.pos[at("hip_L")][0] > 0 && f.skel.pos[at("hip_R")][0] < 0);
+    ok("no-landmark path: the head top is the top of the model and the neck sits between the hips and the head", Math.abs(f.skel.end[at("head")][1] - Math.max(...Array.from({ length: total }, (_, i) => ours[i * 3 + 1]))) < 1 && f.skel.pos[at("neck")][1] > f.skel.pos[at("chest")][1] && f.skel.pos[at("neck")][1] < f.skel.end[at("head")][1]);
+    const e = U.encode(f), h = mk(); h.apply(C.stampNew([{ op: "rig_import", target: { part: "all" }, ...e }]));
+    const ps = h.model.parts; ok("no-landmark path: rig_import applies with the carried skeleton (17 joints, fresh) although the shape finder refuses", ps.every((p) => p.rig && R.rigFresh(p) && p.rig.joints.length === 17 && p.rig.info.pose === "skeleton from UniRig"));
+    const q = U.quality(ps), v = U.accept(q); console.log("   bend test, skeleton from UniRig:", JSON.stringify(q), v.reason); ok("no-landmark path: the bend test passes", v.ok, v.reason);
+    const arm = ps[names.indexOf("ArmL")], pz = R.pose(arm, arm.rig, R.presetAngles("A-pose")); let bx = -1, by = 0, by2 = 0; for (let i = 0; i < arm.pos.length / 3; i++) if (arm.pos[i * 3] > bx) { bx = arm.pos[i * 3]; by = arm.pos[i * 3 + 1]; by2 = pz[i * 3 + 1]; }
+    ok("no-landmark path: the A-pose slider lowers the left hand by " + (by - by2).toFixed(0) + " mm", by - by2 > 300);
+    h.undo(); ok("no-landmark path: undo removes it", h.model.parts.every((p) => !p.rig)); h.redo(); ok("no-landmark path: redo needs no network", h.model.parts.every((p) => p.rig && R.rigFresh(p)));
+    const bad = (nm, patch, re) => { let m2 = ""; try { C.applyOps(model(), C.normalizeOps([{ op: "rig_import", target: { part: "all" }, ...e, ...patch }])); } catch (er) { m2 = er.message; } ok("rig_import refuses " + nm, re.test(m2), m2 || "nothing thrown"); };
+    bad("a skeleton of the wrong size", { skel: U.toB64(new Uint8Array(40)) }, /skeleton data has the wrong size/);
+    bad("a skeleton with a missing number", { skel: U.toB64(new Uint8Array(new Float32Array(102).fill(NaN).buffer)) }, /without a position/);
+    // a tree that is not a person is refused in plain words
+    const g = U.parseRiggedGlb(riggedGlb({ turn: upToZ, scale: 0.001 })); g.joints.forEach((j) => { if (j.name === "knL" || j.name === "knR" || j.name === "anL" || j.name === "anR" || j.name === "toL" || j.name === "toR" || j.name === "hipL" || j.name === "hipR") j.parent = 5; });
+    let m3 = ""; try { U.foldWeights(model().parts.map((p) => ({ pos: p.pos, idx: p.idx })), g); } catch (er) { m3 = er.message; } ok("a skeleton without legs is refused in plain words", /does not look like a standing person/.test(m3), m3 || "nothing thrown");
+  } finally { R.findLandmarks = real; }
+}
+
 // ---------------------------------------------------------------- 5. settings: UniRig only runs on the person's own Space
 {
   const P = require(path.join(root, "app/mesh3d-settings.js")), m = {}, ls = { getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; } }, S = P.create(ls);
