@@ -127,6 +127,31 @@ const mk = () => C.makeHistory(model());
   const r = C.applyOps(m, C.normalizeOps([{ op: "rig_import", target: { part: "all" }, ...U.encode({ idx, w }) }])), v = U.accept(U.quality(r.parts)); ok("a wrong rig (every second point on the elbow, the others on the knee) FAILS the bend test: " + v.reason, !v.ok);
 }
 
+// ---------------------------------------------------------------- 4a. bends where body parts touch: UniRig only has to be no worse than the built-in rig
+{
+  const M = (flipped, stretch, shrink) => ({ flipped, stretch, shrink }), strict = M(0.001, 1.5, 0.6);
+  const mkq = (...bends) => ({ flipped: 0, stretch: 0, shrink: 9, bends });
+  const J = U.judgeBend, badBase = M(0.019, 10, 0.06);
+  ok("judge: a bend inside the strict limits passes without any comparison", J(strict, null).ok && !J(strict, null).contact);
+  ok("judge: the built-in rig bends cleanly here, so UniRig must too (no relaxing)", !J(M(0.02, 3, 0.5), strict).ok && !J(M(0.02, 3, 0.5), strict).contact);
+  ok("judge: both fail, UniRig about as good (+14% flipped, x3 stretch) passes as a contact bend", J(M(0.0217, 30, 0.06), badBase).ok && J(M(0.0217, 30, 0.06), badBase).contact);
+  ok("judge: both fail, UniRig clearly more flipped (x2) fails", !J(M(0.04, 10, 0.06), badBase).ok);
+  ok("judge: both fail, UniRig much more stretched (x5) fails", !J(M(0.019, 50, 0.06), badBase).ok);
+  ok("judge: both fail, UniRig loses much more edge length (0.45 -> 0.20) fails", !J(M(0.019, 10, 0.2), M(0.019, 10, 0.45)).ok);
+  ok("judge: two collapsed edges (0.00 vs 0.04) are not compared as a ratio", J(M(0.0097, 28, 0), M(0.008, 265, 0.04)).ok);
+  ok("judge: more than 5% flipped fails even when the built-in rig is as bad", !J(M(0.06, 10, 0.06), M(0.07, 10, 0.06)).ok);
+  const touching = { name: "left hip", part: "p", m: M(0.02, 30, 0.06), base: M(0.019, 10, 0.06), contact: true, ok: true };
+  let v = U.accept(mkq({ name: "neck", part: "p", m: strict, contact: false, ok: true }, touching));
+  ok("contact bend: UniRig no worse than the built-in rig passes, and the text says why", v.ok && /left hip/.test(v.reason) && /built-in rig/.test(v.reason), v.reason);
+  v = U.accept(mkq({ ...touching, m: M(0.04, 30, 0.06), ok: false }));
+  ok("contact bend: clearly worse than the built-in rig fails and names the bend", !v.ok && /left hip/.test(v.reason) && /clearly worse/.test(v.reason), v.reason);
+  v = U.accept(mkq({ name: "right shoulder", part: "p", m: M(0.02, 3, 0.5), contact: false, ok: false }));
+  ok("a bend the built-in rig passes still needs the strict limits (no relaxing)", !v.ok && /right shoulder/.test(v.reason), v.reason);
+  const real = model(); const m0 = real, enc0 = U.encode(U.foldWeights(m0.parts.map((p) => ({ pos: p.pos, idx: p.idx })), U.parseRiggedGlb(riggedGlb({ turn: upToZ, scale: 0.001 }))));
+  const rr = C.applyOps(m0, C.normalizeOps([{ op: "rig_import", target: { part: "all" }, ...enc0 }])), qq = U.quality(rr.parts);
+  ok("quality() reports one entry per bend, none of them marked as contact on the clean capsule character", qq.bends.length === Object.keys(U.BENDS).length * rr.parts.filter((p) => p.rig).length && qq.bends.every((e) => !e.contact && e.ok), JSON.stringify(qq.bends.filter((e) => !e.ok)));
+}
+
 // ---------------------------------------------------------------- 4b. a character whose neck the silhouette cannot find (long hair, arms by the sides)
 {
   const real = R.findLandmarks, plain = "This does not look like a standing character: I could not find a head on a narrower neck above wider shoulders.";

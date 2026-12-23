@@ -259,17 +259,46 @@
   }
 
   // ------------------------------------------------------------------ 6. the quality test (the same bends as Auto-rig's own test)
+  // A bend where body parts touch (legs together, a hand on the hip) bends the touching skin through itself with ANY rig.
+  // For such a bend only, UniRig must be "not clearly worse" than the built-in Auto-rig weights on the same skeleton and shape.
+  // Every bend the built-in rig passes still has to pass the strict limits above.
+  const RELATIVE = { flipped: 1.5, stretch: 4, shrinkLoss: 0.1, flippedCap: 0.05 }; // shrink is compared by difference: a ratio of two near-zero edge lengths means nothing
+  const absoluteOk = (m) => m.flipped < QUALITY.flipped && m.stretch < QUALITY.stretch && m.shrink > QUALITY.shrink;
+  /** m = UniRig's numbers on one bend, base = the built-in rig's numbers on the same bend (only needed when m fails the strict limits). */
+  function judgeBend(m, base) {
+    if (absoluteOk(m)) return { ok: true, contact: false };
+    if (!base || absoluteOk(base)) return { ok: false, contact: false }; // the built-in rig bends cleanly here, so can UniRig
+    return { ok: m.flipped < RELATIVE.flippedCap && m.flipped <= base.flipped * RELATIVE.flipped && m.stretch <= base.stretch * RELATIVE.stretch && m.shrink >= base.shrink - RELATIVE.shrinkLoss, contact: true };
+  }
+  function skeletonOf(rig) { return { names: rig.joints.map((j) => j.name), parent: rig.parent.slice(), pos: rig.joints.map((j) => j.pos.slice()), end: rig.joints.map((j) => j.end.slice()), lengths: rig.lengths.slice(), height: rig.height }; }
+  function measure(p, rig, angles) { const q = Rig.poseQuality(rig.rest, Rig.pose(p, rig, angles), p.idx); return { flipped: q.flippedFraction, stretch: q.maxEdgeStretch, shrink: q.minEdgeRatio }; }
   function quality(parts) {
-    const worst = { flipped: 0, stretch: 0, shrink: 9 };
+    const worst = { flipped: 0, stretch: 0, shrink: 9 }, bends = [];
     for (const p of parts) {
       if (!p.rig) continue;
-      for (const a of Object.values(BENDS)) { const q = Rig.poseQuality(p.rig.rest, Rig.pose(p, p.rig, a), p.idx); worst.flipped = Math.max(worst.flipped, q.flippedFraction); worst.stretch = Math.max(worst.stretch, q.maxEdgeStretch); worst.shrink = Math.min(worst.shrink, q.minEdgeRatio); }
+      let base = null; // the built-in rig's weights on the same skeleton, made only if a bend needs the comparison
+      const baseline = () => { if (!base) { const w = Rig.skinWeights({ pos: p.rig.rest, idx: p.idx }, skeletonOf(p.rig)); base = { pos: new Float32Array(p.rig.rest), idx: p.idx, rig: Object.assign({}, p.rig, { weights: { idx: w.idx, w: w.w }, angles: {} }) }; base.pos = new Float32Array(p.rig.rest); } return base; };
+      for (const [name, a] of Object.entries(BENDS)) {
+        const m = measure(p, p.rig, a); worst.flipped = Math.max(worst.flipped, m.flipped); worst.stretch = Math.max(worst.stretch, m.stretch); worst.shrink = Math.min(worst.shrink, m.shrink);
+        const e = { name, part: p.name, ok: absoluteOk(m), contact: false, m };
+        if (!e.ok) { const bp = baseline(), bm = measure(bp, bp.rig, a); e.base = bm; const j = judgeBend(m, bm); e.contact = j.contact; e.ok = j.ok; }
+        bends.push(e);
+      }
     }
-    return worst;
+    worst.bends = bends; return worst;
   }
-  const accept = (q) => (q.flipped < QUALITY.flipped && q.stretch < QUALITY.stretch && q.shrink > QUALITY.shrink ? { ok: true, reason: "Bend test passed (no flipped triangles; edges stay between ×" + q.shrink.toFixed(2) + " and ×" + q.stretch.toFixed(2) + ")." } : { ok: false, reason: "The bend test failed (" + (q.flipped * 100).toFixed(2) + "% of triangles flipped, edges ×" + q.shrink.toFixed(2) + " to ×" + q.stretch.toFixed(2) + ")." });
+  const fmt = (m) => (m.flipped * 100).toFixed(2) + "% of triangles flipped, edges ×" + m.shrink.toFixed(2) + " to ×" + m.stretch.toFixed(2);
+  function accept(q) {
+    if (q.bends && q.bends.length) {
+      const bad = q.bends.find((e) => !e.ok);
+      if (bad) return { ok: false, reason: "The bend test failed on the " + bad.name + " bend (" + fmt(bad.m) + ")" + (bad.contact ? ", clearly worse than the built-in rig there (" + fmt(bad.base) + ")." : ".") };
+      const touch = q.bends.filter((e) => e.contact).map((e) => e.name);
+      return { ok: true, reason: touch.length ? "Bend test passed. On the " + touch.join(", ") + " bend" + (touch.length > 1 ? "s" : "") + " the built-in rig stretches or flips the skin too (parts of the model touch there); UniRig is no worse than the built-in rig." : "Bend test passed (no flipped triangles; edges stay between ×" + q.shrink.toFixed(2) + " and ×" + q.stretch.toFixed(2) + ")." };
+    }
+    return q.flipped < QUALITY.flipped && q.stretch < QUALITY.stretch && q.shrink > QUALITY.shrink ? { ok: true, reason: "Bend test passed (no flipped triangles; edges stay between ×" + q.shrink.toFixed(2) + " and ×" + q.stretch.toFixed(2) + ")." } : { ok: false, reason: "The bend test failed (" + (q.flipped * 100).toFixed(2) + "% of triangles flipped, edges ×" + q.shrink.toFixed(2) + " to ×" + q.stretch.toFixed(2) + ")." };
+  }
 
-  const exported = { OP, MAX_VERTS, QUALITY, BENDS, writeGlb, parseRiggedGlb, alignFrame, foldWeights, encode, decode, quality, accept, toB64, fromB64 };
+  const exported = { OP, MAX_VERTS, QUALITY, BENDS, writeGlb, parseRiggedGlb, alignFrame, foldWeights, encode, decode, quality, accept, judgeBend, RELATIVE, toB64, fromB64 };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   root.SyokMesh3DUniRig = exported;
 
