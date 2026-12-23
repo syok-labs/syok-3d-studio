@@ -101,10 +101,13 @@
     a.setNote("Restored “" + rec.name + "” (saved " + ago(rec.savedAt) + "). Undo history starts fresh from this point.", "ok");
   }
 
+  // The offer belongs to 3D Studio: in the main app this file loads with the whole app, so the offer must wait until the 3D Studio sheet is
+  // really open (it used to pop up on every page and cover the message box). On the standalone page there is no sheet: always in view.
+  const studioInView = () => { const sh = document.getElementById("sheet-mesh"); return !sh || sh.classList.contains("open"); };
   function banner(rec) {
-    if (document.getElementById("m3Restore")) return;
+    if (document.getElementById("m3Restore") || !studioInView()) return;
     const b = document.createElement("div"); b.id = "m3Restore"; b.setAttribute("role", "status");
-    b.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99999;background:#1f1f23;color:#eee;border:1px solid #7c3aed;border-radius:8px;padding:10px 12px;font:13px system-ui,sans-serif;display:flex;gap:10px;align-items:center;max-width:94vw;box-shadow:0 4px 18px rgba(0,0,0,.5)";
+    b.style.cssText = "position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:99999;background:#1f1f23;color:#eee;border:1px solid #7c3aed;border-radius:8px;padding:10px 12px;font:13px system-ui,sans-serif;display:flex;gap:10px;align-items:center;max-width:94vw;box-shadow:0 4px 18px rgba(0,0,0,.5)";
     const t = document.createElement("span"); t.textContent = "Restore your last project “" + rec.name + "” (saved " + ago(rec.savedAt) + ")?";
     const mk = (label, primary, fn) => { const x = document.createElement("button"); x.type = "button"; x.textContent = label; x.style.cssText = "font:13px system-ui;padding:4px 10px;border-radius:6px;cursor:pointer;border:1px solid " + (primary ? "#7c3aed;background:#7c3aed;color:#fff" : "#555;background:#2b2b31;color:#ddd"); x.addEventListener("click", fn); return x; };
     const close = () => { dismissed = true; b.remove(); };
@@ -113,7 +116,7 @@
   }
 
   async function offer() {
-    if (dismissed) return;
+    if (dismissed || !studioInView()) return;
     try {
       const a = api(); if (!a || a.S.hist) return; // something is already open: never replace it
       const all = (await getAll().catch(() => [])).sort((x, y) => y.savedAt - x.savedAt);
@@ -155,6 +158,8 @@
     if (!window.indexedDB) { status = "off"; return; }
     setInterval(tick, EVERY); setInterval(cloudTick, 3000);
     // Offer the last project once the Studio is up and still empty. Also checked when the tab is shown again.
+    const sheet = document.getElementById("sheet-mesh");
+    if (sheet && typeof MutationObserver === "function") new MutationObserver(() => { const b = document.getElementById("m3Restore"); if (!studioInView()) { if (b) b.remove(); } else offer(); }).observe(sheet, { attributes: true, attributeFilter: ["class"] });
     setTimeout(offer, 2500); document.addEventListener("visibilitychange", () => { if (!document.hidden) { const a = api(); if (a && !a.S.hist) offer(); } });
     window.addEventListener("pagehide", () => { const a = api(); if (a && printOf(a.S) !== lastPrint) saveNow(); }); // best effort
   }

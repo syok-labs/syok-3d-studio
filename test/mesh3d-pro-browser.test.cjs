@@ -99,10 +99,10 @@ const sx_html = (() => {
   const dl = async (trigger) => { const [d] = await Promise.all([page.waitForEvent("download"), trigger()]); return { name: d.suggestedFilename(), buf: fs.readFileSync(await d.path()) }; };
   const addShape = async (kind, vals = {}, at = null) => { await tab("library"); await page.click(`.m3p-tile[data-lib="${kind}"]`); await W(100); for (const [k, v] of Object.entries(vals)) await page.fill("#m3pL_" + k, String(v)); for (const [i, id] of ["m3pLx", "m3pLy", "m3pLz"].entries()) await page.fill("#" + id, at ? String(at[i]) : ""); await page.click("#m3pLgo"); await W(250); };
 
-  await check("the Pro screen loads on top of the basic one: 7 menus, 10 panels, a Start here box, no old buttons", async () => {
+  await check("the Pro screen loads on top of the basic one: 8 menus, 10 panels, a Start here box, no old buttons", async () => {
     await page.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokAstra && document.querySelector("#m3Pro"), null, { timeout: 90000 });
     const v = await page.evaluate(() => ({ menus: [...document.querySelectorAll(".m3p-mb")].map((b) => b.textContent.replace(" ▾", "")), rail: [...document.querySelectorAll(".m3p-rb")].map((b) => b.dataset.tab), start: document.querySelector("#m3Side").textContent.includes("Start here"), old: !!document.querySelector("#m3Undo") }));
-    assert.deepStrictEqual(v.menus, ["File", "Edit", "Add", "Tools", "Generate", "Export", "View"]); assert.deepStrictEqual(v.rail, ["edit", "look", "tools", "library", "animate", "check", "astra", "generate", "team", "export"]); assert.ok(v.start && !v.old);
+    assert.deepStrictEqual(v.menus, ["File", "Edit", "Add", "Tools", "Generate", "Export", "View", "Settings"]); assert.deepStrictEqual(v.rail, ["edit", "look", "tools", "library", "animate", "check", "astra", "generate", "team", "export"]); assert.ok(v.start && !v.old);
   });
 
   await check("the cutting engine (Manifold) arrives from this site's own vendor folder as soon as 3D Studio is on screen", async () => {
@@ -1068,6 +1068,10 @@ const sx_html = (() => {
     // Start fresh: the bar goes and nothing is opened
     await pg.evaluate(() => { try { localStorage.clear(); } catch {} });
     await pg.reload(); await pg.waitForFunction(() => document.querySelector("#m3Restore"), null, { timeout: 60000 });
+    // the offer belongs to 3D Studio: it is not shown while the sheet is closed (it used to cover other pages), and it comes back when the sheet opens; it sits at the top, never over the message box at the bottom
+    assert.ok(await pg.evaluate(() => { const r = document.querySelector("#m3Restore").getBoundingClientRect(); return r.top < 100 && r.bottom < window.innerHeight / 2; }), "the offer is at the top of the screen");
+    await pg.evaluate(() => document.getElementById("sheet-mesh").classList.remove("open")); await pg.waitForFunction(() => !document.querySelector("#m3Restore"), null, { timeout: 10000 });
+    await pg.evaluate(() => document.getElementById("sheet-mesh").classList.add("open")); await pg.waitForFunction(() => document.querySelector("#m3Restore"), null, { timeout: 20000 });
     await pg.click("#m3Restore button:has-text('Start fresh')");
     assert.deepStrictEqual(await pg.evaluate(() => ({ bar: !!document.querySelector("#m3Restore"), hist: !!window.SyokMesh3D.api().S.hist })), { bar: false, hist: false }, "after Start fresh");
     await pg.evaluate(async () => { for (const r of await window.SyokMesh3DSave.list()) await window.SyokMesh3DSave.remove(r.id); });

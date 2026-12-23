@@ -12,9 +12,11 @@ Open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it, and download it again. Everyt
 - `app/mesh3d-astra.js`: the AI assistant step. It uses your own AI key.
 - `app/mesh3d-gnm-core.js` and `app/mesh3d-gnm.js`: the **Human head (GNM)** tool: the plain code that turns a GNM head into 3D Studio parts, and its small panel.
 - `app/gnm/`: our own copy of Google's GNM Head (a JavaScript port, its data files and the Apache-2.0 licence); see `NOTICE-gnm.md`. `tools/` holds the two one-off Python tools that made the data files.
+- `app/vendor/xatlas/`: the xatlas UV-packing engine (xatlas-web 0.1.0, MIT, unchanged; see `NOTICE-xatlas.md`). Used by the repair registry (`app/mesh3d-repair.js`, `app/mesh3d-xatlas.js`).
 - `app/vendor/manifold/`: the Manifold cutting engine (manifold-3d 3.5.5, Apache-2.0, unchanged; see `NOTICE-manifold.md` and its own `LICENSE`).
 - `test/`: the tests for the above.
 - `.github/workflows/tests.yml`: runs every test on each pull request and each change to `main`.
+- `NOTICE-xatlas.md`: third-party notice for the xatlas UV-packing engine (MIT).
 - `NOTICE-manifold.md`: third-party notice for the Manifold cutting engine (Apache-2.0).
 - `NOTICE-gnm.md`: third-party notice for Google's GNM Head (Apache-2.0).
 
