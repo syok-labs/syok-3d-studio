@@ -44,6 +44,18 @@ jobs:
             echo "== $f"; node "$f" || rc=1
           done
           exit $rc
+      # Each new 3D Studio feature (make printable, edit mode, rig, reduce, UV, render) has its own test file test/feature-<name>.test.cjs.
+      # They use only files in this repository, so they run here without the live site; a feature test that needs a browser needs Playwright.
+      - name: Feature tests (test/feature-*.test.cjs)
+        env:
+          REQUIRE_BROWSER: "1"
+        run: |
+          rc=0
+          for f in test/feature-*.test.cjs; do
+            [ -e "$f" ] || continue
+            echo "== $f"; node "$f" || rc=1
+          done
+          exit $rc
       # The Pro browser test shows 3D Studio the way the signed-in app does, with the app page's own styles and the app shell
       # (the old embedded sheet). Those three files are part of the public site, not of this repository: take the live copies.
       # Only the tests below need them; the standalone page tests above do not.
