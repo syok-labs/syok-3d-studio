@@ -212,6 +212,15 @@
       for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) if (P[i + a] < mn[a]) mn[a] = P[i + a];
       const cell = H * 2e-5, uid = new Int32Array(n), map = new Map(), first = []; let U = 0;
       for (let i = 0; i < n; i++) { const k = Math.round((P[i * 3] - mn[0]) / cell) + Math.round((P[i * 3 + 1] - mn[1]) / cell) * 131072 + Math.round((P[i * 3 + 2] - mn[2]) / cell) * 17179869184; let u = map.get(k); if (u === undefined) { u = U++; map.set(k, u); first.push(i); } uid[i] = u; }
+      { // points joined by a tiny edge (under 0.05% of the height) are the same place for skinning: they must move together
+        const tol = 5e-4 * H, par = Int32Array.from({ length: U }, (_, i) => i), find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+        const nt0 = I ? I.length / 3 : Math.floor(n / 3), at0 = (t, c) => (I ? I[t * 3 + c] : t * 3 + c);
+        for (let t = 0; t < nt0; t++) for (let c = 0; c < 3; c++) { const ia = at0(t, c), ib = at0(t, (c + 1) % 3), a = find(uid[ia]), b = find(uid[ib]); if (a !== b && Math.hypot(P[ia * 3] - P[ib * 3], P[ia * 3 + 1] - P[ib * 3 + 1], P[ia * 3 + 2] - P[ib * 3 + 2]) < tol) par[a] = b; }
+        const gid = new Int32Array(U).fill(-1), first2 = []; let G = 0;
+        for (let u = 0; u < U; u++) { const r = find(u); if (gid[r] < 0) { gid[r] = G++; first2.push(first[r]); } }
+        for (let i = 0; i < n; i++) uid[i] = gid[find(uid[i])];
+        U = G; first.length = 0; for (const f0 of first2) first.push(f0);
+      }
       let W = new Float32Array(U * J), W2 = new Float32Array(U * J);
       for (let u = 0; u < U; u++) { const v = off + first[u]; for (let k = 0; k < 4; k++) W[u * J + idx[v * 4 + k]] += w[v * 4 + k]; }
       // neighbours only: a point blends between its main joint, that joint's parent and its children (never e.g. an elbow with the hips)
