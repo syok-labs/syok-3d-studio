@@ -1693,7 +1693,7 @@
 
   // a small fixed random sequence: the same model always gives the same numbers
   const seeded = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const WALL_SAMPLES = 800, WALL_MAX_TRIS = 150000, CHECK_MAX_TRIS = 200000, CONTACT_MAX_PARTS = 40, PAIR_WORK = 3e6;
+  const WALL_SAMPLES = 800, WALL_SAMPLES_MAX = 4000, WALL_MAX_TRIS = 600000, CHECK_MAX_TRIS = 800000, CONTACT_MAX_PARTS = 40, PAIR_WORK = 3e6;
   // A wall is material between two surfaces that face away from each other — within 15° of exactly opposite. That takes in a
   // round hole just under a flat face (its nearest flat sides lean a few degrees), a blade or rib that narrows gently, and a tube
   // whose inner sides are turned half a side against the outer ones; all of them are thin walls when thinner than the limit.
@@ -1716,8 +1716,10 @@
     const pos = T.pos, idx = T.idx, n = T.n, acc = new Float64Array(n + 1), nrm = new Float64Array(n * 3);
     for (let t = 0; t < n; t++) { const a = corner(T, t, 0), b = corner(T, t, 1), c = corner(T, t, 2), cr = cross(sub3(b, a), sub3(c, a)), l = Math.hypot(cr[0], cr[1], cr[2]); acc[t + 1] = acc[t] + l / 2; if (l > 0) for (let k = 0; k < 3; k++) nrm[t * 3 + k] = (-sign * cr[k]) / l; }
     const total = acc[n], rnd = seeded(20261214), walls = [], through = [], gaps = [], tapers = []; let taken = 0; if (!(total > 0)) return null;
-    for (let i = 0; i < WALL_SAMPLES; i++) {
-      const u = ((i + rnd()) / WALL_SAMPLES) * total; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (acc[m + 1] < u) lo = m + 1; else hi = m; }
+    // very detailed models (AI-built figures) get more sample points: thin hair or ankles are a small share of the surface, so 800 points could miss them
+    const NS = Math.min(WALL_SAMPLES_MAX, Math.max(WALL_SAMPLES, Math.round(n / 50)));
+    for (let i = 0; i < NS; i++) {
+      const u = ((i + rnd()) / NS) * total; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (acc[m + 1] < u) lo = m + 1; else hi = m; }
       const t = lo; if (acc[t + 1] - acc[t] <= 0) continue;
       const r1 = Math.sqrt(rnd()), r2 = rnd(), wa = 1 - r1, wb = r1 * (1 - r2), wc = r1 * r2, a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
       const p = [0, 1, 2].map((k) => wa * pos[a + k] + wb * pos[b + k] + wc * pos[c + k]), d = [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]]; taken++;

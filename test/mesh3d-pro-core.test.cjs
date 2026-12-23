@@ -688,8 +688,11 @@ t("print check · limits: a 20,000-triangle model is quick; heavy pair compariso
   const [mi, ri] = ms(() => P.printCheck({ parts: [placed("outer", C.sphereGeom(20, 100), 0, 20, 0), placed("inner", C.sphereGeom(19.7, 100), 0, 20, 0)] }));
   console.log(`    (19,800-triangle ball inside a ball 0.3 mm bigger: ${mi.toFixed(0)} ms)`); assert.ok(mi < 6000, "nested balls: " + mi); assert.deepStrictEqual([ri.contacts[0].kind, ri.contacts[0].inside], ["overlapping", "inner"]);
   // a far too detailed part is skipped and says so; over 40 parts are not paired
-  const huge = placed("huge", C.sphereGeom(20, 280), 0, 20, 0); assert.ok(P.partStats(huge).triangles > 150000);
+  const huge = placed("huge", C.sphereGeom(20, 560), 0, 20, 0); assert.ok(P.partStats(huge).triangles > 600000);
   r = P.printCheck({ parts: [huge] }); assert.deepStrictEqual(r.parts[0].wall, { skipped: "too detailed" });
+  // a 183,000+ triangle part (an AI-built figure) is measured, not skipped
+  const big = placed("big", C.sphereGeom(20, 300), 0, 20, 0); assert.ok(P.partStats(big).triangles > 150000 && P.partStats(big).triangles < 600000);
+  r = P.printCheck({ parts: [big] }); assert.ok(r.parts[0].wall && !r.parts[0].wall.skipped && r.parts[0].wall.samples >= 800, "detailed part measured: " + JSON.stringify(r.parts[0].wall));
   const many = Array.from({ length: 41 }, (_, i) => cube("c" + i, 2, i * 3, 0, 0)); r = P.printCheck({ parts: many });
   assert.deepStrictEqual(r.contacts, []); assert.ok(/more than 40 parts/.test(r.contacts_note)); assert.strictEqual(r.parts[40].wall.median, 2);
 });
