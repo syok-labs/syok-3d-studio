@@ -17,9 +17,12 @@
   const THREE_VER = "0.186.1";
   const THREE_BASE = `https://cdn.jsdelivr.net/npm/three@${THREE_VER}`;
   const HF_KEY = "syok.hfToken";
+  /** Advanced settings (mesh3d-settings.js): may a free Hugging Face call run, and on which Space? Without that file everything behaves as before. */
+  const hfTool = (tool) => { const A = window.SyokMesh3DSettings; return A && A.hfTool ? A.hfTool(tool) : { allowed: true, space: tool === "hunyuan" ? "tencent-hunyuan3d-2mv.hf.space" : "", custom: "" }; };
+  const HF_OFF = "Free Spaces are turned off (Settings → Advanced settings). Turn them on there, or add your own Space, to use this.";
   const SHEET = "sheet-mesh";
   // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
-  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-uv.js", "mesh3d-render.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
@@ -680,10 +683,10 @@ ${aiCheckHtml(ai)}</div>`;
     if (!(App.workerUrl && App.workerUrl())) return;
     const Pro = window.SyokMesh3DPro, say = (m) => { if (S.sheetId === id && S.hist === hist) setNote(S.sheetBase + " " + m, ""); };
     let label = "", run = null;
-    if (/^hf_/.test(lsGet(HF_KEY).trim()) && hyViews(pics)) { label = "Hunyuan3D multi-view"; run = () => generateHunyuanMV({ token: lsGet(HF_KEY), pics, say }); }
+    if (/^hf_/.test(lsGet(HF_KEY).trim()) && hyViews(pics) && hfTool("hunyuan").allowed) { label = "Hunyuan3D multi-view"; run = () => generateHunyuanMV({ token: lsGet(HF_KEY), pics, say }); }
     else if (Pro && Pro.sheetTripo && /^tsk_[\w-]{10,}$/.test(lsGet("syok.tripoKey"))) { label = "Tripo"; run = () => Pro.sheetTripo(api(), pics, say); }
     else if (window.SyokTencent && window.SyokTencent.hasAccount && await window.SyokTencent.hasAccount().catch(() => false)) { label = "Tencent Hunyuan 3D"; run = () => generateTencent({ auto: true, pics, say }); }
-    else if (/^hf_/.test(lsGet(HF_KEY).trim())) { label = "TRELLIS"; run = () => generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); }
+    else if (/^hf_/.test(lsGet(HF_KEY).trim()) && hfTool("trellis").allowed) { label = "TRELLIS"; run = () => generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); }
     if (!run) return;
     if (S.sheetId !== id) return;
     say(`Sending the pictures to ${label} for a textured model… your carved shape stays here meanwhile.`);
@@ -692,7 +695,7 @@ ${aiCheckHtml(ai)}</div>`;
     catch (e) {
       S.hfBusy = false; S.tcBusy = false;
       // Hunyuan multi-view and TRELLIS both use the same free Hugging Face token: if the first cannot finish, try the other before giving up.
-      if (label === "Hunyuan3D multi-view" && S.sheetId === id) {
+      if (label === "Hunyuan3D multi-view" && S.sheetId === id && hfTool("trellis").allowed) {
         say(`Hunyuan could not finish (${e.message}). Trying TRELLIS instead…`); label = "TRELLIS";
         try { out = await generateAI({ auto: true, token: lsGet(HF_KEY), pics, say }); } catch (e2) { S.hfBusy = false; if (S.sheetId === id) setNote(`${S.sheetBase} Hunyuan and TRELLIS could not finish (${e2.message}) — the carved shape stays.`, "err"); return; }
       } else { if (S.sheetId === id) setNote(`${S.sheetBase} ${label} could not finish (${e.message}) — the carved shape stays.`, "err"); return; }
@@ -771,12 +774,12 @@ ${aiCheckHtml(ai)}</div>`;
     return model;
   }
   async function generateAI(opts = {}) {
-    const auto = !!opts.auto;
+    const auto = !!opts.auto; if (!hfTool("trellis").allowed) throw new Error(HF_OFF);
     const token = (auto ? opts.token : $("m3Hf").value || "").trim(); if (!/^hf_/.test(token)) throw new Error("Paste your Hugging Face token first (it starts with hf_).");
     try { localStorage.setItem(HF_KEY, token); } catch { /* ok */ }
     const side = $("m3Side"); const say = (m) => { S.genMsg = m; if (auto) opts.say(m); else renderPhotos(side); }; S.hfBusy = true; say("Uploading photos…");
     const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
-    const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token } });
+    const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token, ...(hfTool("trellis").custom ? { "x-hf-space": hfTool("trellis").custom } : {}) } });
     const session = Math.random().toString(36).slice(2, 13);
     const entries = auto ? opts.pics : allPics();
     const files = [];
@@ -815,11 +818,12 @@ ${aiCheckHtml(ai)}</div>`;
   const HY_SPACE = "tencent-hunyuan3d-2mv.hf.space", HY_FACES = 200000;
   const hyViews = (pics) => { const get = (n) => (pics.find(([v]) => v === n) || [])[1]; const m = { front: get("front"), back: get("back"), left: get("left"), right: get("right") }; return m.front && (m.back || m.left || m.right) ? m : null; };
   async function generateHunyuanMV(opts) {
+    if (!hfTool("hunyuan").allowed) throw new Error(HF_OFF);
     const token = String(opts.token || "").trim(); if (!/^hf_/.test(token)) throw new Error("Paste your Hugging Face token first (it starts with hf_).");
     const views = hyViews(opts.pics); if (!views) throw new Error("Hunyuan needs the front view and at least one more.");
     const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
     const say = opts.say || (() => {});
-    const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token, "x-hf-space": HY_SPACE, "x-hf-api": "legacy" } });
+    const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token, "x-hf-space": hfTool("hunyuan").space, "x-hf-api": "legacy" } });
     say("Uploading the views…");
     const up = {};
     for (const [v, p] of Object.entries(views)) {

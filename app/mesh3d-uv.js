@@ -348,6 +348,7 @@
 
   // ====================================================================== model operations (Node and browser)
   const OP_UNWRAP = "uv_unwrap", OP_PAINT = "uv_paint";
+  const BAKE = { fn: null }; // (lets the repair tools redraw the test picture after they replace the UV map)
   if (C && C.registerOp) {
     const SIZES = [256, 512, 1024, 2048], pickSize = (v) => SIZES.reduce((b, s) => (Math.abs(s - (v || 1024)) < Math.abs(b - (v || 1024)) ? s : b), 1024);
     const bake = (p, ps) => { // writes the picture into p.map (browser); in Node there is no canvas, so the model keeps the recipe (p.paint) only
@@ -355,6 +356,7 @@
       if (!hasCanvas()) { delete p.map; return; }
       const out = new Uint8ClampedArray(ps.size * ps.size * 4); composite(L, ps.base, ps.size, out); p.map = pixelsToUrl(out, ps.size);
     };
+    BAKE.fn = bake;
     const goodUv = (p) => p.uv && p.uv.length === (p.pos.length / 3) * 2;
     C.registerOp(OP_UNWRAP, { doc: "Automatic UV unwrap of the target part: cuts it into flat charts packed into one square picture (seams copy vertices). margin = space between charts as a fraction of the picture (default 0.02), size = texture pixels 256/512/1024/2048, test = true shows a checker test picture.", args: { margin: "number", size: "number", test: "boolean" } }, (m, op, t) => {
       for (const p of t.parts) {
@@ -397,7 +399,7 @@
   }
 
   // ====================================================================== browser: panel and painting
-  const exported = { unwrap, packRects, uvOfHit, baryOf, dabsInside, checkDabs, trisOverlap, anyOverlap, weldIds, stampDab, composite, rasterize, bakeTexture, newLayer, baseAt, hexToRgb, rgbHex, MAX_DABS };
+  const exported = { bakePart: (p, ps) => { if (BAKE.fn) BAKE.fn(p, ps); }, unwrap, packRects, uvOfHit, baryOf, dabsInside, checkDabs, trisOverlap, anyOverlap, weldIds, stampDab, composite, rasterize, bakeTexture, newLayer, baseAt, hexToRgb, rgbHex, MAX_DABS };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   root.SyokMesh3DUv = exported;
 

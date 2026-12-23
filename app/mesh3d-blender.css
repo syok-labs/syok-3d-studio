@@ -15,7 +15,7 @@
 .bl-logo b{font-weight:600;white-space:nowrap}
 .bl-menus{display:flex;align-items:stretch}
 #m3Pro.bl .m3p-menu{display:flex;align-items:stretch}
-#m3Pro.bl .m3p-mb{height:auto;padding:0 8px;border-radius:0;border:0;background:transparent;box-shadow:none;font-size:12px;font-weight:400;color:var(--bl-text)}
+#m3Pro.bl .m3p-mb{height:auto;padding:0 6px;border-radius:0;border:0;background:transparent;box-shadow:none;font-size:12px;font-weight:400;color:var(--bl-text)}
 #m3Pro.bl .m3p-mb:hover,#m3Pro.bl .m3p-mb:focus-visible,#m3Pro.bl .m3p-mb[aria-expanded="true"]{background:var(--bl-acc);color:var(--bl-white);box-shadow:none;border:0;outline:none}
 #m3Pro.bl .m3p-mb:focus-visible{outline:2px solid var(--bl-acc-2);outline-offset:-2px}
 #m3Pro.bl .m3p-dd{top:100%;margin-top:0;min-width:220px;padding:3px;border-radius:0 0 4px 4px;border:1px solid var(--bl-line);background:var(--bl-panel);box-shadow:0 6px 16px rgba(0,0,0,.5);z-index:60}
