@@ -165,6 +165,8 @@ let err2 = ""; try { C.applyOps({ parts: [C.newPart("Box", cube.pos, cube.idx)] 
 ok("rig_auto refuses a cube with the plain message", /This does not look like a standing character/.test(err2), err2);
 let err3 = ""; try { C.applyOps(m1, [{ op: "move", target: { part: "ArmL" }, x: 50 }, { op: "rig_pose", target: allT, preset: "A-pose" }]); } catch (e) { err3 = e.message; }
 ok("posing after the model was edited (moved) is refused, not corrupted", /Run Auto-rig again/.test(err3), err3);
+let err4 = ""; try { C.applyOps(m1, [{ op: "mesh_move", target: { part: "ArmL" }, verts: [5], d: [0, 40, 0] }, { op: "rig_pose", target: allT, preset: "A-pose" }]); } catch (e) { err4 = e.message; }
+{ const q = JSON.parse(JSON.stringify({ x: 1 })); void q; const pp = C.cloneModel ? C.cloneModel(m1).parts[0] : m1.parts[0]; const pos2 = new Float32Array(pp.pos); pos2[3] += 40; ok("a one-point edit after rigging is noticed (rig is out of date)", !R.rigFresh(Object.assign({}, pp, { pos: pos2 })) && R.rigFresh(pp)); }
 ok("validateOps checks pose input", C.validateOp({ op: "rig_pose", angles: { tail: [0, 0, 1] } }, null) !== null && C.validateOp({ op: "rig_pose", preset: "Dance" }, null) !== null && C.validateOp({ op: "rig_pose", angles: { elbow_L: [0, -90, 0] } }, null) === null && C.validateOp({ op: "rig_pose", preset: "walk" }, null) === null && C.validateOp({ op: "rig_pose" }, null) !== null);
 ok("rig ops are listed with their documentation", ["rig_auto", "rig_pose", "rig_clear"].every((k) => C.OPS[k] && C.OPS[k].doc.length > 40));
 // rigging again after a pose uses the rest shape

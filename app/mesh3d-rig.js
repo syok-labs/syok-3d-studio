@@ -327,7 +327,7 @@
   }
 
   // ------------------------------------------------------------------ rig bookkeeping used by the operations
-  function sig(pos) { const n = pos.length, step = Math.max(1, Math.floor(n / 97)); let h = 0; for (let i = 0; i < n; i += step) h = h * 1.0000003 + pos[i] * (1 + (i % 7) * 0.13); return n + ":" + h.toPrecision(14); }
+  function sig(pos) { const n = pos.length, u = new Uint32Array(pos.buffer, pos.byteOffset, n); let h = 2166136261; for (let i = 0; i < n; i++) h = Math.imul(h ^ u[i], 16777619); return n + ":" + (h >>> 0); } // every coordinate counts, so even a one-point edit makes the rig out of date
   function makeRig(sk, w, rest, lm) {
     return { version: 1, joints: sk.names.map((name, i) => ({ name, pos: sk.pos[i].slice(), end: sk.end[i].slice() })), parent: sk.parent.slice(), lengths: sk.lengths.slice(), weights: { idx: w.idx, w: w.w }, rest, sig: sig(rest), angles: {}, height: sk.height, info: { pose: lm.pose, guessed: lm.guessed.slice() } };
   }
