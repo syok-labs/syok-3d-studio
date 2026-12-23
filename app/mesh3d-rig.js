@@ -341,7 +341,27 @@
     return { landmarks: lm, skeleton: sk };
   }
 
-  const api = { JOINTS, PARENT, LABEL, PRESETS, presetAngles, findLandmarks, isHumanoid, buildSkeleton, skinWeights, pose, jointWorld, jointMatrices, poseQuality, autoRigParts, rigFresh, sig, rotMat };
+  /** Like autoRigParts, but the weights come from outside (the UniRig import): W = { idx: Uint8Array(4n), w: Float32Array(4n) } for all parts joined in order,
+   *  measured on the same rest points. The skeleton itself is still built from the shape, so the sliders and the pose maths are the usual ones. */
+  function rigFromWeights(parts, W, SK) {
+    const bases = parts.map((p) => (p.rig && p.rig.rest && p.rig.rest.length === p.pos.length && rigFresh(p) ? p.rig.rest : p.pos));
+    let total = 0; for (const b of bases) total += b.length / 3;
+    if (!W || !W.idx || !W.w || W.idx.length !== total * 4 || W.w.length !== total * 4) throw new Error("The weights do not match the number of points of the model.");
+    let lm, sk;
+    if (SK) { // the skeleton comes from outside (UniRig's own joints), so the shape need not show a neck or shoulders
+      const n = JOINTS.length; if (!SK.pos || !SK.end || SK.pos.length !== n || SK.end.length !== n) throw new Error("The skeleton does not have the " + n + " joints.");
+      let lo = Infinity, hi = -Infinity; for (const b of bases) for (let i = 1; i < b.length; i += 3) { if (b[i] < lo) lo = b[i]; if (b[i] > hi) hi = b[i]; }
+      const pos = SK.pos.map((p) => p.slice()), end = SK.end.map((p) => p.slice());
+      for (const a of pos.concat(end)) for (const v of a) if (!Number.isFinite(v)) throw new Error("The skeleton has a joint without a position.");
+      sk = { names: JOINTS.slice(), parent: PARENT.slice(), pos, end, lengths: pos.map((p, i) => Math.hypot(end[i][0] - p[0], end[i][1] - p[1], end[i][2] - p[2])), height: hi - lo };
+      lm = { pose: "skeleton from UniRig", guessed: [] };
+    } else { lm = findLandmarks(parts.map((p, i) => ({ pos: bases[i], idx: p.idx }))); sk = buildSkeleton(lm); }
+    let off = 0;
+    parts.forEach((p, i) => { const n = bases[i].length / 3, w = { idx: W.idx.slice(off * 4, (off + n) * 4), w: W.w.slice(off * 4, (off + n) * 4) }, rest = new Float32Array(bases[i]); off += n; p.pos = new Float32Array(rest); p.rig = makeRig(sk, w, rest, lm); });
+    return { landmarks: lm, skeleton: sk };
+  }
+
+  const api = { JOINTS, PARENT, LABEL, PRESETS, presetAngles, findLandmarks, isHumanoid, buildSkeleton, skinWeights, pose, jointWorld, jointMatrices, poseQuality, autoRigParts, rigFromWeights, rigFresh, sig, rotMat };
 
   // ------------------------------------------------------------------ the edit operations (also in Node, so the tests can replay them)
   const C = root.SyokMesh3DCore || (typeof require !== "undefined" ? (() => { try { return require("./mesh3d-core.js"); } catch (e) { return null; } })() : null);

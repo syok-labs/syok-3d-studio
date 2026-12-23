@@ -201,7 +201,6 @@
   if (Repair) {
     Repair.addFixer({ id: "xatlas-uv", label: "xatlas UV repack", fixes: [RULE_CODE], where: "browser", cost: "free", licence: "MIT (xatlas, xatlas-web 0.1.0)", sendsModelOut: false, measure, accept, prepare });
     // Planned fixers: listed so the person sees what is coming, never run by the loop until they are built and their licences are checked.
-    Repair.addFixer({ id: "unirig", label: "UniRig auto-rig (GPU Space)", fixes: ["no_skeleton"], where: "space", cost: "gpu", licence: "MIT (UniRig) — check the Space's own terms before use", ready: false, note: "Needs your Hugging Face token and a GPU Space; sends the model to that Space, so it will always ask first." });
     Repair.addFixer({ id: "hunyuan-paint", label: "Hunyuan3D-2.1 Paint (GPU)", fixes: ["texture_missing"], where: "gpu", cost: "gpu", licence: "Tencent Hunyuan community licence — read it (area limits apply) before use", ready: false, note: "Needs a large GPU (about 21 GB). Not available on free Spaces." });
     Repair.addFixer({ id: "autoremesher", label: "AutoRemesher (clean quad-style mesh)", fixes: ["mesh_messy"], where: "browser", cost: "free", licence: "MIT since 1.0.0 — a WebAssembly build is still needed", ready: false, note: "No browser build exists yet." });
   }

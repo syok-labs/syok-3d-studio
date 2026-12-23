@@ -19,7 +19,8 @@
   // The same rule the person's own Worker applies to X-HF-Space (src/customer-worker-entry.ts): name.hf.space only.
   const SPACE_RE = /^[a-z0-9-]+\.hf\.space$/;
   const DEFAULT_SPACES = { hunyuan: "tencent-hunyuan3d-2mv.hf.space", trellis: "trellis-community-trellis.hf.space" };
-  const TOOLS = Object.keys(DEFAULT_SPACES);
+  // UniRig has NO shared Space (a rig needs a GPU the person pays for), so it works only with the person's own Space.
+  const TOOLS = Object.keys(DEFAULT_SPACES).concat(["unirig"]);
   // Host rules were checked against the project code: Modal web endpoints end in .modal.run, RunPod serverless is api.runpod.ai/v2/<id>.
   // Beam's address format is not in the code, so Beam accepts any https address (a wrong one is caught by the Test button).
   const PROVIDERS = {
@@ -110,6 +111,7 @@
       hfTool(tool) {
         if (!TOOLS.includes(tool)) return { allowed: false, space: "", custom: "" };
         const c = load(), own = c.spaces[tool];
+        if (tool === "unirig") return { allowed: !!own, space: own, custom: own };
         return { allowed: c.freeSpaces || !!own, space: own || DEFAULT_SPACES[tool], custom: own };
       },
       /** The saved GPU/server token, for the code that calls that address (and the Test button). Never shown on screen. */
@@ -163,6 +165,7 @@
     const free = el("input", { id: "m3as-free", type: "checkbox" }); free.checked = cur.freeSpaces;
     const auto = el("input", { id: "m3as-auto", type: "checkbox" }); auto.checked = cur.autoRepair;
     const spH = el("input", { id: "m3as-sp-hunyuan", type: "text", placeholder: "name.hf.space (optional)", autocomplete: "off", spellcheck: "false", value: cur.spaces.hunyuan });
+    const spU = el("input", { id: "m3as-sp-unirig", type: "text", placeholder: "name.hf.space (optional)", autocomplete: "off", spellcheck: "false", value: cur.spaces.unirig });
     const spT = el("input", { id: "m3as-sp-trellis", type: "text", placeholder: "name.hf.space (optional)", autocomplete: "off", spellcheck: "false", value: cur.spaces.trellis });
     const prov = el("select", { id: "m3as-prov" }); Object.keys(PROVIDERS).forEach((k) => { const o = el("option", { value: k, text: PROVIDERS[k].label }); if (k === cur.gpu.provider) o.selected = true; prov.appendChild(o); });
     const url = el("input", { id: "m3as-url", type: "text", autocomplete: "off", spellcheck: "false", value: cur.gpu.url });
@@ -184,7 +187,7 @@
         el("h4", { text: "Free Hugging Face Spaces" }),
         el("label", { class: "row", for: "m3as-free" }, [free, el("span", { text: "Use the free community Spaces (Hunyuan3D multi-view and TRELLIS) for photos → 3D" })]),
         el("p", { class: "s", text: "They are shared, can be busy, and your pictures go to a server you do not control. Turn this off to stop that; photos → 3D then uses Tripo or Tencent if you connected them, otherwise only the carve on this device. Your own Space (below) still works when this is off. Spaces still need your Hugging Face token." }),
-        field("m3as-sp-hunyuan", "My own Space for Hunyuan3D multi-view", spH), field("m3as-sp-trellis", "My own Space for TRELLIS", spT),
+        field("m3as-sp-hunyuan", "My own Space for Hunyuan3D multi-view", spH), field("m3as-sp-trellis", "My own Space for TRELLIS", spT), field("m3as-sp-unirig", "My own Space for UniRig rigging (Tools → Rig with UniRig)", spU),
       ]),
       el("div", { class: "sec" }, [
         el("h4", { text: "Cloud GPU or my own server" }),
@@ -206,22 +209,22 @@
     const ov = el("div", { class: "m3as-ov", id: "m3as-ov" }, [dlg]); document.body.appendChild(ov);
 
     const say = (t, kind) => { status.textContent = t; status.className = kind === "err" ? "err" : kind === "ok" ? "ok" : "s"; if (api && api.setNote) api.setNote(t, kind || ""); };
-    const showErrors = (errs) => { ["space-hunyuan", "space-trellis", "url", "token", "ack"].forEach((k) => { const id = k === "space-hunyuan" ? "m3as-sp-hunyuan" : k === "space-trellis" ? "m3as-sp-trellis" : k === "url" ? "m3as-url" : k === "token" ? "m3as-tok" : "m3as-ack"; const e = document.getElementById(id + "-err"); if (e) e.textContent = (errs && errs[k]) || ""; }); };
+    const showErrors = (errs) => { ["space-hunyuan", "space-trellis", "space-unirig", "url", "token", "ack"].forEach((k) => { const id = k === "space-hunyuan" ? "m3as-sp-hunyuan" : k === "space-trellis" ? "m3as-sp-trellis" : k === "space-unirig" ? "m3as-sp-unirig" : k === "url" ? "m3as-url" : k === "token" ? "m3as-tok" : "m3as-ack"; const e = document.getElementById(id + "-err"); if (e) e.textContent = (errs && errs[k]) || ""; }); };
     function closeAll() { document.removeEventListener("keydown", onKey, true); ov.remove(); }
     function onKey(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); closeAll(); } }
     document.addEventListener("keydown", onKey, true);
     close.addEventListener("click", closeAll); ov.addEventListener("mousedown", (e) => { if (e.target === ov) closeAll(); });
     prov.addEventListener("change", hint); hint();
     ack.addEventListener("change", () => { apply.disabled = !ack.checked; });
-    const collect = () => ({ freeSpaces: free.checked, autoRepair: auto.checked, spaces: { hunyuan: spH.value, trellis: spT.value }, gpu: { provider: prov.value, url: url.value } });
+    const collect = () => ({ freeSpaces: free.checked, autoRepair: auto.checked, spaces: { hunyuan: spH.value, trellis: spT.value, unirig: spU.value }, gpu: { provider: prov.value, url: url.value } });
     apply.addEventListener("click", () => {
       showErrors({});
       const r = Store.apply(collect(), { ack: ack.checked, token: tok.value });
       if (!r.ok) { showErrors(r.errors); say(r.errors.save || "Not applied. Fix the red messages first.", "err"); return; }
       const s = r.settings; tok.value = ""; tok.placeholder = s.gpu.hasToken ? "Saved. Type a new one only to replace it." : "token (optional)"; ack.checked = false; apply.disabled = true;
-      say("Applied. Free Spaces are " + (s.freeSpaces ? "on" : "OFF") + "; auto-repair " + (s.autoRepair ? "on" : "OFF") + (s.spaces.hunyuan || s.spaces.trellis ? "; your own Space is used where you set one" : "") + (s.gpu.provider !== "none" ? "; " + PROVIDERS[s.gpu.provider].label + " address saved" + (s.gpu.hasToken ? " with a token" : "") : "") + ". Tick the box again for the next change.", "ok");
+      say("Applied. Free Spaces are " + (s.freeSpaces ? "on" : "OFF") + "; auto-repair " + (s.autoRepair ? "on" : "OFF") + (s.spaces.hunyuan || s.spaces.trellis || s.spaces.unirig ? "; your own Space is used where you set one" : "") + (s.gpu.provider !== "none" ? "; " + PROVIDERS[s.gpu.provider].label + " address saved" + (s.gpu.hasToken ? " with a token" : "") : "") + ". Tick the box again for the next change.", "ok");
     });
-    reset.addEventListener("click", () => { const s = Store.reset(); free.checked = s.freeSpaces; auto.checked = s.autoRepair; spH.value = spT.value = url.value = tok.value = ""; prov.value = "none"; tok.placeholder = "token (optional)"; hint(); showErrors({}); ack.checked = false; apply.disabled = true; say("Back to the safe defaults: free Spaces on, nothing custom, no token saved.", "ok"); });
+    reset.addEventListener("click", () => { const s = Store.reset(); free.checked = s.freeSpaces; auto.checked = s.autoRepair; spH.value = spT.value = spU.value = url.value = tok.value = ""; prov.value = "none"; tok.placeholder = "token (optional)"; hint(); showErrors({}); ack.checked = false; apply.disabled = true; say("Back to the safe defaults: free Spaces on, nothing custom, no token saved.", "ok"); });
     tokClear.addEventListener("click", () => { const g = Store.get().gpu; Store.apply({ freeSpaces: Store.get().freeSpaces, autoRepair: Store.get().autoRepair, spaces: Store.get().spaces, gpu: { provider: g.provider, url: g.url } }, { ack: true, clearToken: true }); tok.placeholder = "token (optional)"; say("The saved token was removed.", "ok"); });
     test.addEventListener("click", async () => { test.disabled = true; say("Testing…"); const r = await Store.test(); say(r.message, r.ok ? "ok" : "err"); test.disabled = prov.value === "none"; });
     free.focus();
