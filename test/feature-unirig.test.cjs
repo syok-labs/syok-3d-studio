@@ -131,8 +131,15 @@ const mk = () => C.makeHistory(model());
 {
   const M = (flipped, stretch, shrink) => ({ flipped, stretch, shrink }), strict = M(0.001, 1.5, 0.6);
   const mkq = (...bends) => ({ flipped: 0, stretch: 0, shrink: 9, bends });
-  const E = (name, m, base) => { const e = { name, part: "p", m, contact: false, ok: m.flipped < U.QUALITY.flipped && m.stretch < U.QUALITY.stretch && m.shrink > U.QUALITY.shrink }; if (!e.ok && base) { e.base = base; const bok = base.flipped < U.QUALITY.flipped && base.stretch < U.QUALITY.stretch && base.shrink > U.QUALITY.shrink; if (!bok) { e.contact = true; e.ok = m.flipped < U.RELATIVE.flippedCap && m.flipped <= base.flipped * U.RELATIVE.flipped && m.stretch <= base.stretch * U.RELATIVE.stretch && m.shrink >= base.shrink * U.RELATIVE.shrink; } } return e; };
-  void E; // the same decision is made inside U.quality; here the verdict text and the pass/fail logic are checked on made-up numbers
+  const J = U.judgeBend, badBase = M(0.019, 10, 0.06);
+  ok("judge: a bend inside the strict limits passes without any comparison", J(strict, null).ok && !J(strict, null).contact);
+  ok("judge: the built-in rig bends cleanly here, so UniRig must too (no relaxing)", !J(M(0.02, 3, 0.5), strict).ok && !J(M(0.02, 3, 0.5), strict).contact);
+  ok("judge: both fail, UniRig about as good (+14% flipped, x3 stretch) passes as a contact bend", J(M(0.0217, 30, 0.06), badBase).ok && J(M(0.0217, 30, 0.06), badBase).contact);
+  ok("judge: both fail, UniRig clearly more flipped (x2) fails", !J(M(0.04, 10, 0.06), badBase).ok);
+  ok("judge: both fail, UniRig much more stretched (x5) fails", !J(M(0.019, 50, 0.06), badBase).ok);
+  ok("judge: both fail, UniRig loses much more edge length (0.45 -> 0.20) fails", !J(M(0.019, 10, 0.2), M(0.019, 10, 0.45)).ok);
+  ok("judge: two collapsed edges (0.00 vs 0.04) are not compared as a ratio", J(M(0.0097, 28, 0), M(0.008, 265, 0.04)).ok);
+  ok("judge: more than 5% flipped fails even when the built-in rig is as bad", !J(M(0.06, 10, 0.06), M(0.07, 10, 0.06)).ok);
   const touching = { name: "left hip", part: "p", m: M(0.02, 30, 0.06), base: M(0.019, 10, 0.06), contact: true, ok: true };
   let v = U.accept(mkq({ name: "neck", part: "p", m: strict, contact: false, ok: true }, touching));
   ok("contact bend: UniRig no worse than the built-in rig passes, and the text says why", v.ok && /left hip/.test(v.reason) && /touch/.test(v.reason), v.reason);
