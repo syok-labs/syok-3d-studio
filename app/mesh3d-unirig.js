@@ -214,6 +214,12 @@
       for (let i = 0; i < n; i++) { const k = Math.round((P[i * 3] - mn[0]) / cell) + Math.round((P[i * 3 + 1] - mn[1]) / cell) * 131072 + Math.round((P[i * 3 + 2] - mn[2]) / cell) * 17179869184; let u = map.get(k); if (u === undefined) { u = U++; map.set(k, u); first.push(i); } uid[i] = u; }
       let W = new Float32Array(U * J), W2 = new Float32Array(U * J);
       for (let u = 0; u < U; u++) { const v = off + first[u]; for (let k = 0; k < 4; k++) W[u * J + idx[v * 4 + k]] += w[v * 4 + k]; }
+      // neighbours only: a point blends between its main joint, that joint's parent and its children (never e.g. an elbow with the hips)
+      for (let u = 0; u < U; u++) {
+        const o = u * J; let d = 0; for (let j = 1; j < J; j++) if (W[o + j] > W[o + d]) d = j;
+        let keep = 0; for (let j = 0; j < J; j++) { const ok = j === d || Rig.PARENT[d] === j || Rig.PARENT[j] === d; if (!ok) W[o + j] = 0; else keep += W[o + j]; }
+        if (keep > 0) for (let j = 0; j < J; j++) W[o + j] /= keep;
+      }
       // locality: a bone's weight only counts near that bone (UniRig's raw numbers sometimes put a hand bone on skin far from the hand). Same kernel as Auto-rig's own weights.
       const Dd = new Float32Array(U * J), rsum = new Float64Array(J), rcnt = new Float64Array(J);
       for (let u = 0; u < U; u++) {
