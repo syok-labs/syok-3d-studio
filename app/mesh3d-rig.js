@@ -341,7 +341,18 @@
     return { landmarks: lm, skeleton: sk };
   }
 
-  const api = { JOINTS, PARENT, LABEL, PRESETS, presetAngles, findLandmarks, isHumanoid, buildSkeleton, skinWeights, pose, jointWorld, jointMatrices, poseQuality, autoRigParts, rigFresh, sig, rotMat };
+  /** Like autoRigParts, but the weights come from outside (the UniRig import): W = { idx: Uint8Array(4n), w: Float32Array(4n) } for all parts joined in order,
+   *  measured on the same rest points. The skeleton itself is still built from the shape, so the sliders and the pose maths are the usual ones. */
+  function rigFromWeights(parts, W) {
+    const bases = parts.map((p) => (p.rig && p.rig.rest && p.rig.rest.length === p.pos.length && rigFresh(p) ? p.rig.rest : p.pos));
+    let total = 0; for (const b of bases) total += b.length / 3;
+    if (!W || !W.idx || !W.w || W.idx.length !== total * 4 || W.w.length !== total * 4) throw new Error("The weights do not match the number of points of the model.");
+    const lm = findLandmarks(parts.map((p, i) => ({ pos: bases[i], idx: p.idx }))), sk = buildSkeleton(lm); let off = 0;
+    parts.forEach((p, i) => { const n = bases[i].length / 3, w = { idx: W.idx.slice(off * 4, (off + n) * 4), w: W.w.slice(off * 4, (off + n) * 4) }, rest = new Float32Array(bases[i]); off += n; p.pos = new Float32Array(rest); p.rig = makeRig(sk, w, rest, lm); });
+    return { landmarks: lm, skeleton: sk };
+  }
+
+  const api = { JOINTS, PARENT, LABEL, PRESETS, presetAngles, findLandmarks, isHumanoid, buildSkeleton, skinWeights, pose, jointWorld, jointMatrices, poseQuality, autoRigParts, rigFromWeights, rigFresh, sig, rotMat };
 
   // ------------------------------------------------------------------ the edit operations (also in Node, so the tests can replay them)
   const C = root.SyokMesh3DCore || (typeof require !== "undefined" ? (() => { try { return require("./mesh3d-core.js"); } catch (e) { return null; } })() : null);

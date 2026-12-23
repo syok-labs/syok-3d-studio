@@ -102,8 +102,8 @@ const base = unwrapped(), part0 = base.parts[0];
 {
   const cat = R.catalog(); const x = cat.find((c) => c.id === "xatlas-uv");
   ok(x && x.ready && x.cost === "free" && x.where === "browser" && !x.sendsModelOut && /MIT/.test(x.licence), "registry: xatlas-uv is ready, free, local, MIT, sends nothing out");
-  ok(["unirig", "hunyuan-paint", "autoremesher"].every((id) => { const c = cat.find((q) => q.id === id); return c && !c.ready && c.licence; }), "registry: UniRig, Hunyuan Paint and AutoRemesher are listed as planned (not runnable) with their licence notes");
-  ok(cat.find((c) => c.id === "unirig").sendsModelOut === true && cat.find((c) => c.id === "hunyuan-paint").cost === "gpu", "registry: the GPU/Space tools are marked as sending the model out / costing GPU");
+  ok(["hunyuan-paint", "autoremesher"].every((id) => { const c = cat.find((q) => q.id === id); return c && !c.ready && c.licence; }), "registry: Hunyuan Paint and AutoRemesher are listed as planned (not runnable) with their licence notes");
+  ok(cat.find((c) => c.id === "hunyuan-paint").cost === "gpu" && cat.find((c) => c.id === "hunyuan-paint").sendsModelOut === true, "registry: the GPU tools are marked as sending the model out / costing GPU (UniRig is registered by mesh3d-unirig.js and tested in feature-unirig)");
   const notice = fs.readFileSync(path.join(root, "NOTICE-xatlas.md"), "utf8"), sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(path.join(root, "app", "vendor", "xatlas", f))).digest("hex");
   ok(notice.includes(sha("xatlas-web.js")) && notice.includes(sha("xatlas-web.wasm")), "vendor: the two engine files match the checksums in NOTICE-xatlas.md (unchanged copies)");
   ok(/MIT License/.test(fs.readFileSync(path.join(root, "app", "vendor", "xatlas", "LICENSE"), "utf8")), "vendor: the MIT licence text is kept next to the files");

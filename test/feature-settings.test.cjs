@@ -44,11 +44,11 @@ ok("validate: a bad Space, a bad address, a missing address and a bad token each
   assert.deepStrictEqual(Object.keys(bad.errors).sort(), ["space-hunyuan", "token", "url"]); assert.strictEqual(bad.ok, false);
   assert.ok(P.validate({ gpu: { provider: "modal", url: "" } }).errors.url); assert.strictEqual(P.validate({ gpu: { provider: "none", url: "garbage" } }).ok, true);
   const good = P.validate({ freeSpaces: false, spaces: { hunyuan: "A.hf.space", trellis: "" }, gpu: { provider: "other", url: "https://h.example.com:9000/" }, token: "tok_12345678" });
-  assert.strictEqual(good.ok, true); assert.deepStrictEqual(good.value, { freeSpaces: false, autoRepair: true, spaces: { hunyuan: "a.hf.space", trellis: "" }, gpu: { provider: "other", url: "https://h.example.com:9000" }, acceptedAt: "" });
+  assert.strictEqual(good.ok, true); assert.deepStrictEqual(good.value, { freeSpaces: false, autoRepair: true, spaces: { hunyuan: "a.hf.space", trellis: "", unirig: "" }, gpu: { provider: "other", url: "https://h.example.com:9000" }, acceptedAt: "" });
 });
 ok("defaults are safe: free Spaces on, no custom Space, no GPU address, no token; each tool uses the Space the app used before", () => {
   const S = P.create(fake()); const g = S.get();
-  assert.deepStrictEqual(g, { freeSpaces: true, autoRepair: true, spaces: { hunyuan: "", trellis: "" }, gpu: { provider: "none", url: "", hasToken: false }, acceptedAt: "" });
+  assert.deepStrictEqual(g, { freeSpaces: true, autoRepair: true, spaces: { hunyuan: "", trellis: "", unirig: "" }, gpu: { provider: "none", url: "", hasToken: false }, acceptedAt: "" });
   assert.deepStrictEqual(S.hfTool("hunyuan"), { allowed: true, space: "tencent-hunyuan3d-2mv.hf.space", custom: "" });
   assert.deepStrictEqual(S.hfTool("trellis"), { allowed: true, space: "trellis-community-trellis.hf.space", custom: "" });
   assert.strictEqual(S.hfTool("nonsense").allowed, false); assert.strictEqual(S.secret(), "");
