@@ -1,0 +1,25 @@
+diff --git a/thirdparty/isotropicremesher/isotropichalfedgemesh.cpp b/thirdparty/isotropicremesher/isotropichalfedgemesh.cpp
+index b5876ce..d30ad92 100644
+--- a/thirdparty/isotropicremesher/isotropichalfedgemesh.cpp
++++ b/thirdparty/isotropicremesher/isotropichalfedgemesh.cpp
+@@ -19,6 +19,7 @@
+  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  *  SOFTWARE.
+  */
++#include <iterator>
+ #include <unordered_map>
+ #include <algorithm>
+ #include "isotropichalfedgemesh.h"
+diff --git a/thirdparty/isotropicremesher/isotropichalfedgemesh.h b/thirdparty/isotropicremesher/isotropichalfedgemesh.h
+index 15c62fc..b0dabe9 100644
+--- a/thirdparty/isotropicremesher/isotropichalfedgemesh.h
++++ b/thirdparty/isotropicremesher/isotropichalfedgemesh.h
+@@ -105,7 +105,7 @@ private:
+     
+     static inline uint64_t makeHalfedgeKey(size_t first, size_t second)
+     {
+-        return (first << 32) | second;
++        return ((uint64_t)first << 32) | (uint64_t)second;
+     }
+     
+     static inline uint64_t swapHalfedgeKey(uint64_t key)
