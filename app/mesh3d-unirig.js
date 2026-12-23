@@ -198,6 +198,49 @@
     return { pos, end, height };
   }
 
+
+  /**
+   * UniRig's weights, once laid on our points, still have small jumps between neighbours (it skins its own copy of the shape). On a dense mesh a 45° bend turns
+   * every such jump into a torn triangle, so they get the same treatment as Auto-rig's own weights: points at the same place move together (welded), and the weights
+   * are averaged over the mesh neighbours for a few passes (blend about 2% of the height wide), then the 4 largest are kept.
+   */
+  function smoothFold(parts, idx, w, H) {
+    const J = Rig.JOINTS.length; let off = 0, passesUsed = 0;
+    for (const part of parts) {
+      const P = part.pos, n = P.length / 3, I = part.idx; let mn = [Infinity, Infinity, Infinity];
+      for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) if (P[i + a] < mn[a]) mn[a] = P[i + a];
+      const cell = H * 2e-5, uid = new Int32Array(n), map = new Map(), first = []; let U = 0;
+      for (let i = 0; i < n; i++) { const k = Math.round((P[i * 3] - mn[0]) / cell) + Math.round((P[i * 3 + 1] - mn[1]) / cell) * 131072 + Math.round((P[i * 3 + 2] - mn[2]) / cell) * 17179869184; let u = map.get(k); if (u === undefined) { u = U++; map.set(k, u); first.push(i); } uid[i] = u; }
+      let W = new Float32Array(U * J), W2 = new Float32Array(U * J);
+      for (let u = 0; u < U; u++) { const v = off + first[u]; for (let k = 0; k < 4; k++) W[u * J + idx[v * 4 + k]] += w[v * 4 + k]; }
+      const tris = I ? I.length / 3 : Math.floor(n / 3), T = (t, c) => uid[I ? I[t * 3 + c] : t * 3 + c], deg = new Int32Array(U + 1); let eSum = 0, eN = 0;
+      for (let t = 0; t < tris; t++) for (let c = 0; c < 3; c++) { const a = T(t, c), b = T(t, (c + 1) % 3); if (a !== b) { deg[a + 1]++; deg[b + 1]++; } }
+      for (let u = 0; u < U; u++) deg[u + 1] += deg[u];
+      const adj = new Int32Array(deg[U]), fill = deg.slice(0, U);
+      for (let t = 0; t < tris; t++) for (let c = 0; c < 3; c++) { const a = T(t, c), b = T(t, (c + 1) % 3); if (a !== b) { adj[fill[a]++] = b; adj[fill[b]++] = a; if (t % 7 === 0) { const f = first[a] * 3, g = first[b] * 3; eSum += Math.hypot(P[f] - P[g], P[f + 1] - P[g + 1], P[f + 2] - P[g + 2]); eN++; } } }
+      const passes = Math.max(2, Math.min(8, Math.round(0.02 * H / Math.max(eN ? eSum / eN : H / 50, 1e-9)))); passesUsed = Math.max(passesUsed, passes);
+      for (let pass = 0; pass < passes; pass++) {
+        for (let u = 0; u < U; u++) {
+          const a = deg[u], b = deg[u + 1], o = u * J; if (a === b) { for (let j = 0; j < J; j++) W2[o + j] = W[o + j]; continue; }
+          for (let j = 0; j < J; j++) W2[o + j] = 0;
+          for (let k = a; k < b; k++) { const q = adj[k] * J; for (let j = 0; j < J; j++) W2[o + j] += W[q + j]; }
+          const inv = 0.5 / (b - a); for (let j = 0; j < J; j++) W2[o + j] = 0.5 * W[o + j] + W2[o + j] * inv;
+        }
+        const t2 = W; W = W2; W2 = t2;
+      }
+      for (let i = 0; i < n; i++) {
+        const o = uid[i] * J, pick = [];
+        for (let k = 0; k < 4; k++) { let bj = -1, bw = 0; for (let j = 0; j < J; j++) if (W[o + j] > bw && !pick.includes(j)) { bw = W[o + j]; bj = j; } if (bj < 0) break; pick.push(bj); }
+        let sum = 0; for (const j of pick) sum += W[o + j]; const v = off + i;
+        for (let k = 0; k < 4; k++) { idx[v * 4 + k] = 0; w[v * 4 + k] = 0; }
+        if (!(sum > 0)) { idx[v * 4] = 0; w[v * 4] = 1; continue; }
+        pick.forEach((j, k) => { idx[v * 4 + k] = j; w[v * 4 + k] = W[o + j] / sum; });
+      }
+      off += n;
+    }
+    return passesUsed;
+  }
+
   // ------------------------------------------------------------------ 4. fold UniRig's bones into the 17 in-app joints
   const segDist = (p, a, b) => { const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2], l2 = abx * abx + aby * aby + abz * abz, t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / l2)) : 0; return Math.hypot(p[0] - a[0] - abx * t, p[1] - a[1] - aby * t, p[2] - a[2] - abz * t); };
   /**
@@ -223,8 +266,9 @@
       if (!(s > 0)) { noInfl++; idx[v * 4] = 0; w[v * 4] = 1; mass[0] += 1; continue; }
       top.forEach(([jj, x], k) => { idx[v * 4 + k] = jj; w[v * 4 + k] = x / s; mass[jj] += x / s; });
     }
+    const smoothPasses = smoothFold(parts, idx, w, H); for (let k = 0; k < mass.length; k++) mass[k] = 0; for (let v = 0; v < n; v++) for (let k = 0; k < 4; k++) mass[idx[v * 4 + k]] += w[v * 4 + k];
     const used = []; for (let k = 0; k < mass.length; k++) if (mass[k] > 0.001 * n) used.push(sk.names[k]);
-    return { idx, w, skel: derived ? { pos: derived.pos, end: derived.end } : null, stats: { skeletonFrom: derived ? "unirig" : "shape", vertices: n, bonesIn: rigged.joints.length, jointsUsed: used.length, used, meanGap: sumD / n / H, maxGap: maxD / H, farFraction: far / n, noInfluence: noInfl, scale: T.s, residual: T.residual } };
+    return { idx, w, skel: derived ? { pos: derived.pos, end: derived.end } : null, stats: { skeletonFrom: derived ? "unirig" : "shape", smoothPasses, vertices: n, bonesIn: rigged.joints.length, jointsUsed: used.length, used, meanGap: sumD / n / H, maxGap: maxD / H, farFraction: far / n, noInfluence: noInfl, scale: T.s, residual: T.residual } };
   }
 
   // ------------------------------------------------------------------ 5. the data-carrying operation
