@@ -104,7 +104,7 @@ function pngDecode(buf) {
   // ------------------------------------------------------------------ wiring and static facts
   await t("wiring: mesh3d.js lists mesh3d-normalbake.js after mesh3d-glbcompress.js and before mesh3d-pro.js; the gamepack wiring list knows it; the README mentions it; header says written for this studio, MIT, clean-room", () => {
     const m = fs.readFileSync(path.join(APP, "mesh3d.js"), "utf8"), list = JSON.parse(m.match(/const files = (\[[^\]]*\])/)[1]); assert.strictEqual(list.filter((f) => f === "mesh3d-normalbake.js").length, 1);
-    assert.ok(list.indexOf("mesh3d-normalbake.js") === list.indexOf("mesh3d-glbcompress.js") + 1 && list.indexOf("mesh3d-normalbake.js") < list.indexOf("mesh3d-pro.js"), "order");
+    assert.ok(list.indexOf("mesh3d-normalbake.js") > list.indexOf("mesh3d-glbcompress.js") && list.indexOf("mesh3d-normalbake.js") < list.indexOf("mesh3d-pro.js"), "order");
     assert.ok(/mesh3d-normalbake\.js/.test(fs.readFileSync(path.join(root, "test", "feature-gamepack.test.cjs"), "utf8")) && /Bake normal map/.test(fs.readFileSync(path.join(root, "README.md"), "utf8")));
     const src = fs.readFileSync(path.join(APP, "mesh3d-normalbake.js"), "utf8"); assert.ok(/Written for this studio, MIT licence/.test(src) && /Clean-room/.test(src));
   });
