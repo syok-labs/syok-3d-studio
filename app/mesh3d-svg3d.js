@@ -470,8 +470,9 @@
       const rr = makeRing(reg, rect), plate = triangulateRegion(reg, [rr, ...fr.map(reverseRing)]); fails += plate.fails; const slab = triangulateRegion(reg, [rr]);
       cap(slab.tris, 0, false); walls([rr], 0, 1); cap(plate.tris, 1, true); walls(fr, 1, 2); cap(foot.tris, 2, true);
     }
-    const P = Float32Array.from(pos), I = Uint32Array.from(idx), ms = meshStats(P, I);
+    const P = Float32Array.from(pos), I = Uint32Array.from(idx);
     if (I.length / 3 > LIMITS.MAX_TRIS) fail("The result would have " + fmt(I.length / 3) + " triangles; the limit is " + fmt(LIMITS.MAX_TRIS) + ". Use a larger tolerance or a simpler SVG.");
+    const ms = meshStats(P, I);
     // centre x on 0 (the lattice is centred already for one shape; make it exact)
     const shiftX = -((x0 + x1) / 2) * ig, shiftY = -y0 * ig; for (let i = 0; i < P.length; i += 3) { P[i] += shiftX; P[i + 1] += shiftY; }
     let area = 0; for (const r of all) area += area2(r); area = (area / 2) * ig * ig;
@@ -557,14 +558,16 @@
           if (closed) return;
           try {
             const r = svgTo3D(ta.value, { widthMm: fW.value, depthMm: fD.value, tolMm: fT.value, mirror: fM.checked, base: fB.checked, baseThicknessMm: fBT.value, baseMarginMm: fBM.value });
-            result = r; say(describe(r), !r.stats.watertight); draw(r); use.style.display = ""; go.textContent = "Update preview";
+            result = r; say(describe(r), !r.stats.watertight); draw(r); use.style.display = r.stats.watertight ? "" : "none"; go.textContent = "Update preview";
           } catch (err) { say("Could not make a 3D shape: " + err.message, true); }
         }, 20);
       });
       use.addEventListener("click", () => {
         if (!result) return;
         try {
-          const op = encodeResult(result, "SVG shape"); ctx.run([op], "Added an SVG shape (" + result.stats.widthMm.toFixed(1) + " × " + result.stats.heightMm.toFixed(1) + " × " + result.stats.depthMm.toFixed(1) + " mm, " + fmt(result.stats.triangles) + " triangles).");
+          const rs = result.stats, op = encodeResult(result, "SVG shape");
+          const ok = ctx.run([op], "Added an SVG shape (" + (rs.base ? rs.baseWidthMm : rs.widthMm).toFixed(1) + " × " + (rs.base ? rs.baseHeightMm : rs.heightMm).toFixed(1) + " × " + rs.depthMm.toFixed(1) + " mm" + (rs.base ? ", including the base plate" : "") + ", " + fmt(rs.triangles) + " triangles).");
+          if (!ok) { say("Nothing was added. The reason is shown in the message bar above; fix it and press the button again.", true); return; }
           use.style.display = "none"; result = null; say("Done. The shape was added as a new part. Use Undo (Ctrl+Z) to remove it.");
         } catch (err) { say("Could not add it: " + err.message, true); }
       });

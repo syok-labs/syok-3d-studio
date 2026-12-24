@@ -24,7 +24,7 @@
   "use strict";
   const C = root.SyokMesh3DCore || (typeof require !== "undefined" ? (function () { try { return require("./mesh3d-core.js"); } catch (e) { return null; } })() : null);
   const OP = "lithophane_apply";
-  const LIMITS = { MAX_PIXELS: 30e6, DETAIL_MIN: 100, DETAIL_MAX: 500, WIDTH_MIN: 10, WIDTH_MAX: 400, THIN_MIN: 0.2, THICK_MAX: 20, BORDER_MAX: 50, GAMMA_MIN: 0.3, GAMMA_MAX: 3, MAX_ASPECT: 10, MAX_ARC_DEG: 330, MAX_POINTS_IN_OP: 700000, MAX_TRIS_IN_OP: 1500000, FRAME_EXTRA_MM: 0.4 };
+  const LIMITS = { MAX_PIXELS: 30e6, MAX_FILE_BYTES: 100 * 1048576, DETAIL_MIN: 100, DETAIL_MAX: 500, WIDTH_MIN: 10, WIDTH_MAX: 400, THIN_MIN: 0.2, THICK_MAX: 20, BORDER_MAX: 50, GAMMA_MIN: 0.3, GAMMA_MAX: 3, MAX_ASPECT: 10, MAX_ARC_DEG: 330, MAX_POINTS_IN_OP: 700000, MAX_TRIS_IN_OP: 1500000, FRAME_EXTRA_MM: 0.4 };
   const DEFAULTS = { widthMm: 100, thinMm: 0.8, thickMm: 3.2, detail: 300, borderMm: 0, gamma: 1, invert: false, shape: "flat", radiusMm: 60 };
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
   const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -249,6 +249,8 @@
     async function decodeFile(file) {
       if (!file) throw new Error("No picture was chosen.");
       if (!/^image\//.test(file.type || "") && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || "")) throw new Error("That does not look like a picture. Use a PNG, JPEG, WebP, GIF or BMP file.");
+      if (file.size > LIMITS.MAX_FILE_BYTES) throw new Error("This file is " + (file.size / 1048576).toFixed(0) + " MB. Picture files over " + (LIMITS.MAX_FILE_BYTES / 1048576) + " MB are refused; save a smaller copy first.");
+      try { const head = new Uint8Array(await file.slice(0, 524288).arrayBuffer()), d = peekSize(head); if (d && d.w > 0 && d.h > 0) { const why0 = refuseImage(undefined, d.w, d.h); if (why0 && /megapixels/.test(why0)) throw new Error(why0); } } catch (e) { if (/megapixels/.test(e.message)) throw e; }
       let bmp; try { bmp = await createImageBitmap(file); } catch (e) { throw new Error("This picture could not be read. Try saving it again as PNG or JPEG."); }
       const w0 = bmp.width, h0 = bmp.height, why = refuseImage(undefined, w0, h0); if (why) { if (bmp.close) bmp.close(); throw new Error(why); }
       let w = w0, h = h0, src = bmp; const CAP = 3000;
@@ -285,7 +287,7 @@
       box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin:2px 0 6px;", "The height follows the picture. A frame is added around the picture and is " + LIMITS.FRAME_EXTRA_MM + " mm thicker than the thickest part."));
       const pv = el("canvas", "display:none;border:1px solid #2b2446;border-radius:6px;margin:6px 0;image-rendering:pixelated;max-width:150px;max-height:150px;"); pv.id = "lithoPreview"; box.appendChild(pv);
       const msg = el("div", "margin:6px 0;min-height:18px;white-space:pre-wrap;"); msg.id = "lithoMsg"; box.appendChild(msg);
-      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Limits: pictures are used on this computer only, nothing is uploaded. Very large pictures are downsized, and pictures over 30 megapixels are refused. A lithophane needs white light behind it and a light-coloured print material (white or cream)."));
+      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Limits: pictures are used on this computer only, nothing is uploaded. Very large pictures are downsized, and pictures over 30 megapixels are refused (checked before the picture is opened), and so are files over 100 MB. A lithophane needs white light behind it and a light-coloured print material (white or cream)."));
       const btns = el("div", "display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"), go = btn("Calculate", true), apply = btn("Use this result", true), close = btn("Close"); go.id = "lithoGo"; apply.id = "lithoApply"; close.id = "lithoClose"; apply.style.display = "none"; btns.append(close, apply, go); box.appendChild(btns);
       back.appendChild(box); document.body.appendChild(back);
       let img = null, result = null, closed = false, busy = false;
@@ -333,7 +335,8 @@
         try {
           const model = a.S.hist && a.S.hist.model, b = model && C.modelBox(model), W = result.stats.widthMm;
           const at = { x: b ? b.max[0] + W / 2 + 10 : 0, y: b ? b.min[1] : 0, z: b ? b.center[2] : 0 };
-          ctx.run([encodeOp(result, "Lithophane", at)], "Added a lithophane (" + result.stats.widthMm.toFixed(0) + " × " + result.stats.heightMm.toFixed(0) + " mm, " + fmt(result.stats.triangles) + " triangles).");
+          const ok = ctx.run([encodeOp(result, "Lithophane", at)], "Added a lithophane (" + result.stats.widthMm.toFixed(0) + " × " + result.stats.heightMm.toFixed(0) + " mm, " + fmt(result.stats.triangles) + " triangles).");
+          if (!ok) { err("Nothing was added. The reason is shown in the message bar above; fix it and press the button again."); return; }
           apply.style.display = "none"; result = null; info("Done. Use Undo (Ctrl+Z) to take it away again.");
         } catch (e) { err("Could not add it: " + e.message); }
       });
@@ -341,7 +344,31 @@
     window.SyokMesh3DExt.add({ id: "lithophane", menu: "Add", label: "🖼 Lithophane (photo to 3D print)…", run: openDialog });
   }
 
-  const api = { refuseImage, settingsProblem, withDefaults, gridSize, greyGrid, thicknessGrid, buildMeshFor, analyse, makeLithophane, applyData, encodeOp, LIMITS, DEFAULTS, OP };
+  /** Reads the width and height written in the first bytes of a PNG, JPEG, GIF, BMP or WebP file, WITHOUT decoding it (null if not found). */
+  function peekSize(b) {
+    const u = (i) => b[i], le16 = (i) => b[i] | (b[i + 1] << 8), be16 = (i) => (b[i] << 8) | b[i + 1], be32 = (i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0, le32 = (i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0, tag = (i, s) => { for (let k = 0; k < s.length; k++) if (b[i + k] !== s.charCodeAt(k)) return false; return true; };
+    if (b.length >= 24 && u(0) === 0x89 && tag(1, "PNG")) return { w: be32(16), h: be32(20) };
+    if (b.length >= 10 && (tag(0, "GIF87a") || tag(0, "GIF89a"))) return { w: le16(6), h: le16(8) };
+    if (b.length >= 26 && tag(0, "BM")) return { w: le32(18), h: Math.abs(le32(22) | 0) };
+    if (b.length >= 30 && tag(0, "RIFF") && tag(8, "WEBP")) {
+      if (tag(12, "VP8X")) return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
+      if (tag(12, "VP8L")) { const v = le32(21); return { w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 }; }
+      if (tag(12, "VP8 ")) return { w: le16(26) & 0x3fff, h: le16(28) & 0x3fff };
+      return null;
+    }
+    if (b.length >= 4 && u(0) === 0xff && u(1) === 0xd8) {
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (u(i) !== 0xff) { i++; continue; } const m = u(i + 1); if (m === 0xff) { i++; continue; }
+        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+        if ((m >= 0xc0 && m <= 0xcf) && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: be16(i + 7), h: be16(i + 5) };
+        i += 2 + be16(i + 2);
+      }
+    }
+    return null;
+  }
+
+  const api = { peekSize, refuseImage, settingsProblem, withDefaults, gridSize, greyGrid, thicknessGrid, buildMeshFor, analyse, makeLithophane, applyData, encodeOp, LIMITS, DEFAULTS, OP };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SyokMesh3DLithophane = Object.assign(root.SyokMesh3DLithophane || {}, api);
 })(typeof window !== "undefined" ? window : globalThis);

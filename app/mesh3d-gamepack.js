@@ -354,6 +354,7 @@
     const isPreview = (p) => p.name.endsWith(PREVIEW_SUFFIX);
     function openDialog(api, ctx) {
       const a = ctx.needModel(); if (!a) return; if (document.getElementById("m3gDlg")) return;
+      for (const nm of a.S.hist.model.parts.filter((p) => isPreview(p)).map((p) => p.name)) ctx.run([{ op: "delete_part", target: { part: nm } }], "Removed a left-over collision hull preview (the window that made it was closed or the page was reloaded)."); // a preview kept by an autosave is never a real part
       const model = () => a.S.hist.model, real = () => model().parts.filter((p) => !isPreview(p));
       const picked = a.S.selected ? model().parts.find((p) => p.name === a.S.selected) : null;
       if (picked && isPreview(picked)) { a.setNote("That is the hull preview, not a part of your model. Pick a real part, or tap an empty place to pick none (then every part is packed).", "err"); return; }
@@ -372,7 +373,7 @@
       const btns = el("div", "display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-top:8px;"), build = btn("Build the pack", true), zipBtn = btn("⬇ Download ZIP"), pv = btn("Show hull in 3D"), unpv = btn("Remove hull preview"), close = btn("Close");
       build.id = "m3gBuild"; zipBtn.id = "m3gZip"; pv.id = "m3gPreview"; unpv.id = "m3gUnpreview"; zipBtn.disabled = true; pv.disabled = true; unpv.style.display = "none"; zipBtn.style.opacity = pv.style.opacity = ".5"; btns.append(close, unpv, pv, zipBtn, build); box.appendChild(btns);
       back.appendChild(box); document.body.appendChild(back);
-      let busy = false, cancel = false, closed = false, pack = null, previewName = null;
+      let busy = false, cancel = false, closed = false, pack = null, previewName = null; const onHide = () => { try { removePreview(true); } catch (e) { /* page is going away */ } }; window.addEventListener("pagehide", onHide);
       const refreshTop = () => {
         const ps = partsNow(), why = refusal(ps); const tris = ps.reduce((s, p) => s + triIdx(p).length / 3, 0);
         cur.textContent = ps.length ? "Packing " + label() + ": " + fmt(tris) + " triangles." : "Nothing to pack."; limits.textContent = "";
@@ -384,7 +385,7 @@
         if (why) { msg.style.color = "#fca5a5"; msg.textContent = why; build.disabled = true; build.style.opacity = ".5"; }
       };
       const setBusy = (b) => { busy = b; build.textContent = b ? "Cancel" : "Build the pack"; close.disabled = b; bar.style.display = b ? "block" : "none"; };
-      const shut = () => { if (busy) { cancel = true; msg.textContent = "Cancelling…"; return; } removePreview(true); closed = true; document.removeEventListener("keydown", onKey, true); back.remove(); };
+      const shut = () => { if (busy) { cancel = true; msg.textContent = "Cancelling…"; return; } removePreview(true); closed = true; window.removeEventListener("pagehide", onHide); document.removeEventListener("keydown", onKey, true); back.remove(); };
       const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } };
       document.addEventListener("keydown", onKey, true); close.addEventListener("click", shut); back.addEventListener("mousedown", (e) => { if (e.target === back) shut(); });
       function show(p) {
@@ -417,7 +418,7 @@
       });
       pv.addEventListener("click", () => {
         if (!pack || !pack.collision || previewName) return; const nm = pack.name + PREVIEW_SUFFIX;
-        try { ctx.run([{ op: "gamepack_preview", name: nm, pos: b64(pack.collision.pos), idx: b64(pack.collision.idx) }], "Added the collision hull as a see-through preview. It is removed when you close the Game-ready pack window."); previewName = nm; pv.style.display = "none"; unpv.style.display = ""; msg.style.color = "#E5E1F5"; msg.textContent = "The collision hull is shown as a see-through part. It goes away when you close this window, or press “Remove hull preview”."; } catch (e) { msg.style.color = "#fca5a5"; msg.textContent = "Could not show the hull: " + e.message; }
+        try { if (!ctx.run([{ op: "gamepack_preview", name: nm, pos: b64(pack.collision.pos), idx: b64(pack.collision.idx) }], "Added the collision hull as a see-through preview. It is removed when you close the Game-ready pack window.")) { msg.style.color = "#fca5a5"; msg.textContent = "The hull was not shown. The reason is in the message bar above."; return; } previewName = nm; pv.style.display = "none"; unpv.style.display = ""; msg.style.color = "#E5E1F5"; msg.textContent = "The collision hull is shown as a see-through part. It goes away when you close this window, or press “Remove hull preview”."; } catch (e) { msg.style.color = "#fca5a5"; msg.textContent = "Could not show the hull: " + e.message; }
       });
       unpv.addEventListener("click", () => { removePreview(false); msg.style.color = "#E5E1F5"; msg.textContent = "Hull preview removed."; });
       refreshTop();
