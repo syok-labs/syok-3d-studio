@@ -12,9 +12,9 @@ let n = 0; const failed = [];
 const t = async (name, fn) => { try { await fn(); n++; console.log(" ✓", name); } catch (e) { console.error(" ✗", name); if (!process.env.M3_ALL) throw e; console.error("   ", e && e.message ? e.message.split("\n")[0] : e); failed.push(name); } };
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, (msg || "") + " " + a + " vs " + b + " (±" + tol + ")");
 
-// the exporter exactly as it was at the base commit (4bb52c6), loaded from git, for the byte-for-byte comparison
+// the exporter exactly as it was at the base commit (4bb52c6), kept as a frozen copy in test/fixtures (CI has no git history), for the byte-for-byte comparison
 function oldPro() {
-  const src = cp.execFileSync("git", ["show", "4bb52c6:app/mesh3d-pro-core.js"], { cwd: root, maxBuffer: 1 << 28 }).toString();
+  const src = fs.readFileSync(path.join(root, "test", "fixtures", "pro-core-base-4bb52c6.js"), "utf8");
   const file = path.join(APP, "__old_pro_core.js"), m = new Module(file, null); m.filename = file; m.paths = Module._nodeModulePaths(APP); m._compile(src, file); return m.exports;
 }
 const HOSTILE = '<img src=x onerror=alert(1)>', QUOTES = 'He said "hi" & \'bye\' </script><script>alert(2)</script>';
