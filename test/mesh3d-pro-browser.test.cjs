@@ -916,8 +916,10 @@ const sx_html = (() => {
     (sh.hdr = sh.hdr || []).push((r.headers()["x-hf-space"] || "default") + "|" + (r.headers()["x-hf-api"] || "-"));
     if (rest === "upload") { sh.hf.push("upload"); return json(["/tmp/up" + sh.hf.length + ".png"]); }
     let m;
-    if ((m = rest.match(/^call\/(\w+)$/))) { sh.hf.push(m[1] + " " + (r.postData() || "").length); if (m[1] === "generate_and_extract_glb") sh.hfGen = JSON.parse(r.postData()); if (m[1] === "preprocess_images") sh.hfPre = JSON.parse(r.postData()); if (m[1] === "shape_generation") sh.hyGen = JSON.parse(r.postData()); return json({ event_id: "ev_" + m[1] }); }
+    if ((m = rest.match(/^call\/(\w+)$/))) { sh.hf.push(m[1] + " " + (r.postData() || "").length); (sh.bodies = sh.bodies || []).push([m[1], JSON.parse(r.postData() || "{}")]); sh.withSession = sh.withSession || new Set(); if ("session_hash" in JSON.parse(r.postData() || "{}")) sh.withSession.add("ev_" + m[1]); if (m[1] === "generate_and_extract_glb") sh.hfGen = JSON.parse(r.postData()); if (m[1] === "preprocess_images") sh.hfPre = JSON.parse(r.postData()); if (m[1] === "shape_generation") sh.hyGen = JSON.parse(r.postData()); return json({ event_id: "ev_" + m[1] }); }
     if ((m = rest.match(/^call\/(\w+)\/ev_/))) {
+      // like the real TRELLIS Space (Gradio 5.34): a call that carried a session_hash gets its result stream refused (checked live, 24 Dec)
+      if (sh.withSession && sh.withSession.has("ev_" + m[1])) return route.fulfill({ status: 200, contentType: "text/event-stream", body: "event: error\ndata: \"404: Session not found.\"\n\n" });
       if (m[1] === "shape_generation" && sh.hyFail) return route.fulfill({ status: 200, contentType: "text/event-stream", body: "event: error\ndata: null\n\n" });
       const out = { start_session: () => [], preprocess_images: () => [sh.hfPre.data[0].map((x) => ({ image: { path: "/p.png" } }))], preprocess_image: () => [{ path: "/p.png" }], generate_and_extract_glb: () => [null, null, { path: "/g.glb" }], shape_generation: () => [{ value: "/tmp/gradio/ab12/white_mesh.glb", __type__: "update" }, "", {}, 1234] }[m[1]](); return route.fulfill({ status: 200, contentType: "text/event-stream", body: "event: complete\ndata: " + JSON.stringify(out) + "\n\n" });
     }
@@ -984,9 +986,10 @@ const sx_html = (() => {
   });
 
   await check("Hunyuan3D multi-view cannot finish (free GPU quota) → the same token tries TRELLIS with all six pieces; both fail → the carved shape stays and the note says so", async () => {
-    const b64 = await sheetB64(); sh.hf.length = 0; sh.hdr = []; sh.hfGen = null; sh.hyFail = true;
+    const b64 = await sheetB64(); sh.hf.length = 0; sh.hdr = []; sh.hfGen = null; sh.hyFail = true; sh.bodies = []; sh.withSession = new Set();
     await dropFresh(b64); await waitName("AI from photos"); assert.strictEqual(sh.hf.filter((x) => x === "upload").length, 10, "4 for Hunyuan + 6 for TRELLIS: " + sh.hf.join(",")); assert.strictEqual(sh.hfGen.data[0], null, "multi-image path"); assert.strictEqual(sh.hfGen.data[1].length, 6);
     assert.ok(/^✓ TRELLIS model ready and loaded/.test((await sState()).note), (await sState()).note); sh.hyFail = false;
+    { const tr = sh.bodies.filter(([f]) => f !== "shape_generation"); assert.deepStrictEqual(tr.map(([f]) => f), ["start_session", "preprocess_images", "generate_and_extract_glb"], "the TRELLIS calls: " + tr.map(([f]) => f)); assert.ok(tr.every(([, b]) => Object.keys(b).join() === "data"), "TRELLIS call bodies hold only {data} (a session_hash makes the Space answer 404: Session not found): " + JSON.stringify(tr.map(([f, b]) => [f, Object.keys(b)]))); }
     await ctx.route("**/worker/v1/mesh/hf/upload", (r) => r.fulfill({ status: 500, contentType: "application/json", body: "{}" })); await dropFresh(b64); await page.waitForFunction(() => /could not finish/.test(document.getElementById("m3Msg").textContent), null, { timeout: 180000 }); const e = await sState(); assert.strictEqual(e.name, "from sheet"); assert.ok(/Hunyuan and TRELLIS could not finish \(Upload to Hugging Face failed \(500\)\. Check the token\.\) — the carved shape stays\./.test(e.note), e.note);
     await ctx.unroute("**/worker/v1/mesh/hf/upload");
   });

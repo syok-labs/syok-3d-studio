@@ -780,12 +780,12 @@ ${aiCheckHtml(ai)}</div>`;
     const side = $("m3Side"); const say = (m) => { S.genMsg = m; if (auto) opts.say(m); else renderPhotos(side); }; S.hfBusy = true; say("Uploading photos…");
     const base = App.workerUrl && App.workerUrl(); if (!base) throw new Error("Your personal Worker is not ready yet — sign out and in once, then try again.");
     const hf = async (path, init = {}) => fetch(base + "/v1/mesh/hf/" + path, { ...init, headers: { ...(App.authHeader ? await App.authHeader() : {}), ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), "x-hf-token": token, ...(hfTool("trellis").custom ? { "x-hf-space": hfTool("trellis").custom } : {}) } });
-    const session = Math.random().toString(36).slice(2, 13);
     const entries = auto ? opts.pics : allPics();
     const files = [];
     for (const [v, p] of entries) { const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("files", blob, v + ".png"); const r = await hf("upload", { method: "POST", body: fd }); const j = await r.json(); if (!r.ok || !Array.isArray(j)) throw new Error("Upload to Hugging Face failed (" + r.status + "). Check the token."); files.push({ path: j[0], orig_name: v + ".png", mime_type: "image/png", size: blob.size, meta: { _type: "gradio.FileData" } }); }
     const call = async (fn, data) => {
-      const r = await hf("call/" + fn, { method: "POST", body: JSON.stringify({ data, session_hash: session }) }); const j = await r.json().catch(() => ({}));
+      // Do NOT send a session_hash: on the TRELLIS Space (Gradio 5) that makes the result stream answer "404: Session not found" (proved live 24 Dec, same cause as Hunyuan).
+      const r = await hf("call/" + fn, { method: "POST", body: JSON.stringify({ data }) }); const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.event_id) throw new Error(`Hugging Face refused ${fn} (${r.status}): ${j.detail || j.message || "try again in a minute"}`);
       const s = await hf(`call/${fn}/${j.event_id}`); const txt = await s.text();
       const lines = txt.split("\n"); let ev = "", out = null;

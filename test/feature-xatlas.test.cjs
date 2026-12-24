@@ -145,6 +145,52 @@ async function browser() {
     const failRun = await page.evaluate(async () => { try { await window.SyokMesh3DXatlas.runXatlas(new Float32Array(3 * 70000), null); return "no error"; } catch (e) { return e.message; } });
     ok(/more than 65535/.test(failRun), "browser: a part with too many points is refused before xatlas starts");
     const afterFail = await page.evaluate(async () => { const p = window.SyokMesh3D.api().S.hist.model.parts[0], r = await window.SyokMesh3DXatlas.runXatlas(p.pos, p.idx); return r.orig.length > 0; }); ok(afterFail, "browser: xatlas still works after a refused run");
+    // ---- the Web Worker: same results as the main thread, the page stays responsive, and there is a working fallback
+    const same = (a, b) => a.newIdx.length === b.newIdx.length && a.orig.length === b.orig.length && a.uv.length === b.uv.length && a.newIdx.every((v, i) => v === b.newIdx[i]) && a.orig.every((v, i) => v === b.orig[i]) && a.uv.every((v, i) => v === b.uv[i]);
+    const ident = await page.evaluate(async () => {
+      const X = window.SyokMesh3DXatlas, p = window.SyokMesh3D.api().S.hist.model.parts[0]; X.resetWorker();
+      const before = Float32Array.from(p.pos), viaWorker = await X.runXatlas(p.pos, p.idx), how = X.workerInfo().last, local = await X.runXatlasLocal(p.pos, p.idx);
+      const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+      return { how, hasWorker: X.workerInfo().hasWorker, newIdx: eq(viaWorker.newIdx, local.newIdx), orig: eq(viaWorker.orig, local.orig), uv: eq(viaWorker.uv, local.uv), n: viaWorker.uv.length, callerKept: eq(before, p.pos) };
+    });
+    ok(ident.how === "worker" && ident.hasWorker, "worker: a normal run is done by the Web Worker (not the page's own thread)");
+    ok(ident.newIdx && ident.orig && ident.uv && ident.n > 0, `worker: the triangle list, the point map and all ${ident.n / 2} UV pairs are identical to a main-thread run on the same mesh (exact, number by number)`);
+    ok(ident.callerKept, "worker: the caller's own point list is left untouched (copied to the worker, not moved)");
+    const twiceW = await page.evaluate(async () => { const X = window.SyokMesh3DXatlas, p = window.SyokMesh3D.api().S.hist.model.parts[0], [a, b] = await Promise.all([X.runXatlas(p.pos, p.idx), X.runXatlas(p.pos, p.idx)]); return a.uv.length === b.uv.length && a.uv.every((v, i) => v === b.uv[i]) && a.orig.every((v, i) => v === b.orig[i]); });
+    ok(twiceW, "worker: two runs started at the same moment are answered one after the other and give the same answer");
+    const wFail = await page.evaluate(async () => { const X = window.SyokMesh3DXatlas; const r = {}; try { await X.runXatlas(new Float32Array(3 * 70000), null); } catch (e) { r.big = e.message; } try { await X.runXatlas(Float32Array.from([0, 0, NaN, 1, 0, 0, 0, 1, 0]), Uint32Array.from([0, 1, 2])); } catch (e) { r.nan = e.message; } r.how = X.workerInfo(); r.again = (await X.runXatlas(window.SyokMesh3D.api().S.hist.model.parts[0].pos, window.SyokMesh3D.api().S.hist.model.parts[0].idx)).orig.length > 0; return r; });
+    ok(/more than 65535/.test(wFail.big) && /invalid point/.test(wFail.nan) && wFail.again && !wFail.how.broken, "worker: refused input gives the same plain messages and does NOT switch the worker off; it still works afterwards");
+    // a real xatlas refusal inside the worker is an error, not a silent switch to the main thread
+    const refused = await page.evaluate(async () => { const X = window.SyokMesh3DXatlas; try { await X.runXatlas(Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), Uint32Array.from([0, 1, 7])); return { err: "none" }; } catch (e) { return { err: e.message, info: X.workerInfo() }; } });
+    ok(refused.err !== "none" && !refused.info.broken && refused.info.last === "worker", "worker: a mesh xatlas itself refuses is reported as an error (" + refused.err + "), without falling back");
+    // responsive? A big part (about 60,000 points). A timer ticks every 10 ms while xatlas runs; the longest gap between ticks (counting the wait for the last one) is the freeze.
+    const stall = async (mode) => page.evaluate(async (mode) => {
+      const X = window.SyokMesh3DXatlas, g = window.SyokMesh3DCore.sphereGeom(50, 100), pos = Float32Array.from(g.pos), idx = Uint32Array.from(g.idx);
+      X.resetWorker(); if (mode === "worker") await X.runXatlas(pos.slice(0, 9), Uint32Array.from([0, 1, 2])).catch(() => {}); // warm up: the worker and the engine are loaded before the timing
+      else await X.runXatlasLocal(pos.slice(0, 9), Uint32Array.from([0, 1, 2])).catch(() => {});
+      let last = performance.now(), maxGap = 0, ticks = 0; const t = setInterval(() => { const now = performance.now(); maxGap = Math.max(maxGap, now - last); last = now; ticks++; }, 10);
+      const t0 = performance.now(), r = mode === "worker" ? await X.runXatlas(pos, idx) : await X.runXatlasLocal(pos, idx); const ms = performance.now() - t0; clearInterval(t); maxGap = Math.max(maxGap, performance.now() - last); // a frozen page cannot tick, so the last gap is counted when it wakes up
+      return { mode, verts: pos.length / 3, ms: Math.round(ms), maxGap: Math.round(maxGap), ticks, how: X.workerInfo().last, out: r.uv.length / 2 };
+    }, mode);
+    const sw = await stall("worker"), sm = await stall("main");
+    console.log("  responsiveness:", JSON.stringify(sw), JSON.stringify(sm));
+    ok(sw.verts > 10000 && sw.how === "worker" && sw.out > 0, `worker: the big test part (${sw.verts} points) was repacked by the worker in ${sw.ms} ms`);
+    ok(sw.maxGap < 250 && sw.ticks > sw.ms / 40, `worker: the page stayed responsive while it worked (longest pause ${sw.maxGap} ms, ${sw.ticks} timer ticks in ${sw.ms} ms)`);
+    ok(sm.maxGap > sw.maxGap * 3 && sm.maxGap > 400, `worker: the check is sensitive — the same job on the main thread froze the page for ${sm.maxGap} ms (worker: ${sw.maxGap} ms)`);
+    // fallback 1: no Worker support at all
+    const fb1 = await page.evaluate(async () => {
+      const X = window.SyokMesh3DXatlas, p = window.SyokMesh3D.api().S.hist.model.parts[0], keep = window.Worker; X.resetWorker(); window.Worker = undefined;
+      try { const r = await X.runXatlas(p.pos, p.idx), loc = await X.runXatlasLocal(p.pos, p.idx); return { how: X.workerInfo().last, same: r.uv.every((v, i) => v === loc.uv[i]) && r.orig.every((v, i) => v === loc.orig[i]) && r.newIdx.every((v, i) => v === loc.newIdx[i]), n: r.uv.length }; } finally { window.Worker = keep; X.resetWorker(); }
+    });
+    ok(fb1.how === "main" && fb1.same && fb1.n > 0, "fallback: with no Worker support the run happens on the main thread and gives the same numbers");
+    // fallback 2: the worker file cannot be loaded
+    const fb2 = await page.evaluate(async () => {
+      const X = window.SyokMesh3DXatlas, p = window.SyokMesh3D.api().S.hist.model.parts[0], keep = X.config.workerUrl; X.resetWorker(); X.config.workerUrl = "/app/does-not-exist-worker.js";
+      try { const r = await X.runXatlas(p.pos, p.idx), loc = await X.runXatlasLocal(p.pos, p.idx); const info = X.workerInfo(); const r2 = await X.runXatlas(p.pos, p.idx); return { how: info.last, broken: info.broken, same: r.uv.every((v, i) => v === loc.uv[i]) && r.orig.every((v, i) => v === loc.orig[i]), second: X.workerInfo().last, n: r2.uv.length }; } finally { X.config.workerUrl = keep; X.resetWorker(); }
+    });
+    ok(fb2.how === "main" && fb2.broken && fb2.same && fb2.second === "main" && fb2.n > 0, "fallback: a worker file that cannot be loaded → the run still finishes on the main thread, with the same numbers, and the worker is not tried again");
+    const recov = await page.evaluate(async () => { const X = window.SyokMesh3DXatlas, p = window.SyokMesh3D.api().S.hist.model.parts[0]; X.resetWorker(); await X.runXatlas(p.pos, p.idx); return X.workerInfo().last; });
+    ok(recov === "worker", "worker: after the problem is gone the worker is used again");
     // the loop, for real
     const lap = await page.evaluate(async () => {
       const a = window.SyokMesh3D.api(), h = a.S.hist, ctx = { run: (ops, say) => { try { h.apply(window.SyokMesh3DCore.stampNew(ops)); } catch (e) { return false; } a.afterEdit(""); return true; } }, ops0 = h.ops.length, t0 = performance.now();

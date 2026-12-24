@@ -163,11 +163,17 @@
     })().catch((e) => { loading = null; throw e; });
     return loading;
   }
-  /** Run xatlas on one part. Returns { newIdx, orig, uv }. Always cleans up its atlas (a left-over atlas corrupts the next run). */
-  async function runXatlas(pos, idx) {
+  /** The same checks, in the same words, whichever way xatlas is run (they happen before anything is started). */
+  function checkInput(pos) {
     const nv = pos.length / 3;
     if (nv > MAX_VERTS) throw new Error("This part has more than " + MAX_VERTS + " points.");
     for (let i = 0; i < pos.length; i++) if (!Number.isFinite(pos[i])) throw new Error("The part has an invalid point.");
+  }
+  /** Run xatlas on one part, on THIS thread. Returns { newIdx, orig, uv }. Always cleans up its atlas (a left-over atlas corrupts the next run).
+   *  This exact function also runs inside the Web Worker (mesh3d-xatlas-worker.js loads this file), so both ways give identical numbers. */
+  async function runXatlasLocal(pos, idx) {
+    const nv = pos.length / 3;
+    checkInput(pos);
     const M = await loadXatlas();
     // NEVER call destroyAtlas() when no atlas is open: it crashes the whole browser tab (found by test), so an "open" flag guards every call.
     if (M.__atlasOpen) { try { M.destroyAtlas(); } catch (e) { /* ignore */ } M.__atlasOpen = false; }
@@ -187,11 +193,58 @@
     } finally { if (M.__atlasOpen) { try { M.destroyAtlas(); } catch (e) { /* ignore */ } M.__atlasOpen = false; } }
   }
 
+  // ---------------------------------------------------------------- the Web Worker (keeps the page responsive on big parts)
+  // The first call starts ONE worker (app/mesh3d-xatlas-worker.js, which loads this same file); requests are answered one at a time.
+  // If a worker cannot be used (no Worker support, the file cannot be loaded, the engine cannot start inside it) the run silently happens on the
+  // main thread instead, with the same code and the same result — the page then freezes while it works, exactly as before. A real xatlas error
+  // (a refused mesh, bad input) is reported as an error and does NOT trigger the fallback.
+  const config = { workerUrl: "/app/mesh3d-xatlas-worker.js" };
+  const state = { worker: null, broken: false, seq: 0, pending: new Map(), last: null };
+  function dropWorker(why) {
+    state.broken = true; state.why = why;
+    const w = state.worker; state.worker = null; try { if (w) w.terminate(); } catch (e) { /* ignore */ }
+    const p = [...state.pending.values()]; state.pending.clear(); for (const q of p) q.fallback(why);
+  }
+  /** For tests and recovery: stop the worker and forget that it ever failed, so the next run tries it again. */
+  function resetWorker() { const w = state.worker; state.worker = null; state.broken = false; state.why = null; state.last = null; state.pending.clear(); try { if (w) w.terminate(); } catch (e) { /* ignore */ } }
+  function getWorker() {
+    if (state.worker) return state.worker;
+    if (state.broken || typeof Worker === "undefined") return null;
+    try {
+      const w = new Worker(config.workerUrl);
+      w.onmessage = (e) => {
+        const m = e.data || {}, q = state.pending.get(m.id); if (!q) return; state.pending.delete(m.id);
+        if (m.ok) q.resolve({ newIdx: m.newIdx, orig: m.orig, uv: m.uv });
+        else if (m.startFail) { q.fallback(m.error); state.broken = true; }
+        else q.reject(new Error(m.error || "xatlas failed."));
+      };
+      w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); dropWorker((e && e.message) || "the worker could not start"); };
+      state.worker = w; return w;
+    } catch (e) { state.broken = true; state.why = e.message; return null; }
+  }
+  /** Run xatlas on one part. Uses the Web Worker when it can (the page stays responsive), else this thread. opts.noWorker forces this thread. */
+  async function runXatlas(pos, idx, opts) {
+    checkInput(pos);
+    const w = opts && opts.noWorker ? null : getWorker();
+    if (!w) { state.last = "main"; return runXatlasLocal(pos, idx); }
+    const id = ++state.seq;
+    try {
+      const r = await new Promise((resolve, reject) => {
+        state.pending.set(id, { resolve, reject, fallback: (why) => reject(Object.assign(new Error(why || "worker unavailable"), { fallback: true })) });
+        w.postMessage({ id, pos, idx }); // copied, not moved: the caller keeps its arrays
+      });
+      state.last = "worker"; return r;
+    } catch (e) {
+      if (!e.fallback) throw e;
+      state.last = "main"; return runXatlasLocal(pos, idx);
+    }
+  }
+
   async function prepare(api, finding) {
     const p = api.S.hist.model.parts.find((x) => x.name === finding.part);
     if (!eligible(p)) return { reason: "This part is not one the repair may change (no own unwrap, or it has paint)." };
     if (vcount(p) > MAX_VERTS) return { reason: "Too many points for xatlas; reduce the part first." };
-    api.setNote("Repacking “" + p.name + "” with xatlas on this computer… (a big part can take half a minute)", "");
+    api.setNote("Repacking “" + p.name + "” with xatlas on this computer… (a big part can take half a minute; you can keep working)", "");
     await new Promise((r) => setTimeout(r, 40)); // let the note appear before the page is busy
     const idx = p.idx || Uint32Array.from({ length: vcount(p) }, (_, i) => i);
     const res = await runXatlas(p.pos, idx), enc = encode(res);
@@ -205,7 +258,7 @@
     Repair.addFixer({ id: "autoremesher", label: "AutoRemesher (clean quad-style mesh)", fixes: ["mesh_messy"], where: "browser", cost: "free", licence: "MIT since 1.0.0 — a WebAssembly build is still needed", ready: false, note: "No browser build exists yet." });
   }
 
-  const exported = { OP, LIMITS, RULE_CODE, encode, uvStats, applyData, accept, measure, eligible, runXatlas, toB64, fromB64 };
+  const exported = { OP, LIMITS, RULE_CODE, encode, uvStats, applyData, accept, measure, eligible, runXatlas, runXatlasLocal, loadXatlas, resetWorker, toB64, fromB64, config, workerInfo: () => ({ last: state.last, broken: state.broken, why: state.why || null, hasWorker: !!state.worker }) };
   if (typeof module !== "undefined" && module.exports) module.exports = exported;
   root.SyokMesh3DXatlas = exported;
 
