@@ -53,6 +53,17 @@ function png(w, h, px) {
 
 (async () => {
   // ------------------------------------------------------------------ wiring and static facts
+  await t("peekSize reads width and height from the first bytes of PNG, GIF, BMP, WebP (3 kinds) and JPEG files without decoding, and returns null for anything else", () => {
+    const png = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0); png.writeUInt32BE(13, 8); png.write("IHDR", 12, "ascii"); png.writeUInt32BE(1234, 16); png.writeUInt32BE(567, 20); assert.deepStrictEqual(L.peekSize(png), { w: 1234, h: 567 });
+    const gif = Buffer.alloc(13); gif.write("GIF89a", 0, "ascii"); gif.writeUInt16LE(320, 6); gif.writeUInt16LE(200, 8); assert.deepStrictEqual(L.peekSize(gif), { w: 320, h: 200 });
+    const bmp = Buffer.alloc(30); bmp.write("BM", 0, "ascii"); bmp.writeUInt32LE(640, 18); bmp.writeInt32LE(-480, 22); assert.deepStrictEqual(L.peekSize(bmp), { w: 640, h: 480 });
+    const web = (kind) => { const b = Buffer.alloc(40); b.write("RIFF", 0, "ascii"); b.write("WEBP", 8, "ascii"); b.write(kind, 12, "ascii"); return b; };
+    const x = web("VP8X"); x.writeUIntLE(1999, 24, 3); x.writeUIntLE(999, 27, 3); assert.deepStrictEqual(L.peekSize(x), { w: 2000, h: 1000 });
+    const l = web("VP8L"); l.writeUInt32LE((799) | (599 << 14), 21); assert.deepStrictEqual(L.peekSize(l), { w: 800, h: 600 });
+    const y = web("VP8 "); y.writeUInt16LE(1024, 26); y.writeUInt16LE(768, 28); assert.deepStrictEqual(L.peekSize(y), { w: 1024, h: 768 });
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08, 1, 2, 3, 4, 5, 6]), Buffer.from([0xff, 0xc0, 0x00, 0x11, 8, 0x0b, 0xb8, 0x07, 0xd0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])]); assert.deepStrictEqual(L.peekSize(jpg), { w: 2000, h: 3000 });
+    assert.strictEqual(L.peekSize(Buffer.from("hello world, not a picture at all")), null); assert.strictEqual(L.peekSize(Buffer.alloc(0)), null);
+  });
   await t("wiring: mesh3d.js lists mesh3d-lithophane.js after mesh3d-core's extension loader (mesh3d-ext.js) and before mesh3d-pro.js; header says written for this studio, MIT; the op is registered and marked INTERNAL", () => {
     const m = fs.readFileSync(path.join(APP, "mesh3d.js"), "utf8"), a = m.indexOf('"mesh3d-ext.js"'), b = m.indexOf('"mesh3d-lithophane.js"'), c = m.indexOf('"mesh3d-pro.js"'); assert.ok(a > 0 && b > a && c > b, [a, b, c].join(","));
     const src = fs.readFileSync(path.join(APP, "mesh3d-lithophane.js"), "utf8"); assert.ok(/Written for this studio, MIT licence/.test(src) && /Clean-room/.test(src));
@@ -267,6 +278,8 @@ function png(w, h, px) {
       await page.setInputFiles("#lithoFile", { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") }); assert.ok(await waitMsg(/does not look like a picture/, 5000), await msgText()); assert.strictEqual(await page.evaluate(() => document.getElementById("lithoApply").style.display), "none"); assert.ok(/No picture yet/.test(await page.evaluate(() => document.getElementById("lithoPicInfo").textContent)));
       await page.setInputFiles("#lithoFile", { name: "thin.png", mimeType: "image/png", buffer: png(1, 40, pic(1, 40, () => 100)) }); assert.ok(await waitMsg(/at least 2 × 2 pixels/, 5000), "one-pixel-wide picture: " + (await msgText()));
       await page.setInputFiles("#lithoFile", { name: "long.png", mimeType: "image/png", buffer: png(300, 20, pic(300, 20, () => 100)) }); assert.ok(await waitMsg(/too long and thin/, 5000), await msgText());
+      { const hdr = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(hdr, 0); hdr.writeUInt32BE(13, 8); hdr.write("IHDR", 12, "ascii"); hdr.writeUInt32BE(8000, 16); hdr.writeUInt32BE(8000, 20); hdr[24] = 8; hdr[25] = 2;
+        await page.setInputFiles("#lithoFile", { name: "huge.png", mimeType: "image/png", buffer: hdr }); assert.ok(await waitMsg(/64\.0 megapixels\. Pictures over 30 megapixels are refused/, 5000), "a picture whose header says 8000 × 8000 is refused from its header, before it is decoded: " + (await msgText())); }
       await page.keyboard.press("Escape"); await W(100); assert.ok(!(await page.$("#lithoDlg")), "Esc closes");
     });
     await t("browser: no page errors, no console errors", async () => { assert.deepStrictEqual(errors, []); });

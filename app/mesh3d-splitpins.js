@@ -338,8 +338,9 @@
       apply.addEventListener("click", () => {
         if (!result || busy) return; part = partNow(); if (!part) { msg.textContent = "That part is gone."; return; }
         try {
-          const op = Object.assign({ op: OP, target: ctx.tgt() }, encodeResult(part, result, halfNames(name, a.S.hist.model)));
-          ctx.run([op], "Split " + name + " into two halves with " + result.stats.placedPegs + " peg" + (result.stats.placedPegs === 1 ? "" : "s") + " (" + op.nameA + ", " + op.nameB + ").");
+          const op = Object.assign({ op: OP, target: { part: name } }, encodeResult(part, result, halfNames(name, a.S.hist.model)));
+          const ok = ctx.run([op], "Split " + name + " into two halves with " + result.stats.placedPegs + " peg" + (result.stats.placedPegs === 1 ? "" : "s") + " (" + op.nameA + ", " + op.nameB + ").");
+          if (!ok) { msg.style.color = "#fca5a5"; msg.textContent = "Nothing was changed. The reason is shown in the message bar above; fix it and press Apply again."; return; }
           result = null; apply.style.display = "none"; msg.style.color = "#E5E1F5"; msg.textContent = "Done. Use Undo (Ctrl+Z) to get the whole part back.";
         } catch (err) { msg.style.color = "#fca5a5"; msg.textContent = "Could not apply: " + err.message; }
       });
