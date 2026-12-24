@@ -14,6 +14,7 @@ Open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it, and download it again. Everyt
 - `app/gnm/`: our own copy of Google's GNM Head (a JavaScript port, its data files and the Apache-2.0 licence); see `NOTICE-gnm.md`. `tools/` holds the two one-off Python tools that made the data files.
 - `app/vendor/xatlas/`: the xatlas UV-packing engine (xatlas-web 0.1.0, MIT, unchanged; see `NOTICE-xatlas.md`). Used by the repair registry (`app/mesh3d-repair.js`, `app/mesh3d-xatlas.js`). It runs in a Web Worker (`app/mesh3d-xatlas-worker.js`) so the page stays responsive; if no worker can be used it runs on the main thread.
 - `app/vendor/autoremesher/`: the AutoRemesher quad-remeshing engine (version 1.2.0, MIT, compiled to WebAssembly; see `NOTICE-autoremesher.md`). `app/mesh3d-autoremesh.js` is the **Tools ▸ Clean quad remesh** feature; `tools/autoremesher/` is the build recipe.
+- `app/mesh3d-splitpins.js`: the **Tools ▸ Split for printing** feature (written for this studio, MIT): cuts a part in two with a flat plane using the Manifold engine, adds round pegs on one half and matching holes on the other, and lays the halves out cut-face up for printing.
 - `app/vendor/manifold/`: the Manifold cutting engine (manifold-3d 3.5.5, Apache-2.0, unchanged; see `NOTICE-manifold.md` and its own `LICENSE`).
 - `test/`: the tests for the above.
 - `.github/workflows/tests.yml`: runs every test on each pull request and each change to `main`.
