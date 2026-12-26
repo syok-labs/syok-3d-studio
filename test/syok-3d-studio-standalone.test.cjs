@@ -19,7 +19,7 @@ window.SyokStudioBridge = { signedIn: () => !!window.__signedIn, signInUrl: () =
 // a stand-in for /syok-header.js: it keeps what the page handed to mount(), and what the page asked of the header afterwards
 const STUB = `window.SyokHeader = { mount(o) { window.__mount = o; window.__refresh = 0; const b = document.createElement("header"); b.id = "syh"; b.style.cssText = "position:fixed;left:0;right:0;top:0;height:52px;z-index:900"; document.body.insertBefore(b, document.body.firstChild); document.documentElement.classList.add("syh-on");
   return { refresh() { window.__refresh++; }, menu(btn, items) { window.__menu = items; }, popup(k) { window.__popup = k; }, signOut(to) { window.__signout = to; } }; } };`;
-const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web", "syok-header.js"), "/home/claude/syok-ai-web/syok-header.js"].find((f) => f && fs.existsSync(f));
+const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web", "syok-header.js")].find((f) => f && fs.existsSync(f));
 
 (async () => {
   let missingBridge = false;
