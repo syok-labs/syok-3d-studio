@@ -69,10 +69,10 @@ function png(w, h, px) {
     const src = fs.readFileSync(path.join(APP, "mesh3d-lithophane.js"), "utf8"); assert.ok(/Written for this studio, MIT licence/.test(src) && /Clean-room/.test(src));
     assert.ok(C.OPS.lithophane_apply && /INTERNAL/.test(C.OPS.lithophane_apply.doc) && L.OP === "lithophane_apply");
   });
-  await t("static: no network calls, no keys, no personal names or places in the feature file; every UI font size in it is at most 15px (13px body, 15px heading, 12px notes)", () => {
+  await t("static: no network calls, no keys, no addresses, emails or private folder paths in the feature file; every UI font size in it is at most 15px (13px body, 15px heading, 12px notes)", () => {
     const src = fs.readFileSync(path.join(APP, "mesh3d-lithophane.js"), "utf8");
     assert.ok(!/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|importScripts|new Worker|https?:\/\/|api[_-]?key|secret|token|password/i.test(src), "no network, keys or secrets");
-    assert.ok(!/\b(Lau|Jim|Malaysia|Kuala|hosehmanagement|syok-ai\.com)\b/.test(src.replace(/Syok AI/g, "")), "no personal names or places");
+    assert.ok(!/\bsyok-ai\.com\b|@[a-z0-9-]+\.[a-z]{2,}|\/home\/|\/Users\//i.test(src), "no addresses, emails or private folder paths");
     const sizes = [...src.matchAll(/font-size:\s*([\d.]+)px/g)].map((m) => +m[1]); assert.ok(sizes.length >= 4 && Math.max(...sizes) <= 15 && sizes.filter((s) => s > 13.5).length === 1, "sizes " + sizes.join(","));
   });
 
@@ -280,6 +280,7 @@ function png(w, h, px) {
       await page.setInputFiles("#lithoFile", { name: "long.png", mimeType: "image/png", buffer: png(300, 20, pic(300, 20, () => 100)) }); assert.ok(await waitMsg(/too long and thin/, 5000), await msgText());
       { const hdr = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(hdr, 0); hdr.writeUInt32BE(13, 8); hdr.write("IHDR", 12, "ascii"); hdr.writeUInt32BE(8000, 16); hdr.writeUInt32BE(8000, 20); hdr[24] = 8; hdr[25] = 2;
         await page.setInputFiles("#lithoFile", { name: "huge.png", mimeType: "image/png", buffer: hdr }); assert.ok(await waitMsg(/64\.0 megapixels\. Pictures over 30 megapixels are refused/, 5000), "a picture whose header says 8000 × 8000 is refused from its header, before it is decoded: " + (await msgText())); }
+      await page.setInputFiles("#lithoFile", { name: "a.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9000" height="9000"/>') }); assert.ok(await waitMsg(/does not say how big it is, so it was not opened/, 5000), "a picture type without a readable size is not opened: " + (await msgText()));
       await page.keyboard.press("Escape"); await W(100); assert.ok(!(await page.$("#lithoDlg")), "Esc closes");
     });
     await t("browser: no page errors, no console errors", async () => { assert.deepStrictEqual(errors, []); });

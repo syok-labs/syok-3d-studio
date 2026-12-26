@@ -32,6 +32,12 @@
   // ---------------------------------------------------------------- small pure helpers
   const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
   /** SHA-256 of a Uint8Array as lower-case hex (pure code: works without a secure page, and the same in Node). */
+  /** The fewest bytes a file of this model can have, from its counts (STL: exact; text formats: the shortest line there is per point and triangle; GLB: its triangle list). */
+  function leastBytes(format, model) {
+    let t = 0, v = 0; for (const p of model.parts) { t += p.idx ? p.idx.length / 3 : p.pos.length / 9; v += p.pos.length / 3; }
+    const per = { stl: [50, 0, 84], obj: [8, 8, 0], ply: [8, 12, 0], "3mf": [33, 26, 0], glb: [6, 0, 0] }[format] || [0, 0, 0];
+    return per[0] * t + per[1] * v + per[2];
+  }
   function sha256(bytes) {
     const n = bytes.length, total = (((n + 9 + 63) >> 6) << 6), buf = new Uint8Array(total); buf.set(bytes); buf[n] = 0x80;
     const dv = new DataView(buf.buffer); dv.setUint32(total - 8, Math.floor((n * 8) / 4294967296), false); dv.setUint32(total - 4, (n * 8) >>> 0, false);
@@ -188,8 +194,9 @@
       scene: async () => {
         if (!host.hasModel()) return { hasModel: false, parts: [] };
         const m = host.model(), box = C.modelBox(m), h = host.history();
-        const parts = m.parts.map((p) => { const tris = p.idx ? p.idx.length / 3 : p.pos.length / 9, big = tris > lim.maxTris, s = big ? null : host.partStats(p), b = C.partBox(p); return { name: p.name, triangles: tris, vertices: p.pos.length / 3, size_mm: b ? b.size.map(r2) : null, color: hex(p.color), closed: s ? s.closed : null, volume_mm3: s ? r2(s.volume_mm3) : null }; });
-        return { hasModel: true, parts, totalTriangles: parts.reduce((n, p) => n + p.triangles, 0), size_mm: box ? box.size.map(r2) : null, undoSteps: h.groups, redoSteps: h.redo, selected: host.selected() };
+        let left = lim.maxTris, skipped = 0; // the triangle limit is for the whole answer, not for each part
+        const parts = m.parts.map((p) => { const tris = p.idx ? p.idx.length / 3 : p.pos.length / 9, big = tris > left; if (big) skipped++; else left -= tris; const s = big ? null : host.partStats(p), b = C.partBox(p); return { name: p.name, triangles: tris, vertices: p.pos.length / 3, size_mm: b ? b.size.map(r2) : null, color: hex(p.color), closed: s ? s.closed : null, volume_mm3: s ? r2(s.volume_mm3) : null }; });
+        return { hasModel: true, parts, totalTriangles: parts.reduce((n, p) => n + p.triangles, 0), size_mm: box ? box.size.map(r2) : null, undoSteps: h.groups, redoSteps: h.redo, selected: host.selected(), note: skipped ? `Volume and closed-solid check were skipped for ${skipped} part${skipped === 1 ? "" : "s"}: one answer measures at most ${lim.maxTris} triangles. Use measure_part for a single part.` : undefined };
       },
       measure: async (a) => {
         if (!host.hasModel()) return noModel("measure_part");
@@ -209,8 +216,12 @@
       },
       export: async (a) => {
         if (!host.hasModel()) return noModel("export_model");
-        const bytes = toBytes(await host.exportBytes(a.format, host.model())), digest = sha256(bytes), size = bytes.length, b64len = Math.ceil(size / 3) * 4;
-        if (b64len > lim.maxB64) return fail("export_model", "too_big", `The ${a.format} file is ${size} bytes (${b64len} as base64), over the ${lim.maxB64} limit for one answer. Nothing was sent. Reduce the model first (op_* tools or Tools ▸ Reduce triangles) or export from the studio's File menu.`, { bytes: size, sha256: digest });
+        const b64 = (n) => Math.ceil(n / 3) * 4, tip = "Nothing was sent. Reduce the model first (op_* tools or Tools ▸ Reduce triangles) or export from the studio's File menu.";
+        const least = leastBytes(a.format, host.model()); // known from the counts alone, so a file that cannot fit is never built
+        if (b64(least) > lim.maxB64) return fail("export_model", "too_big", `The ${a.format} file would be at least ${least} bytes (${b64(least)} as base64), over the ${lim.maxB64} limit for one answer. It was not made. ${tip}`, { bytesAtLeast: least });
+        const bytes = toBytes(await host.exportBytes(a.format, host.model())), size = bytes.length;
+        if (b64(size) > lim.maxB64) return fail("export_model", "too_big", `The ${a.format} file is ${size} bytes (${b64(size)} as base64), over the ${lim.maxB64} limit for one answer. ${tip}`, { bytes: size });
+        const digest = sha256(bytes);
         return { format: a.format, filename: "model." + a.format, mime: MIME[a.format], bytes: size, sha256: digest, base64: toBase64(bytes), note: "Nothing was downloaded or saved by the studio. You decide what to do with these bytes." };
       },
     };
@@ -280,7 +291,7 @@
     return [BEGIN, "", "| Tool | Risk | What it does | Arguments (* = required) |", "| --- | --- | --- | --- |", ...rows, "", `${tools.length} tools: ${tools.filter((t) => t.risk === "read").length} read, ${tools.filter((t) => t.risk === "change").length} change, ${tools.filter((t) => t.risk === "export").length} export.`, "", END].join("\n");
   }
 
-  const api = { createAgent, opTools, handTools, check, plainJson, sha256, toBase64, docMarkdown, DEFAULTS, HALVES, FORMATS, TARGET, BEGIN, END };
+  const api = { createAgent, opTools, handTools, check, plainJson, sha256, leastBytes, toBase64, docMarkdown, DEFAULTS, HALVES, FORMATS, TARGET, BEGIN, END };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 
   // ---------------------------------------------------------------- the browser part: the real studio, the panel, WebMCP
@@ -322,7 +333,7 @@
       return {
         name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: t.risk === "read", destructiveHint: t.risk === "change" },
         execute: async (args) => {
-          if (t.risk !== "read" && !allowChange) { const r = { ok: false, tool: t.name, code: "not_allowed", error: "The user has not allowed AI helpers to change the model (Tools ▸ AI helper tools)." }; return { content: [{ type: "text", text: JSON.stringify(r) }], isError: true }; }
+          if (t.risk !== "read" && !allowChange) { const r = { ok: false, tool: t.name, code: "not_allowed", error: "The user has not allowed AI helpers to change or export the model (Tools ▸ AI helper tools)." }; return { content: [{ type: "text", text: JSON.stringify(r) }], isError: true }; }
           const r = await agent.call(t.name, args); return { content: [{ type: "text", text: JSON.stringify(r) }], isError: !r.ok };
         },
       };
@@ -348,7 +359,7 @@
       if (!allowChange) { if (b) b.remove(); return; }
       if (b) return;
       b = el("div", css + "position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:10001;background:#7a2e0e;border:1px solid #f59e0b;border-top:0;border-radius:0 0 8px 8px;padding:4px 12px;display:flex;gap:10px;align-items:center;"); b.id = "agentBanner"; b.setAttribute("role", "status");
-      b.appendChild(el("span", "font:inherit;", "⚠ AI helpers may change this model. Ctrl+Z undoes each change."));
+      b.appendChild(el("span", "font:inherit;", "⚠ AI helpers may change or export this model. Ctrl+Z undoes each change."));
       const off = el("button", "font:inherit;padding:1px 8px;border-radius:6px;border:1px solid #f59e0b;background:#14101F;color:#fff;cursor:pointer;", "Turn off"); off.type = "button"; off.id = "agentBannerOff";
       off.addEventListener("click", () => setAllow(false)); b.appendChild(off); document.body.appendChild(b);
     }
@@ -359,8 +370,8 @@
       const back = el("div", "position:fixed;inset:0;z-index:10000;background:rgba(7,5,14,.72);display:flex;align-items:center;justify-content:center;"); back.id = "agentDlg";
       const box = el("div", css + "background:#07050E;border:1px solid #2b2446;border-radius:12px;padding:14px 16px;width:min(560px,96vw);max-height:92vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.6);"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "AI helper tools");
       box.appendChild(el("div", "font-size:15px;font-weight:600;margin-bottom:3px;", "🤖 AI helper tools (agents)"));
-      box.appendChild(el("div", "color:#a79fc7;margin-bottom:8px;", "Lets an AI helper that runs in this browser (through WebMCP) look at your model and, only if you allow it, change it. Every change is one undo step. Nothing is downloaded, uploaded or paid for, and your keys and settings are never shared."));
-      const row = el("label", css + "display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-weight:600;"); const cb = el("input", "font:inherit;margin:2px 0 0;"); cb.type = "checkbox"; cb.id = "agentAllow"; row.appendChild(cb); row.appendChild(el("span", "font:inherit;", "Allow AI helpers to change the model")); box.appendChild(row);
+      box.appendChild(el("div", "color:#a79fc7;margin-bottom:8px;", "Lets an AI helper that runs in this browser (through WebMCP) look at your model (names, sizes, print check) and, only if you allow it, change it or take a copy of the whole file. Every change is one undo step. Nothing is downloaded, uploaded or paid for, and your keys and settings are never shared."));
+      const row = el("label", css + "display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-weight:600;"); const cb = el("input", "font:inherit;margin:2px 0 0;"); cb.type = "checkbox"; cb.id = "agentAllow"; row.appendChild(cb); row.appendChild(el("span", "font:inherit;", "Allow AI helpers to change or export the model")); box.appendChild(row);
       box.appendChild(el("div", "color:#a79fc7;margin:-4px 0 8px 24px;", "Off by default and forgotten when you reload the page. While it is on, a banner stays at the top of the screen."));
       const status = el("div", "margin:6px 0;padding:8px 10px;border:1px solid #2b2446;border-radius:8px;background:#0E0A1C;"); status.id = "agentStatus"; status.setAttribute("aria-live", "polite"); box.appendChild(status);
       const list = el("details", "margin:6px 0;"); list.appendChild(el("summary", "cursor:pointer;font-weight:600;", "The tools")); const listBody = el("div", "color:#c9c2e3;margin-top:4px;font:inherit;"); listBody.id = "agentList"; list.appendChild(listBody); box.appendChild(list);

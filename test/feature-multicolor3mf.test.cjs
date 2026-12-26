@@ -73,6 +73,12 @@ function openEdgesOfObject(o) {
   for (const tr of o.tris) { const p = tr.map((i) => vid(o.verts[i])); for (let j = 0; j < 3; j++) { const a = p[j], b = p[(j + 1) % 3], k = Math.min(a, b) + ":" + Math.max(a, b), e = m.get(k) || [0, 0]; e[a < b ? 0 : 1]++; m.set(k, e); } }
   let open = 0; for (const e of m.values()) if (!(e[0] === 1 && e[1] === 1)) open++; return open;
 }
+// the same by point NUMBER only (what a slicer that does not join points sees): nothing is joined by position here
+function openEdgesByNumber(o) {
+  const m = new Map(); for (const p of o.tris) for (let j = 0; j < 3; j++) { const a = p[j], b = p[(j + 1) % 3], k = Math.min(a, b) + ":" + Math.max(a, b), e = m.get(k) || [0, 0]; e[a < b ? 0 : 1]++; m.set(k, e); }
+  let open = 0; for (const e of m.values()) if (!(e[0] === 1 && e[1] === 1)) open++; return open;
+}
+const unshared = (p) => { const pos = new Float32Array(p.idx.length * 3); p.idx.forEach((v, i) => { for (let q = 0; q < 3; q++) pos[i * 3 + q] = p.pos[v * 3 + q]; }); return C.newPart(p.name, pos, null, p.color); };
 // colour-boundary edges between objects (edges whose triangles are not all in one object), measured from the written file only
 function boundaryOfFile(mf) {
   const m = new Map(), id = new Map(), vid = (v) => { const k = v.join(","); if (!id.has(k)) id.set(k, id.size); return id.get(k); };
@@ -127,7 +133,7 @@ const dE = (c1, c2) => labDist(M.srgbToLab(...c1), M.srgbToLab(...c2));
     near(P.counts.share.reduce((s, v) => s + v, 0), 100, 1e-9); const out = M.build3MF(m, P.surf, R), mf = read3mf(out.bytes); checkFile(m, mf, 3);
     mf.objects.forEach((o, i) => { assert.strictEqual(o.tris.length, 12); assert.strictEqual(mf.mats[i].displaycolor, hexTo(R.colours[i]) + "FF"); assert.strictEqual(o.attrs.name, out.objects[i].name); });
     // closed boxes: every colour object is closed, checked by own counting, and the module agrees
-    mf.objects.forEach((o, i) => { assert.strictEqual(openEdgesOfObject(o), 0); assert.strictEqual(out.objects[i].closed, true); assert.strictEqual(out.objects[i].openEdges, 0); }); assert.strictEqual(out.warnings.length, 0, out.warnings.join());
+    mf.objects.forEach((o, i) => { assert.strictEqual(openEdgesOfObject(o), 0); assert.strictEqual(openEdgesByNumber(o), 0); assert.strictEqual(out.objects[i].closed, true); assert.strictEqual(out.objects[i].openEdges, 0); }); assert.strictEqual(out.warnings.length, 0, out.warnings.join());
   });
   await t("N=2 on three colours: two objects, shares add to 100 %, no triangle lost or doubled; N=8 on three colours: only 3 are made and it says so (never an empty object)", () => {
     const m = cube3(); const P2 = M.plan(m, 2), o2 = M.build3MF(m, P2.surf, P2.res), f2 = read3mf(o2.bytes); checkFile(m, f2, 2); near(P2.counts.share.reduce((s, v) => s + v, 0), 100, 1e-9);
@@ -146,7 +152,7 @@ const dE = (c1, c2) => labDist(M.srgbToLab(...c1), M.srgbToLab(...c2));
     const pl = plate(36, 36), mm = { parts: [pl] }, ras = { plate: stripes(72, 72, 0.08, 11) }, P = M.plan(mm, 3, { rasters: ras }); assert.ok(P.surf.notes.some((s) => /Picture textures were read for “plate”/.test(s)));
     for (const c of [RED, GREEN, BLUE]) assert.ok(P.res.colours.some((col) => dE(col, c) < 3), "colour " + hexTo(c) + " recovered; got " + P.res.colours.map(hexTo).join());
     for (const s of P.counts.share) near(s, 33.3, 6, "about a third"); const out = M.build3MF(mm, P.surf, P.res), mf = read3mf(out.bytes); checkFile(mm, mf, 3);
-    for (const o of out.objects) assert.strictEqual(o.closed, false, "a flat plate cannot be closed"); mf.objects.forEach((o, i) => assert.strictEqual(openEdgesOfObject(o), out.objects[i].openEdges, "open-edge count matches own counting")); assert.ok(out.warnings.some((w) => /open/.test(w)));
+    for (const o of out.objects) assert.strictEqual(o.closed, false, "a flat plate cannot be closed"); mf.objects.forEach((o, i) => { assert.strictEqual(openEdgesOfObject(o), out.objects[i].openEdges, "open-edge count matches own counting"); assert.strictEqual(openEdgesByNumber(o), out.objects[i].openEdges, "and by point number"); }); assert.ok(out.warnings.some((w) => /open/.test(w)));
     // a picture that is too small / absent falls back to the flat colour of the part
     const P0 = M.plan(mm, 3); assert.strictEqual(P0.res.k, 1);
   });
@@ -179,8 +185,16 @@ const dE = (c1, c2) => labDist(M.srgbToLab(...c1), M.srgbToLab(...c2));
   await t("two parts that meet at the same points count as neighbours (welded by position): the shared edge is one colour boundary; non-manifold edges are reported", () => {
     const a = boxPart("a", 10, 10, 10, 0, RED), b = boxPart("b", 10, 10, 10, 10, BLUE), mm = { parts: [a, b] }, P = M.plan(mm, 2);
     // the faces at x = 5 touch: 4 edges around the touching square are shared by 4 triangles (2 per part) → counted as non-manifold, and as boundary
-    assert.ok(P.boundaryBefore.edges >= 4, "the touching faces make boundary edges: " + P.boundaryBefore.edges); assert.ok(P.boundaryBefore.nonManifoldEdges >= 0);
-    const mf = read3mf(M.build3MF(mm, P.surf, P.res).bytes); checkFile(mm, mf, 2); assert.strictEqual(boundaryOfFile(mf) >= 4, true);
+    assert.ok(P.boundaryBefore.edges >= 4, "the touching faces make boundary edges: " + P.boundaryBefore.edges); 
+    const own = new Map(); for (const t3 of origTris(mm)) for (let j = 0; j < 3; j++) { const k = [t3[j].join(","), t3[(j + 1) % 3].join(",")].sort().join("|"); own.set(k, (own.get(k) || 0) + 1); }
+    const over = [...own.values()].filter((c) => c > 2).length; assert.ok(over >= 4, "own count " + over); assert.strictEqual(P.boundaryBefore.nonManifoldEdges, over, "edges used by more than two triangles");
+    const mf = read3mf(M.build3MF(mm, P.surf, P.res).bytes); checkFile(mm, mf, 2); assert.strictEqual(boundaryOfFile(mf), P.boundaryBefore.edges, "the file has the same boundary as reported");
+  });
+  await t("“closed” is counted on the file as written: a box whose triangles share no points (like an STL) is written with its points joined (8, not 36) and is closed by point number; an open one stays open; two closed boxes of one colour that touch stay two closed shells", () => {
+    const run = (parts, n) => { const m = { parts }, P = M.plan(m, n), out = M.build3MF(m, P.surf, P.res), mf = read3mf(out.bytes); mf.objects.forEach((o, i) => { assert.strictEqual(openEdgesByNumber(o), out.objects[i].openEdges, "count of the written file"); assert.strictEqual(out.objects[i].closed, openEdgesByNumber(o) === 0); assert.strictEqual(out.objects[i].points, o.verts.length); assert.strictEqual(out.objects[i].triangles, o.tris.length); }); return { m, out, mf }; };
+    let r = run([unshared(boxPart("a", 10, 10, 10, 0, RED)), unshared(boxPart("b", 10, 10, 10, 20, BLUE))], 2); assert.strictEqual(r.m.parts[0].pos.length / 3, 36); for (const o of r.mf.objects) { assert.strictEqual(o.verts.length, 8); assert.strictEqual(openEdgesByNumber(o), 0); } assert.ok(r.out.objects.every((o) => o.closed) && !r.out.warnings.length); checkFile(r.m, r.mf, 2);
+    const hole = boxPart("c", 10, 10, 10, 0, RED); hole.idx = hole.idx.slice(0, 33); r = run([unshared(hole), boxPart("d", 10, 10, 10, 20, BLUE)], 2); const broken = r.out.objects.find((o) => o.triangles === 11); assert.deepStrictEqual([broken.closed, broken.openEdges], [false, 3]); checkFile(r.m, r.mf, 2);
+    r = run([boxPart("e", 10, 10, 10, 0, RED), boxPart("f", 10, 10, 10, 10, RED), boxPart("g", 10, 10, 10, 40, BLUE)], 2); const two = r.mf.objects.find((o) => o.tris.length === 24); assert.strictEqual(two.verts.length, 16); assert.strictEqual(openEdgesByNumber(two), 0); checkFile(r.m, r.mf, 2);
   });
   await t("the file: zip entries are exactly the three, stored (no tricks), the model text has the core namespace, millimetre unit, no vendor extras, no network address anywhere", () => {
     const m = cube3(), P = M.plan(m, 3), out = M.build3MF(m, P.surf, P.res, { title: 'My <"model"> & co' }), f = unzip(out.bytes);
@@ -245,7 +259,7 @@ const dE = (c1, c2) => labDist(M.srgbToLab(...c1), M.srgbToLab(...c2));
       await page.fill("#mc3N", "3"); await page.click("#mc3Go"); assert.ok(await waitFor(async () => (await page.evaluate(() => document.querySelectorAll("#mc3Swatches > div").length)) === 3, 10000), await txt("mc3Msg"));
       const rows = await page.evaluate(() => [...document.querySelectorAll("#mc3Swatches > div")].map((d) => ({ txt: d.querySelector("span").textContent, col: d.querySelector("input[type=color]").value }))), area = (d) => 2 * (100 + 20 * d), tot = area(10) + area(20) + area(30);
       [[30, "#2640e6"], [20, "#1ab333"], [10, "#e61a1a"]].forEach(([d, hex], i) => { const want = ((100 * area(d)) / tot).toFixed(1); assert.ok(rows[i].txt.includes(want + " % of the surface") && rows[i].txt.includes("12 triangles"), rows[i].txt + " wanted " + want); assert.ok(dE(M.labToSrgb(...M.srgbToLab(...[1, 2, 3].map((q) => parseInt(rows[i].col.slice(q * 2 - 1, q * 2 + 1), 16) / 255))), [1, 2, 3].map((q) => parseInt(hex.slice(q * 2 - 1, q * 2 + 1), 16) / 255)) < 1.5, rows[i].col + " vs " + hex); });
-      const d = await dlgText(); assert.ok(/Colour-boundary edges: 0/.test(d) || /Colour-boundary edges: \d+/.test(d)); assert.ok(/3 objects \(one per filament\)/.test(d) && (d.match(/· closed/g) || []).length === 3, d); assert.ok(/Slicer-specific colour-group extras are not written/.test(await txt("mc3File")) && /No multicolour preview is promised/.test(await txt("mc3File")));
+      const d = await dlgText(); assert.ok(/Colour-boundary edges: 0 /.test(d), "three separate boxes have no colour boundary: " + d); assert.ok(/3 objects \(one per filament\)/.test(d) && (d.match(/· closed/g) || []).length === 3, d); assert.ok(/Slicer-specific colour-group extras are not written/.test(await txt("mc3File")) && /No multicolour preview is promised/.test(await txt("mc3File")));
       assert.notStrictEqual(await page.evaluate(() => document.getElementById("mc3Download").style.display), "none"); assert.deepStrictEqual(await state(), before, "nothing in the scene changed");
     });
     await t("browser: merging a filament, editing a swatch colour and ticking smooth update the numbers; Download only on click gives a file whose own parse matches the swatches", async () => {

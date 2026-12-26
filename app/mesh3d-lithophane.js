@@ -250,7 +250,8 @@
       if (!file) throw new Error("No picture was chosen.");
       if (!/^image\//.test(file.type || "") && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || "")) throw new Error("That does not look like a picture. Use a PNG, JPEG, WebP, GIF or BMP file.");
       if (file.size > LIMITS.MAX_FILE_BYTES) throw new Error("This file is " + (file.size / 1048576).toFixed(0) + " MB. Picture files over " + (LIMITS.MAX_FILE_BYTES / 1048576) + " MB are refused; save a smaller copy first.");
-      try { const head = new Uint8Array(await file.slice(0, 524288).arrayBuffer()), d = peekSize(head); if (d && d.w > 0 && d.h > 0) { const why0 = refuseImage(undefined, d.w, d.h); if (why0 && /megapixels/.test(why0)) throw new Error(why0); } } catch (e) { if (/megapixels/.test(e.message)) throw e; }
+      const d = await peekFile(file); if (!d) throw new Error(NO_SIZE);
+      const why0 = refuseImage(undefined, d.w, d.h); if (why0) throw new Error(why0);
       let bmp; try { bmp = await createImageBitmap(file); } catch (e) { throw new Error("This picture could not be read. Try saving it again as PNG or JPEG."); }
       const w0 = bmp.width, h0 = bmp.height, why = refuseImage(undefined, w0, h0); if (why) { if (bmp.close) bmp.close(); throw new Error(why); }
       let w = w0, h = h0, src = bmp; const CAP = 3000;
@@ -270,7 +271,7 @@
       const box = el("div", "background:#07050E;border:1px solid #2b2446;border-radius:12px;padding:14px 16px;width:min(500px,94vw);max-height:92vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.6);"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Lithophane");
       box.appendChild(el("div", "font-size:15px;font-weight:600;margin-bottom:4px;", "🖼 Lithophane (photo to 3D print)"));
       box.appendChild(el("div", "color:#a79fc7;margin-bottom:8px;", "Turns a picture into a thin plate whose thickness follows the picture: bright parts thin, dark parts thick. Held in front of a light it shows the picture. You see the numbers first and can undo it."));
-      const pick = el("div", "display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap;"), file = el("input", inputCss + "max-width:260px;"); file.type = "file"; file.accept = "image/*"; file.id = "lithoFile"; file.setAttribute("aria-label", "Choose a picture");
+      const pick = el("div", "display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap;"), file = el("input", inputCss + "max-width:260px;"); file.type = "file"; file.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp"; file.id = "lithoFile"; file.setAttribute("aria-label", "Choose a picture");
       pick.append(file, el("span", "color:#a79fc7;font-size:12px;", "or paste a picture (Ctrl+V)")); box.appendChild(pick);
       const picInfo = el("div", "color:#a79fc7;font-size:12px;margin-bottom:6px;min-height:16px;", "No picture yet."); picInfo.id = "lithoPicInfo"; box.appendChild(picInfo);
       const grid = el("div", "display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:center;margin:6px 0;"); box.appendChild(grid);
@@ -344,6 +345,13 @@
     window.SyokMesh3DExt.add({ id: "lithophane", menu: "Add", label: "🖼 Lithophane (photo to 3D print)…", run: openDialog });
   }
 
+  /** The size a picture file says it has, WITHOUT decoding it: the first 512 KB, then the whole file (a JPEG can carry a lot of camera data first). null if it says none. */
+  async function peekFile(file) {
+    const at = async (b) => peekSize(new Uint8Array(await b.arrayBuffer())), ok = (d) => !!d && d.w > 0 && d.h > 0;
+    let d = await at(file.slice(0, 524288)); if (!ok(d) && file.size > 524288) d = await at(file);
+    return ok(d) ? d : null;
+  }
+  const NO_SIZE = "This picture could not be read: it does not say how big it is, so it was not opened. Use a PNG, JPEG, WebP, GIF or BMP file.";
   /** Reads the width and height written in the first bytes of a PNG, JPEG, GIF, BMP or WebP file, WITHOUT decoding it (null if not found). */
   function peekSize(b) {
     const u = (i) => b[i], le16 = (i) => b[i] | (b[i + 1] << 8), be16 = (i) => (b[i] << 8) | b[i + 1], be32 = (i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0, le32 = (i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0, tag = (i, s) => { for (let k = 0; k < s.length; k++) if (b[i + k] !== s.charCodeAt(k)) return false; return true; };
@@ -368,7 +376,7 @@
     return null;
   }
 
-  const api = { peekSize, refuseImage, settingsProblem, withDefaults, gridSize, greyGrid, thicknessGrid, buildMeshFor, analyse, makeLithophane, applyData, encodeOp, LIMITS, DEFAULTS, OP };
+  const api = { peekSize, peekFile, NO_SIZE, refuseImage, settingsProblem, withDefaults, gridSize, greyGrid, thicknessGrid, buildMeshFor, analyse, makeLithophane, applyData, encodeOp, LIMITS, DEFAULTS, OP };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SyokMesh3DLithophane = Object.assign(root.SyokMesh3DLithophane || {}, api);
 })(typeof window !== "undefined" ? window : globalThis);
