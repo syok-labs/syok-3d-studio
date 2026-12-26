@@ -631,6 +631,22 @@ window.SyokMesh3D.onOpen();
     assert.deepStrictEqual(thrown, [], "and nothing was thrown on the page"); await pg.close();
   });
 
+  await check("an open menu is never under anything (at 1280, 637 and 390 px wide), the hover bubble goes when its menu opens, and the AR window closes", async () => {
+    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message)); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/"); await pg.bringToFront();
+    await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokAstra && document.querySelector('.m3p-rb[data-tab="edit"]'), null, { timeout: 90000 });
+    await pg.click('#m3Side .m3p-tile[data-act="new"]'); await pg.waitForFunction(() => document.querySelector("#m3View canvas"), null, { timeout: 90000 }); await pg.waitForTimeout(400); const under = [];
+    for (const w of [1280, 637, 390]) { await pg.setViewportSize({ width: w, height: 900 }); await pg.waitForTimeout(250);
+      for (const m of await pg.$$eval(".m3p-mb", (bs) => bs.map((b) => b.dataset.menu))) { await pg.click(`.m3p-mb[data-menu="${m}"]`); await pg.waitForTimeout(80);
+        const r = await pg.evaluate((m) => { const its = [...document.querySelector(`.m3p-mb[data-menu="${m}"]`).parentNode.querySelectorAll(".m3p-it")]; return { n: its.length, bad: its.filter((it) => { const q = it.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2; return y < innerHeight && !it.contains(document.elementFromPoint(x, y)); }).map((it) => it.textContent.trim()) }; }, m);
+        assert.ok(r.n > 0, m + " has items"); under.push(...r.bad.map((b) => w + "px " + m + ": " + b)); await pg.click(`.m3p-mb[data-menu="${m}"]`); } }
+    assert.deepStrictEqual(under, []); await pg.setViewportSize({ width: 1280, height: 900 });
+    await pg.mouse.move(5, 5); await pg.waitForTimeout(200); await pg.hover('.m3p-mb[data-menu="Tools"]'); await pg.waitForFunction(() => { const t = document.getElementById("m3Tip"); return t && t.classList.contains("on"); }, null, { timeout: 5000 });
+    await pg.click('.m3p-mb[data-menu="Tools"]'); await pg.waitForTimeout(400); assert.strictEqual(await pg.evaluate(() => document.getElementById("m3Tip").classList.contains("on")), false, "the bubble went when the menu opened"); await pg.click('.m3p-mb[data-menu="Tools"]'); await pg.mouse.move(5, 5);
+    await pg.evaluate(() => { if (!customElements.get("model-viewer")) customElements.define("model-viewer", class extends HTMLElement {}); });
+    await pg.click('.m3p-rb[data-tab="export"]'); await pg.waitForTimeout(150); await pg.evaluate(() => document.querySelectorAll("#sheet-mesh details").forEach((d) => { d.open = true; })); await pg.click('.m3p-tile[data-act="x:ar"]'); await pg.waitForSelector(".m3p-modal", { timeout: 20000 });
+    await pg.click("#m3pArX"); assert.strictEqual(await pg.$(".m3p-modal"), null, "the AR window closes"); assert.deepStrictEqual(thrown, []); await pg.close();
+  });
+
   const roundByHand = async (pg) => { try { await pg.evaluate(() => window.SyokMesh3DPro._act("new")); await pg.waitForTimeout(400); await pg.click('.m3p-rb[data-tab="edit"]'); await pg.waitForTimeout(120); await pg.click('.m3p-part[data-part="base plate"]'); await pg.waitForTimeout(150); await pg.evaluate(() => window.SyokMesh3DPro._act("tool:round")); await pg.waitForTimeout(150); await pg.fill("#m3pRr", "1"); await pg.click("#m3pRgo"); } catch (e) { await explain(pg, e); } };
   const PLATE_ROUNDED = 118 * 2 * 118 + 2 * (118 * 2 + 2 * 118 + 118 * 118) + Math.PI * (118 + 2 + 118) + (4 / 3) * Math.PI; // the 120 × 4 × 120 plate with every edge rounded to 1 mm
 

@@ -121,7 +121,7 @@
   function dbName(name) {
     var owner = null, first = null;
     try { owner = root.localStorage.getItem("syok_owner"); first = root.localStorage.getItem("syok_legacy_owner"); } catch (e) { /* storage blocked: the plain name */ }
-    return !owner || owner === "?" || owner === first ? name : name + ":" + owner;
+    return !signedIn() || !owner || owner === "?" || owner === first ? name : name + ":" + owner; // (signed out: never the projects of the account that was here last)
   }
   function isPaid() { try { return !ME || !!ME.isAdmin || !!(ME.entitlement && ME.entitlement.allowed); } catch (e) { return true; } }
 

@@ -477,7 +477,7 @@ ${aiCheckHtml(ai)}</div>`;
 
   // ---------------------------------------------------------------- team sharing (models live in the owner's Team room)
   const room = () => (window.SyokTeam && window.SyokTeam.room ? window.SyokTeam.room() : null);
-  /** The team room, connected. It connects only when something here needs it (the Team tab, Share, a shared model's link). */
+  /** The team room, connected. It is asked only when something here needs it (the start screen's list, the Team tab, Share, a shared model's link). */
   async function needRoom() {
     const r = room(); if (r && !r.ready() && r.connect) await r.connect().catch(() => undefined);
     if (!r || !r.ready()) throw new Error("You are not connected to a team yet. Open Syok → Studio → Team first (create your team space, or join one with the invite), then come back here.");

@@ -98,6 +98,8 @@
     if (!signedIn()) return say("Sign in to Syok AI to open a model that was shared with your team.");
     say("Connecting to your team…", ""); await team; await M.openShared(id);
   }
+  // what nobody collected is not kept longer than 10 minutes (looked at only when that database exists)
+  try { indexedDB.databases().then((l) => { if (l.some((d) => d.name === HAND)) return takeItem(""); }).catch(() => {}); } catch { /* an older browser: it is cleaned at the next hand-over */ }
   (function asked() {
     let q; try { q = new URLSearchParams(window.location.search); } catch { return; }
     const item = q.get("open"), shared = q.get("shared"); if (item === null && shared === null) return;
@@ -108,9 +110,10 @@
   })();
 
   // recent shared models (the Team room), only when signed in and the room is available
+  let listed = false;
   async function recent() {
     try {
-      if (!signedIn() || !window.SyokTeam || !window.SyokTeam.room || !window.SyokTeam.room().ready()) return; // only when already connected: a visit alone does not connect to the team
+      if (listed || !ready || !signedIn() || !window.SyokTeam || !splashOpen()) return; listed = true; // the list is on the start screen only: without it the team is not asked
       const a = M.api(); await a.loadShared(); const list = (M._state().sharedList || []).slice(0, 5); if (!list.length) return;
       const ul = $("splRecentList"); ul.innerHTML = "";
       for (const m of list) { const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "spl-act"; b.textContent = m.name || m.file; b.addEventListener("click", () => { closeSplash(); M.openShared(m.id).catch(() => {}); }); li.appendChild(b); ul.appendChild(li); }
