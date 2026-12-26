@@ -64,7 +64,8 @@ const asyncChecks = (async () => {
   const g = welded(sphere(120)), sync = R.decimate(g.pos, g.idx, { target: 1000 }); let calls = 0, lastP = -1, mono = true;
   const a = await R.decimateAsync(g.pos, g.idx, { target: 1000 }, { onProgress: (p) => { calls++; if (p < lastP) mono = false; lastP = p; } });
   assert.ok(Buffer.from(a.pos.buffer).equals(Buffer.from(sync.pos.buffer)) && Buffer.from(a.idx.buffer).equals(Buffer.from(sync.idx.buffer)), "async == sync"); assert.ok(calls >= 1 && mono && lastP === 1, "progress " + calls + " " + lastP); n++; console.log(" ✓ decimateAsync: byte-identical to the sync result, progress goes up to 1 (", calls, "calls )");
-  let cancelled = false, polls = 0; try { await R.decimateAsync(g.pos, g.idx, { target: 100 }, { shouldCancel: () => ++polls > 1 }); } catch (e) { cancelled = e.message === "Cancelled"; } assert.ok(cancelled); n++; console.log(" ✓ decimateAsync rejects with Cancelled when asked to stop");
+  // a mesh big enough (≈183,000 triangles, some 350 ms of work) to need many 30 ms slices on any machine: the small one above can be done within the first slice, before Cancel is asked for a second time
+  const big = welded(sphere(303)); let cancelled = false, polls = 0; try { await R.decimateAsync(big.pos, big.idx, { target: 100 }, { shouldCancel: () => ++polls > 1 }); } catch (e) { cancelled = e.message === "Cancelled"; } assert.ok(cancelled); assert.strictEqual(polls, 2, "stopped at the very next slice"); n++; console.log(" ✓ decimateAsync rejects with Cancelled when asked to stop");
 })();
 
 // ------------------------------------------------------------------ shapeError

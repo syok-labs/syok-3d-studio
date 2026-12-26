@@ -271,6 +271,11 @@ const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web
     assert.deepStrictEqual(g, { size: [30, 20, 10], url: "?v=7#x", splash: true, inert: false }); assert.deepStrictEqual(await kept(p), ["hother000000"]);
     await HANDOFF(p, { id: "hold00000000", at: Date.now() - 11 * 60000, kind: "brief", text: "old" }); await boot(p); await p.waitForFunction(() => new Promise((res) => { const q = indexedDB.open("syok-3d-handoff", 1); q.onsuccess = () => { const g = q.result.transaction("items").objectStore("items").getAllKeys(); g.onsuccess = () => { q.result.close(); res(g.result.join() === "hother000000"); }; }; }), null, { timeout: 10000 }); await c.close(); // an ordinary visit also clears what nobody collected
   });
+  await check("?open=<id> reads only this account's own hand-over: what another account left on this browser is not found", async () => {
+    const { c, p } = await newCtx(); await p.addInitScript(() => { let b; Object.defineProperty(window, "SyokStudioBridge", { configurable: true, get: () => b, set: (v) => { b = v; v.dbName = (n) => n + ":u2"; } }); });
+    await boot(p); await HANDOFF(p, { id: "hfirst000000", at: Date.now(), kind: "file" }); await goto(p, "?open=hfirst000000"); await p.waitForFunction(() => /did not arrive/.test(window.SyokMesh3D._state().note), null, { timeout: 30000 });
+    assert.deepStrictEqual([await kept(p), await p.evaluate(() => !!window.SyokMesh3D._state().hist)], [["hfirst000000"], false]); await c.close();
+  });
   await check("?open=<id> with a written brief: the AI shape boxes are open with the brief in them and nothing is started; an id that is not there says how to open the file by hand; a malformed id does nothing", async () => {
     const { c, p } = await newCtx(); await boot(p); await HANDOFF(p, { id: "hbrief000000", at: Date.now(), kind: "brief", text: "a small wooden chair" });
     await goto(p, "?open=hbrief000000"); await p.waitForFunction(() => /brief is in the AI shape boxes/.test(window.SyokMesh3D._state().note), null, { timeout: 30000 }); assert.deepStrictEqual(await p.evaluate(() => [document.getElementById("m3TcPrompt").value, document.getElementById("m3pTprompt").value, !!window.SyokMesh3D._state().hist]), ["a small wooden chair", "a small wooden chair", false]);
