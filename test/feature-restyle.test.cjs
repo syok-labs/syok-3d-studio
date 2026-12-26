@@ -59,7 +59,7 @@ const textOnly = (re, src) => re.test(src);
   });
   await t("the file carries its licence header (written for this studio, MIT, clean-room), makes no network call, holds no key, names no person or place, and uses no trademark (the word is “Blocks”)", () => {
     const src = fs.readFileSync(path.join(APP, "mesh3d-restyle.js"), "utf8"); assert.ok(/Written for this studio, MIT licence/.test(src) && /Clean-room/.test(src), "licence header");
-    for (const bad of [/\bfetch\s*\(/, /XMLHttpRequest/, /WebSocket/, /sendBeacon/, /\bimport\s*\(/, /https?:\/\//, /api[_-]?key/i, /\bsk-[A-Za-z0-9]/, /localStorage/, /innerHTML/, /Kuala|Malaysia|Lau Chuin|Jim Lau|hosehmanagement|@/i]) assert.ok(!textOnly(bad, src), "forbidden: " + bad);
+    for (const bad of [/\bfetch\s*\(/, /XMLHttpRequest/, /WebSocket/, /sendBeacon/, /\bimport\s*\(/, /https?:\/\//, /api[_-]?key/i, /\bsk-[A-Za-z0-9]/, /localStorage/, /innerHTML/, /@|\/home\/|\/Users\//i]) assert.ok(!textOnly(bad, src), "forbidden: " + bad);
     const readme = fs.readFileSync(path.join(root, "README.md"), "utf8").split("\n").filter((l) => /mesh3d-restyle/.test(l)).join("\n"), me = fs.readFileSync(__filename, "utf8").split("\n").filter((l) => !/const brand/.test(l)).join("\n");
     for (const [what, text] of [["module", src], ["README bullet", readme], ["this test", me]]) { assert.ok(!brand.test(text), "no trademark in the " + what); assert.ok(!brand2.test(text), "no brand name in the " + what); }
   });

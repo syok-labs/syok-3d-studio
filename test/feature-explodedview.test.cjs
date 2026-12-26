@@ -3,7 +3,7 @@
 // Part 2 (Chromium): the generated .html is opened with three.js served from the local copy (the page's only external files are those the old page loads);
 //   the slider is set to 0 / 50 / 100 and the parts' world matrices are read from the page's own scene and compared with positions worked out HERE from the model.
 // Run: node test/feature-explodedview.test.cjs   (M3_ROOT=<folder holding app/>; M3_ALL=1 lists every failure; REQUIRE_BROWSER=1 makes a missing browser a failure; THREE_DIR=<three package folder>)
-const assert = require("assert"), fs = require("fs"), path = require("path"), http = require("http"), cp = require("child_process"), Module = require("module");
+const assert = require("assert"), fs = require("fs"), path = require("path"), http = require("http"), Module = require("module");
 const root = process.env.M3_ROOT ? path.resolve(process.env.M3_ROOT) : path.join(__dirname, "..");
 const APP = path.join(root, "app");
 const C = require(path.join(APP, "mesh3d-core.js")); globalThis.SyokMesh3DCore = C;
@@ -32,11 +32,11 @@ const truth = (boxes, spread) => { // model centre, diagonal and each part's exp
 const b64 = (u8) => Buffer.from(u8).toString("base64");
 
 (async () => {
-  await t("source facts: MIT clean-room header, no network or HTML-injection calls in the module, no personal names or e-mail addresses, text sizes ≤ 13.5 px (dialog heading 15 px)", () => {
+  await t("source facts: MIT clean-room header, no network or HTML-injection calls in the module, no private folder paths or e-mail addresses, text sizes ≤ 13.5 px (dialog heading 15 px)", () => {
     const src = fs.readFileSync(path.join(APP, "mesh3d-explodedview.js"), "utf8"), code = src.replace(/\/\*[\s\S]*?\*\//g, "");
     assert.ok(/Written for this studio, MIT licence/.test(src.slice(0, 700)) && /Clean-room/.test(src));
     assert.ok(!/(^|[^.\w])(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|eval)\s*\(|innerHTML|outerHTML|insertAdjacentHTML|document\.write|new Function/.test(code), "no network / HTML injection / eval");
-    assert.ok(!/\/home\/|\/Users\/|[\w.+-]+@[\w-]+\.[a-z]{2,}/i.test(code + fs.readFileSync(__filename, "utf8")) && !/\b(lau|chuin|jim|malaysia|kuala|hosehmanagement)\b/i.test(code));
+    assert.ok(!/\/home\/|\/Users\/|[\w.+-]+@[\w-]+\.[a-z]{2,}/i.test(code + fs.readFileSync(__filename, "utf8")));
     const sizes = [...code.matchAll(/font(?:-size)?:\s*(?:[\w ]*?\s)?([\d.]+)px/g)].map((m) => +m[1]); assert.ok(sizes.length && sizes.every((s) => s <= 15) && sizes.filter((s) => s > 13.5).length === 1, JSON.stringify(sizes));
   });
   await t("direction(): unit vector from the model centre to the part centre; the same point → straight up; tiny and huge numbers stay unit length", () => {
@@ -68,7 +68,7 @@ const b64 = (u8) => Buffer.from(u8).toString("base64");
   // ------------------------------------------------------------------ Part 2: Chromium
   let chromium; try { ({ chromium } = require("playwright")); } catch { if (process.env.REQUIRE_BROWSER) throw new Error("REQUIRE_BROWSER is set but Playwright is not installed"); console.log("feature-explodedview browser tests: skipped (Playwright is not installed here)"); return done(); }
   let br; try { br = await chromium.launch(); } catch (e) { if (process.env.REQUIRE_BROWSER) throw e; console.log("feature-explodedview browser tests: skipped (no browser could be started)"); return done(); }
-  const THREE_DIR = [process.env.THREE_DIR, path.join(root, "node_modules", "three"), "/tmp/pw166/node_modules/three", "/opt/npm-tools/node_modules/three", "/tmp/node_modules/three"].filter(Boolean).find((d) => fs.existsSync(path.join(d, "build/three.module.js")) && /"version":\s*"0\.186\.1"/.test(fs.readFileSync(path.join(d, "package.json"), "utf8")));
+  const THREE_DIR = [process.env.THREE_DIR, path.join(root, "node_modules", "three")].filter(Boolean).find((d) => fs.existsSync(path.join(d, "build/three.module.js")) && /"version":\s*"0\.186\.1"/.test(fs.readFileSync(path.join(d, "package.json"), "utf8")));
   if (!THREE_DIR) { if (process.env.REQUIRE_BROWSER) throw new Error("three@0.186.1 not found (set THREE_DIR)"); console.log("feature-explodedview browser tests: skipped (three 0.186.1 not found)"); await br.close(); return done(); }
   const server = http.createServer((req, res) => { const u = decodeURIComponent(req.url.split("?")[0]); const f = path.join(root, u); if (u === "/") { res.setHeader("Content-Type", "text/html"); return res.end("<!doctype html><body style='background:#07050E'></body>"); } if (f.startsWith(root) && fs.existsSync(f) && fs.statSync(f).isFile()) { res.setHeader("Content-Type", f.endsWith(".js") ? "text/javascript; charset=utf-8" : "application/octet-stream"); return fs.createReadStream(f).pipe(res); } res.statusCode = 404; res.end("no"); });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));

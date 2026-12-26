@@ -188,6 +188,13 @@ const bitsOf = { safe: 14, smaller: 12, smallest: 10 };
     assert.ok(refused >= 3, "most single-byte damage is noticed: " + refused + " of 4");
     for (const bad of [b.glb.subarray(0, b.glb.length - 40), new Uint8Array(64), new TextEncoder().encode("not a glb at all, really not"), new Uint8Array(0)]) { const v = G.verify(bad, p, { preset: "safe", decoder: eng.decoder }); assert.strictEqual(v.ok, false); assert.ok(/could not be read back/.test(v.problems.join(" ")), v.problems.join("|")); }
   });
+  await t("verify catches missing normals, and a texture picture that is changed by one byte, is of another type, or is not there: each is named in plain words", async () => {
+    const swap = (glb, a, b) => { const buf = Buffer.from(glb), i = buf.indexOf(a); assert.ok(i > 0 && a.length === b.length && buf.indexOf(a, i + 1) < 0, a); Buffer.from(b).copy(buf, i); return Uint8Array.from(buf); }, chk = (glb, p) => G.verify(glb, p, { preset: "safe", decoder: eng.decoder });
+    let p = [sphere()], b = await G.compress(p, { preset: "safe" }, eng); assert.ok(chk(b.glb, p).ok); let v = chk(swap(b.glb, '"NORMAL":', '"NORMAX":'), p); assert.strictEqual(v.ok, false); assert.ok(v.problems.some((x) => /normals.*missing from the file/.test(x)), v.problems.join("|"));
+    const s = ball("pic", 10, 16), nv = s.pos.length / 3; s.uv = new Float32Array(nv * 2).fill(0.5); s.map = "data:image/png;base64," + png2x2().toString("base64"); p = [s]; b = await G.compress(p, { preset: "safe" }, eng); assert.ok(chk(b.glb, p).ok, chk(b.glb, p).problems.join("|"));
+    const g = readGlb(b.glb), iv = g.json.bufferViews[g.json.images[0].bufferView], at = 20 + Buffer.from(b.glb).readUInt32LE(12) + 8 + iv.byteOffset, one = Uint8Array.from(b.glb); one[at + iv.byteLength - 1] ^= 1; const bad = /texture picture of “pic” in the file is not the same/;
+    for (const q of [one, swap(b.glb, '"image/png"', '"image/pnx"'), swap(b.glb, '"images":', '"imagez":')]) { v = chk(q, p); assert.strictEqual(v.ok, false); assert.ok(v.problems.some((x) => bad.test(x)), v.problems.join("|")); }
+  });
   await t("verify catches a damaged read-back through the decoder itself: a decoder that nudges one decoded number makes the check fail (so a bad decode can never reach Download)", async () => {
     const p = [sphere()], b = await G.compress(p, { preset: "safe" }, eng), bad = { decodeGltfBuffer(target, count, size, src, mode, filter) { eng.decoder.decodeGltfBuffer(target, count, size, src, mode, filter); if (mode === "ATTRIBUTES" && size === 8) target[24] ^= 0x40; } };
     const v = G.verify(b.glb, p, { preset: "safe", decoder: bad }); assert.strictEqual(v.ok, false); assert.ok(v.maxDeviationMm > v.limitMm, "deviation " + v.maxDeviationMm);

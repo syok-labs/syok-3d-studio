@@ -276,6 +276,7 @@
         const p = active[pi], node = json.nodes[pi], mesh = json.meshes[node.mesh], prim = mesh && mesh.primitives && mesh.primitives[0]; if (!prim || mesh.primitives.length !== 1) { problems.push("Part “" + p.name + "” has no single mesh in the file."); continue; }
         const ix = triIdx(p), tr = node.translation || [0, 0, 0], sc = node.scale || [1, 1, 1];
         const dpos = readAccessor(json, viewBytes, prim.attributes.POSITION), didx = readAccessor(json, viewBytes, prim.indices), dnrm = prim.attributes.NORMAL !== undefined ? readAccessor(json, viewBytes, prim.attributes.NORMAL) : null;
+        if (!dnrm || dnrm.length !== dpos.length) problems.push("The surface directions (normals) of “" + p.name + "” are missing from the file.");
         const nvd = dpos.length / 3; trisBefore += ix.length / 3; trisAfter += didx.length / 3;
         if (didx.length !== ix.length) { problems.push("Part “" + p.name + "” has " + didx.length / 3 + " triangles in the file but " + ix.length / 3 + " in the model."); continue; }
         const onx = vertexNormals(p, ix), seen = new Map(), back = new Map(), doneN = new Uint8Array(nvd), doneP = new Uint8Array(nvd), Dm = new Float64Array(nvd * 3);
@@ -303,6 +304,11 @@
           const f = pbr.baseColorFactor || [1, 1, 1, 1], want = hasTex ? [1, 1, 1, op] : [col[0], col[1], col[2], op], tol = LIMITS.COLOR_LIMIT + 1e-7;
           for (let k = 0; k < 4; k++) if (!(Math.abs(f[k] - want[k]) <= tol)) colorsOk = false;
           const me = p.metal === undefined ? 0.1 : p.metal, ro = p.rough === undefined ? 0.6 : p.rough; if (!(Math.abs((pbr.metallicFactor === undefined ? 1 : pbr.metallicFactor) - me) <= tol) || !(Math.abs((pbr.roughnessFactor === undefined ? 1 : pbr.roughnessFactor) - ro) <= tol)) colorsOk = false;
+          if (hasTex && pbr.baseColorTexture) { // the picture itself, byte for byte
+            const tx = (json.textures || [])[pbr.baseColorTexture.index], im = tx && (json.images || [])[tx.source], got = im && im.bufferView !== undefined ? viewBytes(im.bufferView) : null;
+            let same = !!got && im.mimeType === tex.mime && got.length === tex.bytes.length; for (let i = 0; same && i < got.length; i++) if (got[i] !== tex.bytes[i]) same = false;
+            if (!same) problems.push("The texture picture of “" + p.name + "” in the file is not the same as in the model.");
+          }
           if ((m.alphaMode || "OPAQUE") !== (op < 1 ? "BLEND" : "OPAQUE")) colorsOk = false; if (hasTex && !pbr.baseColorTexture) colorsOk = false;
         }
         if ((node.extras && node.extras.syokName) !== p.name) problems.push("The name of “" + p.name + "” was not kept.");

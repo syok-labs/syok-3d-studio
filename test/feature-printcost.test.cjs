@@ -113,7 +113,7 @@ const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k)
     assert.ok(!/\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|importScripts|new Worker|\bEventSource\b/.test(code), "no network"); assert.ok(!/api[_-]?key|token|secret/i.test(code), "no keys");
     const rest = code.replace(/function loadSettings[^]*?\n  \}\n  function saveSettings[^]*?\n  \}\n/, ""); assert.ok(rest.length < code.length - 200 && !/localStorage/.test(rest), "localStorage appears only inside loadSettings and saveSettings"); assert.ok(/try \{[^]*localStorage[^]*catch/.test(code.slice(code.indexOf("function loadSettings"))));
     const sizes = [...code.matchAll(/font-size:\s*([\d.]+)px/g)].map((m) => +m[1]); assert.ok(sizes.length && sizes.every((s) => s <= 15)); assert.ok(sizes.filter((s) => s > 13.5).length === 1, "only the heading is above 13.5px"); assert.ok(/font:13px/.test(code));
-    assert.ok(/written for this studio, MIT/i.test(src) && /Clean-room/.test(src)); assert.ok(!/\b(lau|chuin|jim|malaysia|kuala|hosehmanagement)\b/i.test(src), "no personal names or places");
+    assert.ok(/written for this studio, MIT/i.test(src) && /Clean-room/.test(src)); assert.ok(!/@[a-z0-9-]+\.[a-z]{2,}|\/home\/|\/Users\//i.test(src), "no emails or private folder paths");
   });
 
   // ------------------------------------------------------------------ Part 2: the dialog in a real browser

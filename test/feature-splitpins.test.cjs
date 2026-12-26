@@ -45,7 +45,7 @@ const AX = { x: 0, y: 1, z: 2 };
   });
   await t("the file carries its licence header (written for this studio, MIT, clean-room), makes no network call, holds no key, and names no person or place", () => {
     const src = fs.readFileSync(path.join(APP, "mesh3d-splitpins.js"), "utf8"); assert.ok(/Written for this studio\. Licence: MIT/.test(src) && /Clean-room/.test(src), "licence header");
-    for (const bad of [/\bfetch\s*\(/, /XMLHttpRequest/, /WebSocket/, /sendBeacon/, /\bimport\s*\(/, /https?:\/\//, /api[_-]?key/i, /\bsk-[A-Za-z0-9]/, /localStorage/, /Kuala|Malaysia|Lau Chuin|Jim Lau|hosehmanagement|@/i]) assert.ok(!bad.test(src), "forbidden text in the file: " + bad);
+    for (const bad of [/\bfetch\s*\(/, /XMLHttpRequest/, /WebSocket/, /sendBeacon/, /\bimport\s*\(/, /https?:\/\//, /api[_-]?key/i, /\bsk-[A-Za-z0-9]/, /localStorage/, /@|\/home\/|\/Users\//i]) assert.ok(!bad.test(src), "forbidden text in the file: " + bad);
     assert.ok(!/blender|sculpt|baku|tripo|meshy/i.test(src.replace(/mesh3d-sculpt/g, "")), "no competitor names");
   });
   await t("the menu item is registered: Tools ▸ “✂️ Split for printing…” with id split-pins (needs a browser page for the registry; checked for real in Part 2), and the op is registered and marked INTERNAL", () => {

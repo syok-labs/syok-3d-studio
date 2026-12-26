@@ -197,16 +197,15 @@
     const el = (tag, style, text) => { const e = document.createElement(tag); e.style.cssText = BASE + (style || ""); if (text !== undefined) e.textContent = text; return e; };
     const btn = (label, primary) => { const b = el("button", "padding:5px 12px;border-radius:7px;border:1px solid #3a3358;cursor:pointer;" + (primary ? "background:linear-gradient(135deg,#7C3AED,#6366F1);border-color:transparent;color:#fff;" : "background:#14101F;"), label); b.type = "button"; return b; };
     const inputCss = "background:#14101F;border:1px solid #3a3358;border-radius:6px;padding:3px 6px;";
-    const peek = (b) => { const Lp = root.SyokMesh3DLithophane; return Lp && Lp.peekSize ? Lp.peekSize(b) : undefined; };
 
     /** Picture file → { rgba, w, h } in the browser. Size and header are checked BEFORE the picture is decoded; the long side is capped at 2048 px. */
     async function decodeFile(file) {
       if (!file) throw new Error("No picture was chosen.");
       if (!/^image\//.test(file.type || "") && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || "")) throw new Error("That does not look like a picture. Use a PNG, JPEG, WebP, GIF or BMP file.");
       if (file.size > LIMITS.MAX_FILE_BYTES) throw new Error("This file is " + (file.size / 1048576).toFixed(0) + " MB. Picture files over " + (LIMITS.MAX_FILE_BYTES / 1048576) + " MB are refused; save a smaller copy first.");
-      const head = new Uint8Array(await file.slice(0, 524288).arrayBuffer()), d = peek(head);
-      if (d === undefined) throw new Error("The size check is not available, so the picture was not opened.");
-      if (d && d.w > 0 && d.h > 0) { const why0 = refuseImage(undefined, d.w, d.h); if (why0) throw new Error(why0); }
+      const Lp = root.SyokMesh3DLithophane; if (!Lp || !Lp.peekFile) throw new Error("The size check is not available, so the picture was not opened.");
+      const d = await Lp.peekFile(file); if (!d) throw new Error(Lp.NO_SIZE);
+      const why0 = refuseImage(undefined, d.w, d.h); if (why0) throw new Error(why0);
       let bmp; try { bmp = await createImageBitmap(file); } catch (e) { throw new Error("This picture could not be read. Try saving it again as PNG or JPEG."); }
       const w0 = bmp.width, h0 = bmp.height, why = refuseImage(undefined, w0, h0); if (why) { if (bmp.close) bmp.close(); throw new Error(why); }
       let w = w0, h = h0, src = bmp; const CAP = LIMITS.WORK_MAX_SIDE;
@@ -226,7 +225,7 @@
       const box = el("div", "background:#07050E;border:1px solid #2b2446;border-radius:12px;padding:14px 16px;width:min(640px,96vw);max-height:92vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.6);"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Texture lab");
       box.appendChild(el("div", "font-size:15px;font-weight:600;margin-bottom:4px;", "🧱 Texture lab (maps from a picture)"));
       box.appendChild(el("div", "color:#a79fc7;margin-bottom:8px;", "Makes a height map, a normal map, a roughness map and a shading (AO-like) map from one picture, and checks whether the picture tiles. Your picture stays on this computer."));
-      const pick = el("div", "display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap;"), file = el("input", inputCss + "max-width:260px;"); file.type = "file"; file.accept = "image/*"; file.id = "texFile"; file.setAttribute("aria-label", "Choose a picture");
+      const pick = el("div", "display:flex;gap:8px;align-items:center;margin-bottom:4px;flex-wrap:wrap;"), file = el("input", inputCss + "max-width:260px;"); file.type = "file"; file.accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp"; file.id = "texFile"; file.setAttribute("aria-label", "Choose a picture");
       pick.append(file, el("span", "color:#a79fc7;font-size:12px;", "or paste a picture (Ctrl+V)")); box.appendChild(pick);
       const picInfo = el("div", "color:#a79fc7;font-size:12px;margin-bottom:6px;min-height:16px;", "No picture yet."); picInfo.id = "texPicInfo"; box.appendChild(picInfo);
       const grid = el("div", "display:grid;grid-template-columns:auto 1fr;gap:5px 10px;align-items:center;margin:6px 0;"); box.appendChild(grid);

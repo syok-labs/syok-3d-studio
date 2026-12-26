@@ -242,12 +242,28 @@
   }
   const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]));
 
-  /** One closed-or-open report for a set of triangles (by welded points): every edge must be used exactly twice, once in each direction. */
-  function openEdgesOf(surf, tris) {
-    const { w, count } = weldOf(surf), m = new Map();
-    for (const k of tris) for (let j = 0; j < 3; j++) { const a = w[k * 3 + j], b = w[k * 3 + (j + 1) % 3]; if (a === b) continue; const key = Math.min(a, b) * count + Math.max(a, b); let e = m.get(key); if (!e) { e = [0, 0]; m.set(key, e); } e[a < b ? 0 : 1]++; }
+  /** Open edges of a triangle list by the point NUMBERS in it (3 per triangle): every edge must be used exactly twice, once in each direction. */
+  function openEdgesOf(ids, count) {
+    const m = new Map();
+    for (let k = 0; k < ids.length; k += 3) for (let j = 0; j < 3; j++) { const a = ids[k + j], b = ids[k + (j + 1) % 3]; if (a === b) continue; const key = Math.min(a, b) * count + Math.max(a, b); let e = m.get(key); if (!e) { e = [0, 0]; m.set(key, e); } e[a < b ? 0 : 1]++; }
     let open = 0; for (const e of m.values()) if (!(e[0] === 1 && e[1] === 1)) open++;
     return open;
+  }
+  /**
+   * The point numbers one part's triangles are written with, inside one colour object. A slicer joins triangles by these numbers, not by position, so a
+   * part whose triangles do not share points (an STL, a UV seam) must be joined first or the file is full of open edges. Two ways are counted: the part's
+   * own numbers, and points at the same place (0.0001 mm) joined into one; the one with fewer open edges is written (the part's own on a tie).
+   * Parts are never joined to each other, so two closed parts that touch stay two closed shells. → { tris, ids, open, dropped }
+   */
+  function writtenIds(surf, tris) {
+    const { w, count } = weldOf(surf), own = new Array(tris.length * 3), joined = []; let max = 0; const kept = [];
+    tris.forEach((k, i) => {
+      for (let j = 0; j < 3; j++) { const v = surf.tri[k * 3 + j]; own[i * 3 + j] = v; if (v > max) max = v; }
+      const a = w[k * 3], b = w[k * 3 + 1], c = w[k * 3 + 2]; if (a !== b && b !== c && c !== a) { joined.push(a, b, c); kept.push(k); }
+    });
+    const openOwn = openEdgesOf(own, max + 1); if (!openOwn) return { tris, ids: own, open: 0, dropped: 0 };
+    const openJoined = openEdgesOf(joined, count);
+    return kept.length && openJoined < openOwn ? { tris: kept, ids: joined, open: openJoined, dropped: tris.length - kept.length } : { tris, ids: own, open: openOwn, dropped: 0 };
   }
   function build3MF(model, surf, res, opts) {
     opts = opts || {}; const title = String(opts.title || "model").slice(0, 80), en = new TextEncoder(), warnings = [], notes = [];
@@ -259,15 +275,20 @@
     filaments.forEach((c, oi) => { base += `<base name="${esc("Filament " + (oi + 1))}" displaycolor="${hexOf(res.colours[c])}FF"/>`; });
     base += "</basematerials>";
     filaments.forEach((c, oi) => {
-      const id = oi + 2, vmap = new Map(), vx = [], tx = []; let area = 0;
-      for (const k of used[c]) {
-        const p = surf.parts[surf.part[k]], pi = surf.part[k], row = [];
-        for (let j = 0; j < 3; j++) { const v = surf.tri[k * 3 + j], key = pi * 4294967296 + v; let id2 = vmap.get(key); if (id2 === undefined) { id2 = vmap.size; vmap.set(key, id2); vx.push(`<vertex x="${p.pos[v * 3]}" y="${-p.pos[v * 3 + 2]}" z="${p.pos[v * 3 + 1]}"/>`); } row.push(id2); } // same frame as the studio's own 3MF: (x, y, z) = (x, −z, y), millimetres
-        tx.push(`<triangle v1="${row[0]}" v2="${row[1]}" v3="${row[2]}"/>`); area += A[k];
+      const id = oi + 2, vx = [], tx = []; let area = 0, open = 0, dropped = 0;
+      const byPart = new Map(); for (const k of used[c]) { const pi = surf.part[k]; let l = byPart.get(pi); if (!l) byPart.set(pi, (l = [])); l.push(k); }
+      for (const [pi, list] of byPart) {
+        const p = surf.parts[pi], W = writtenIds(surf, list), vmap = new Map(); open += W.open; dropped += W.dropped;
+        W.tris.forEach((k, i) => {
+          const row = [];
+          for (let j = 0; j < 3; j++) { const v = surf.tri[k * 3 + j], key = W.ids[i * 3 + j]; let id2 = vmap.get(key); if (id2 === undefined) { id2 = vx.length; vmap.set(key, id2); vx.push(`<vertex x="${p.pos[v * 3]}" y="${-p.pos[v * 3 + 2]}" z="${p.pos[v * 3 + 1]}"/>`); } row.push(id2); } // same frame as the studio's own 3MF: (x, y, z) = (x, −z, y), millimetres
+          tx.push(`<triangle v1="${row[0]}" v2="${row[1]}" v3="${row[2]}"/>`); area += A[k];
+        });
       }
-      const open = openEdgesOf(surf, used[c]), nm = "Filament " + (oi + 1) + " " + hexOf(res.colours[c]);
+      if (dropped) warnings.push(dropped + " triangle" + (dropped === 1 ? "" : "s") + " of filament " + (oi + 1) + " thinner than 0.0001 mm " + (dropped === 1 ? "was" : "were") + " left out (far too thin to print).");
+      const nm = "Filament " + (oi + 1) + " " + hexOf(res.colours[c]);
       objs += `<object id="${id}" type="model" name="${esc(nm)}" pid="1" pindex="${oi}"><mesh><vertices>${vx.join("")}</vertices><triangles>${tx.join("")}</triangles></mesh></object>`; build += `<item objectid="${id}"/>`;
-      objects.push({ name: nm, hex: hexOf(res.colours[c]), triangles: used[c].length, points: vmap.size, areaMm2: area, closed: open === 0, openEdges: open, filament: c });
+      objects.push({ name: nm, hex: hexOf(res.colours[c]), triangles: tx.length, points: vx.length, areaMm2: area, closed: open === 0, openEdges: open, filament: c });
     });
     const open = objects.filter((o) => !o.closed);
     if (open.length) warnings.push(open.length === objects.length ? "Every colour object is open (it has edges with no neighbour). That is normal here: where two colours meet, each object ends at the boundary. The objects together fit exactly into the original model, but a slicer may complain about each one on its own." : open.length + " of the " + objects.length + " colour objects are open (edges with no neighbour). Where two colours meet each object ends at the boundary, so this is normal; the objects together fit exactly into the original model.");

@@ -52,13 +52,13 @@ window.__calls=[]; window.__ai = () => ({ ops: [], say: "" });
 window.__room = { chunks:{}, models:{}, chat:[] };
 window.SyokTeam = { room(){ return { ready:()=>true, async call(method, p, body){ window.__calls.push(method+" "+p); const R=window.__room; const seg=p.split("/").filter(Boolean);
   if (seg[0]==="models"){
-    if (seg.length===1 && method==="POST"){ const id="m"+(Object.keys(R.models).length+1); R.models[id]={id,...body,versions:[],ready:false,createdBy:"Lau"}; return {status:200,body:{model:R.models[id]}}; }
+    if (seg.length===1 && method==="POST"){ const id="m"+(Object.keys(R.models).length+1); R.models[id]={id,...body,versions:[],ready:false,createdBy:"Owner"}; return {status:200,body:{model:R.models[id]}}; }
     if (seg.length===1 && method==="GET") return {status:200,body:{models:Object.values(R.models).filter(m=>m.ready).map(m=>({...m,versions:m.versions.length,canDelete:true}))}};
     const m=R.models[seg[1]]; if(!m) return {status:404,body:{message:"no"}};
     if (seg[2]==="chunk" && method==="PUT"){ R.chunks[seg[1]+":"+seg[3]]=body.b64; return {status:200,body:{ok:true}}; }
     if (seg[2]==="chunk" && method==="GET") return {status:200,body:{b64:R.chunks[seg[1]+":"+seg[3]]}};
-    if (seg[2]==="commit"){ m.ready=true; m.versions.push({v:1,ops:body.ops||[],note:"",by:"Lau"}); return {status:200,body:{model:m}}; }
-    if (seg[2]==="versions"){ if(body.baseVersion!==m.versions.length) return {status:409,body:{}}; const v={v:m.versions.length+1,ops:body.ops,note:body.note,by:"Lau"}; m.versions.push(v); return {status:200,body:{version:v}}; }
+    if (seg[2]==="commit"){ m.ready=true; m.versions.push({v:1,ops:body.ops||[],note:"",by:"Owner"}); return {status:200,body:{model:m}}; }
+    if (seg[2]==="versions"){ if(body.baseVersion!==m.versions.length) return {status:409,body:{}}; const v={v:m.versions.length+1,ops:body.ops,note:body.note,by:"Owner"}; m.versions.push(v); return {status:200,body:{version:v}}; }
     if (seg.length===2 && method==="GET") return {status:200,body:{model:m}};
   }
   if (seg[0]==="chat") { R.chat.push(body.text); return {status:200,body:{ok:true}}; }
