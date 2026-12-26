@@ -72,10 +72,10 @@
   document.addEventListener("syok3d:help", (e) => { if (e.detail === "about") showSplash(); else if (e.detail === "shortcuts") openDialog(keys); });
 
   // ------------------------------------------------------------- what another page of the site asked for, in the address:
-  //   ?open=<id>    a 3D file, or a written brief, that page left in this browser (database "syok-3d-handoff"); it is taken out and deleted
+  //   ?open=<id>    a 3D file, or a written brief, that page left in this browser (database "syok-3d-handoff", one for each account, like the projects); it is taken out and deleted
   //   ?shared=<id>  a model shared with the team
   // The address is cleaned at once, so a reload or a copied link does not ask again.
-  const HAND = "syok-3d-handoff", HAND_KEEP = 10 * 60000;
+  const HAND = bridge.dbName ? bridge.dbName("syok-3d-handoff") : "syok-3d-handoff", HAND_KEEP = 10 * 60000;
   function takeItem(id) {
     return new Promise((res, rej) => {
       const q = indexedDB.open(HAND, 1); q.onupgradeneeded = () => q.result.createObjectStore("items", { keyPath: "id" }); q.onerror = () => rej(q.error);
