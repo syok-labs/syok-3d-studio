@@ -95,7 +95,7 @@
   function saveSizes() { try { localStorage.setItem(KEY, JSON.stringify(sizes)); } catch { /* ok */ } }
   function applySizes(root) {
     const wide = innerWidth > 820, r = root || $("m3Pro"); if (!r) return;
-    const maxRight = Math.max(LIM.right[0], Math.min(LIM.right[1], innerWidth - 340)); // never leave the viewport narrower than 300px
+    const maxRight = Math.max(LIM.right[0], Math.min(LIM.right[1], (r.clientWidth || innerWidth) - 340)); // never leave the viewport narrower than 300px (the page's left pane takes width too)
     r.style.setProperty("--bl-right", Math.min(sizes.right, maxRight) + "px"); r.style.setProperty("--bl-out", sizes.out + "px"); r.style.setProperty("--bl-tl", sizes.tl + "px");
     r.dataset.wide = wide ? "1" : "";
   }

@@ -1,5 +1,8 @@
 // 🧊 Syok 3D Studio standalone page (syok-ai.com/syok-3d-studio) in a real browser: the Blender-style layout, the splash, the Outliner,
-// the Timeline (the edit history), resizable areas, and the signed-out sign-in buttons.
+// the Timeline (the edit history), resizable areas, the signed-out sign-in buttons, the left pane (New project, Open a file, From photos,
+// My projects, the account) and the shared Syok header. The header (/syok-header.js) is not part of this repository: the checks of what the
+// page hands to it use a small stand-in and always run; the checks with the real file run when it is found (SYOK_HEADER_FILE, or a
+// syok-ai-web checkout next to this repository) and say so when it is not.
 // Run: node test/syok-3d-studio-standalone.test.cjs      (M3_ALL=1 keeps going after a failure, to list every failing check at once)
 // Same harness style as test/mesh3d-pro-browser.test.cjs: a static server over the repo root, Playwright + Chromium, real three.js from
 // jsdelivr, real WebGL. Only the account bridge (/syok-3d-studio/bridge.js, written separately) is a stand-in here, so the page can be
@@ -8,16 +11,23 @@ let chromium; try { ({ chromium } = require("playwright")); } catch { if (proces
 const fs = require("fs"), path = require("path"), assert = require("assert"), http = require("http");
 const root = process.env.M3_ROOT ? path.resolve(process.env.M3_ROOT) : path.join(__dirname, "..");
 
-const BRIDGE = `window.__signedIn = false; window.__ai = () => ({ ops: [], say: "" });
+const BRIDGE = `window.__signedIn = window.__signedIn || false; window.__ai = () => ({ ops: [], say: "" });
 window.SyokStudioBridge = { signedIn: () => !!window.__signedIn, signInUrl: () => "/app/?signin=1", account: () => ({ initial: "q" }),
-  api: async (p, o) => { const b = JSON.parse(o.body); const r = window.__ai(b.messages); return { text: typeof r === "string" ? r : JSON.stringify(r) }; },
+  api: async (p, o) => { if (p === "/v1/keys") return { providers: [{ provider: "groq", label: "Groq", status: "active" }, { provider: "google", label: "Gemini", status: "active" }] }; if (!p.startsWith("/v1/chat")) return {}; const b = JSON.parse(o.body); const r = window.__ai(b.messages); return { text: typeof r === "string" ? r : JSON.stringify(r) }; },
   apiRaw: async () => ({}), openSheet() {}, isPaid: () => false, showToast() {}, loadTjs: async () => null, workerUrl: () => "", authHeader: async () => ({}) };`;
+
+// a stand-in for /syok-header.js: it keeps what the page handed to mount(), and what the page asked of the header afterwards
+const STUB = `window.SyokHeader = { mount(o) { window.__mount = o; window.__refresh = 0; const b = document.createElement("header"); b.id = "syh"; b.style.cssText = "position:fixed;left:0;right:0;top:0;height:52px;z-index:900"; document.body.insertBefore(b, document.body.firstChild); document.documentElement.classList.add("syh-on");
+  return { refresh() { window.__refresh++; }, menu(btn, items) { window.__menu = items; }, popup(k) { window.__popup = k; }, signOut(to) { window.__signout = to; } }; } };`;
+const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web", "syok-header.js"), "/home/claude/syok-ai-web/syok-header.js"].find((f) => f && fs.existsSync(f));
 
 (async () => {
   let missingBridge = false;
   const server = http.createServer((req, res) => {
     let url = req.url.split("?")[0];
     if (url === "/syok-3d-studio/bridge.js") { if (missingBridge) { res.statusCode = 404; return res.end(); } res.setHeader("Content-Type", "text/javascript"); return res.end(BRIDGE); }
+    if (url === "/stub-header.js") { res.setHeader("Content-Type", "text/javascript"); return res.end(STUB); }
+    if (url === "/syok-header.js" && HEADER) { res.setHeader("Content-Type", "text/javascript"); return res.end(fs.readFileSync(HEADER)); }
     if (url === "/syok-3d-studio") url = "/syok-3d-studio/index.html"; if (url.endsWith("/")) url += "index.html";
     const f = path.join(root, url);
     if (fs.existsSync(f) && fs.statSync(f).isFile()) { res.setHeader("Content-Type", f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html" : "text/javascript"); return res.end(fs.readFileSync(f)); }
@@ -54,16 +64,21 @@ window.SyokStudioBridge = { signedIn: () => !!window.__signedIn, signInUrl: () =
   });
 
   // -------------------------------------------------------------------------- the Blender areas
-  await check("every Blender area exists and is placed: topbar on top, toolbar on the left, viewport in the centre, outliner right-top, properties right-bottom, timeline and status bar at the bottom", async () => {
-    const r = {}; for (const [k, s] of Object.entries(AREAS)) { r[k] = await rect(s); assert.ok(r[k].w > 20 && r[k].h > 10, k + " has a size: " + JSON.stringify(r[k])); }
-    const vw = 1440, vh = 900;
-    assert.ok(r.top.t <= 1 && r.top.w >= vw - 2 && r.top.b < r.toolbar.t + 2, "topbar is the full-width top row");
-    assert.ok(r.toolbar.l <= 1 && r.toolbar.r <= r.viewport.l + 2 && r.toolbar.h > 200, "toolbar is a column at the left edge, left of the viewport");
-    assert.ok(r.viewport.l >= r.toolbar.r - 2 && r.viewport.r <= r.outliner.l + 6 && Math.abs((r.viewport.l + r.viewport.r) / 2 - vw / 2) < vw * 0.2, "viewport is in the middle");
-    assert.ok(r.outliner.l >= r.viewport.r - 2 && r.outliner.t < r.props.t && r.outliner.b <= r.props.t + 6 && Math.abs(r.outliner.l - r.props.l) < 3, "outliner is right-top, above the properties");
-    assert.ok(r.props.r >= vw - 2 && r.props.b <= r.timeline.t + 6, "properties is right-bottom");
-    assert.ok(r.timeline.t >= r.viewport.b - 2 && r.timeline.t >= r.props.b - 6 && r.timeline.w >= vw - 2, "timeline spans the bottom, under the viewport and properties");
-    assert.ok(r.status.t >= r.timeline.b - 2 && r.status.b >= vh - 2 && r.status.w >= vw - 2, "status bar is the very bottom row");
+  await check("every Blender area exists and is placed: topbar on top, toolbar on the left, viewport in the centre, outliner right-top, properties right-bottom, timeline and status bar at the bottom — right of the pane when it is shown, over the whole width when it is hidden", async () => {
+    const vw = 1440, vh = 900; let r;
+    for (const shown of [true, false]) {
+      if (!shown) { await page.click("#s3Toggle"); await W(300); }
+      const L = shown ? 240 : 0, how = shown ? "pane shown: " : "pane hidden: ";
+      r = {}; for (const [k, s] of Object.entries(AREAS)) { r[k] = await rect(s); assert.ok(r[k].w > 20 && r[k].h > 10, how + k + " has a size: " + JSON.stringify(r[k])); }
+      assert.ok(r.top.t <= 1 && Math.abs(r.top.l - L) <= 1 && r.top.w >= vw - L - 2 && r.top.b < r.toolbar.t + 2, how + "topbar is the top row over the whole work area " + JSON.stringify(r.top));
+      assert.ok(Math.abs(r.toolbar.l - L) <= 1 && r.toolbar.r <= r.viewport.l + 2 && r.toolbar.h > 200, how + "toolbar is a column at the left edge, left of the viewport");
+      assert.ok(r.viewport.l >= r.toolbar.r - 2 && r.viewport.r <= r.outliner.l + 6 && Math.abs((r.viewport.l + r.viewport.r) / 2 - (vw + L) / 2) < (vw - L) * 0.2, how + "viewport is in the middle");
+      assert.ok(r.outliner.l >= r.viewport.r - 2 && r.outliner.t < r.props.t && r.outliner.b <= r.props.t + 6 && Math.abs(r.outliner.l - r.props.l) < 3, how + "outliner is right-top, above the properties");
+      assert.ok(r.props.r >= vw - 2 && r.props.b <= r.timeline.t + 6, how + "properties is right-bottom");
+      assert.ok(r.timeline.t >= r.viewport.b - 2 && r.timeline.t >= r.props.b - 6 && r.timeline.w >= vw - L - 2, how + "timeline spans the bottom, under the viewport and properties");
+      assert.ok(r.status.t >= r.timeline.b - 2 && r.status.b >= vh - 2 && r.status.w >= vw - L - 2, how + "status bar is the very bottom row");
+    }
+    await page.click("#s3Toggle"); await W(300);
     const m = await page.evaluate(() => ({ menus: [...document.querySelectorAll("#blTop .m3p-mb")].map((b) => b.textContent.replace(" ▾", "")), ws: [...document.querySelectorAll(".bl-wst")].map((b) => b.textContent), rail: [...document.querySelectorAll(".bl-props .m3p-rb")].map((b) => b.dataset.tab), railBox: (() => { const a = document.querySelector(".bl-props .m3p-rail").getBoundingClientRect(), s = document.getElementById("m3Side").getBoundingClientRect(); return a.right <= s.left + 2 && a.height > 100; })(), logo: document.querySelector(".bl-logo").textContent.trim(), sign: document.querySelector("#blAcct").textContent.trim(), tools: [...document.querySelectorAll(".bl-tb")].map((b) => b.dataset.blTool), version: document.querySelector(".bl-ver").textContent, canvasInViewport: !!document.querySelector("#blViewport #m3View") }));
     assert.deepStrictEqual(m.menus, ["File", "Edit", "Add", "Tools", "Generate", "Export", "View", "Settings", "Help"]); assert.deepStrictEqual(m.ws, ["Layout", "Modeling", "Library", "Colour", "Animation", "Print check", "Photos → 3D", "Astra", "Team"]);
     assert.deepStrictEqual(m.rail, ["edit", "look", "tools", "library", "animate", "check", "astra", "generate", "team", "export"], "every panel tab is still reachable from the vertical tab column"); assert.ok(m.railBox, "the tab column is the left edge of Properties");
@@ -241,6 +256,123 @@ window.SyokStudioBridge = { signedIn: () => !!window.__signedIn, signInUrl: () =
     assert.ok(wide <= 391, "no sideways scroll with a wide font either: " + wide); assert.ok(g.top.b <= g.tb.t + 2 && g.tb.b <= g.vp.t + 2 && g.vp.b <= g.out.t + 2 && g.out.b <= g.pr.t + 2 && g.pr.b <= g.tl.t + 2 && g.tl.b <= g.st.t + 2, "stacked top to bottom: " + JSON.stringify(g));
     assert.ok(g.vp.w >= 385 && g.vp.h >= 300, "the viewport is full width and tall enough"); assert.strictEqual(g.split, "none", "no drag borders on a phone");
     const big = await scan(p, "#sheet-mesh"); assert.deepStrictEqual(big, [], "phone text sizes"); await c.close();
+  });
+
+  // -------------------------------------------------------------------------- the left pane
+  const view = (p) => p.evaluate(() => { const v = document.getElementById("m3View"), c = v.querySelector("canvas"), s = document.getElementById("s3Pane"), r = s.getBoundingClientRect(); return { pane: getComputedStyle(s).display === "none" ? 0 : Math.round(r.width), paneTop: Math.round(r.top), sheet: Math.round(document.getElementById("sheet-mesh").getBoundingClientRect().left), vw: v.clientWidth, vh: v.clientHeight, cw: c ? c.clientWidth : 0, ch: c ? c.clientHeight : 0, bw: c ? c.width : 0, bh: c ? c.height : 0, sx: document.documentElement.scrollWidth, sy: document.documentElement.scrollHeight }; });
+  const fits = (g, how) => { assert.deepStrictEqual([g.cw, g.ch, g.bw, g.bh], [g.vw, g.vh, g.vw, g.vh], how + ": the 3D picture has exactly the size of its area (never stretched) " + JSON.stringify(g)); };
+  const ready = async (p) => { await boot(p); await closeSplash(p); await p.waitForFunction(() => !document.getElementById("s3New").disabled, null, { timeout: 90000 }); };
+  const rows = (p) => p.evaluate(() => [...document.querySelectorAll("#s3List .s3-proj")].map((b) => ({ name: b.querySelector(".s3-nm").textContent, age: b.querySelector("small").textContent, on: b.classList.contains("on") })));
+
+  await check("the pane: 240 px, New project / Open a file / From photos, My projects and the account; hidden means gone and the editor takes the whole width; the 3D picture follows; the choice is remembered", async () => {
+    const { c, p } = await newCtx(); await ready(p); await p.click("#s3New"); await p.waitForFunction(() => document.querySelector("#m3View canvas")); await p.waitForTimeout(500);
+    let g = await view(p); assert.deepStrictEqual([g.pane, g.paneTop, g.sheet], [240, 0, 240]); fits(g, "shown"); const narrow = g.vw;
+    assert.deepStrictEqual(await p.$$eval("#s3Pane .s3-acts button", (b) => b.map((x) => x.textContent.trim())), ["New project", "Open a file", "From photos"]);
+    assert.strictEqual(await p.getAttribute("#s3Toggle", "aria-expanded"), "true");
+    await p.click("#s3Toggle"); await p.waitForTimeout(400); g = await view(p);
+    assert.deepStrictEqual([g.pane, g.sheet], [0, 0], "nothing of the pane is left"); assert.strictEqual(g.vw, narrow + 240); fits(g, "hidden"); assert.ok(g.sx <= 1440 && g.sy <= 900, "no scroll bars");
+    assert.strictEqual(await p.evaluate(() => localStorage.getItem("syok3d.pane")), "off");
+    await p.reload(); await p.waitForSelector("#s3Toggle", { timeout: 90000 }); await closeSplash(p); assert.strictEqual((await view(p)).pane, 0, "still hidden after a reload");
+    await p.click("#s3Toggle"); await p.waitForTimeout(200); assert.strictEqual((await view(p)).pane, 240);
+    await p.setViewportSize({ width: 956, height: 760 }); await p.waitForTimeout(500); g = await view(p); assert.strictEqual(g.pane, 240); assert.ok(g.sx <= 956 && g.sy <= 760, "no scroll bars " + JSON.stringify(g));
+    const q = await p.evaluate(() => { const w = document.querySelector(".bl-ws"); return { s: w.scrollWidth, c: w.clientWidth, right: document.getElementById("blRight").getBoundingClientRect().right }; }); assert.ok(q.s <= q.c + 1 && q.right <= 957, "all workspace tabs fit in the narrower editor " + JSON.stringify(q));
+    await c.close();
+  });
+  await check("New project, From photos and Open a file in the pane do what the menus do; a project that was just changed is saved before it is replaced", async () => {
+    const { c, p } = await newCtx(); await ready(p); await p.click("#s3New"); await p.waitForFunction(() => window.SyokMesh3D._state().hist);
+    await p.evaluate(() => { window.SyokMesh3D._state().name = "First one"; window.SyokMesh3D.api().render(); window.SyokMesh3DPro._run([{ op: "duplicate_part", target: { part: "base plate" }, x: 10 }], "Duplicated."); });
+    assert.strictEqual(await p.evaluate(() => window.SyokMesh3DSave.dirty()), true, "not saved yet: leaving now would lose it");
+    await p.click("#s3New"); await p.waitForFunction(() => window.SyokMesh3D._state().name === "New project");
+    const saved = await p.evaluate(() => window.SyokMesh3DSave.list().then((l) => l.map((x) => [x.name, x.parts]))); assert.deepStrictEqual(saved, [["First one", 2]], "saved first, with the last change");
+    assert.strictEqual(await p.evaluate(() => window.SyokMesh3DSave.dirty()), false, "an untouched New project is not work to lose");
+    await p.click("#s3Photos"); await p.waitForTimeout(200); assert.strictEqual(await p.evaluate(() => window.SyokMesh3D._state().view), "photos");
+    const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.click("#s3Open")]); assert.ok(chooser);
+    await c.close();
+  });
+  await check("My projects: name and age, the open one is marked, the list follows each save; a click opens it the same way as File ▸ My projects, asking first", async () => {
+    const { c, p } = await newCtx(); await ready(p); await p.click("#s3New"); await p.waitForFunction(() => window.SyokMesh3D._state().hist);
+    await p.evaluate(() => { window.SyokMesh3D._state().name = "Cup"; window.SyokMesh3D.api().render(); return window.SyokMesh3DSave.saveNow(); });
+    await p.waitForFunction(() => document.querySelector("#s3List .s3-proj"));
+    assert.deepStrictEqual(await rows(p), [{ name: "Cup", age: "now", on: true }]);
+    await p.click("#s3New"); await p.evaluate(async () => { window.SyokMesh3D._state().name = "Lamp"; window.SyokMesh3D.api().render(); await window.SyokMesh3DSave.saveNow(); });
+    await p.waitForFunction(() => document.querySelectorAll("#s3List .s3-proj").length === 2);
+    assert.deepStrictEqual((await rows(p)).map((r) => [r.name, r.on]), [["Lamp", true], ["Cup", false]]);
+    await p.evaluate(() => new Promise((res, rej) => { const q = indexedDB.open("syok-3d-studio", 1); q.onsuccess = () => { const t = q.result.transaction("projects", "readwrite"), s = t.objectStore("projects"), g = s.getAll(); g.onsuccess = () => { const r = g.result.find((x) => x.name === "Cup"); r.savedAt = Date.now() - 2 * 86400000 - 5000; s.put(r); }; t.oncomplete = () => { window.dispatchEvent(new CustomEvent("syok3d:saved", { detail: "local" })); res(); }; t.onerror = () => rej(t.error); }; }));
+    await p.waitForFunction(() => /2 days ago/.test(document.getElementById("s3List").textContent));
+    const asked = []; let answer = false; p.on("dialog", (d) => { asked.push(d.message()); if (answer) d.accept(); else d.dismiss(); });
+    await p.click('#s3List .s3-proj:has-text("Cup")'); await p.waitForTimeout(300);
+    assert.strictEqual(asked.length, 1); assert.ok(asked[0].startsWith("Open “Cup”?"), asked[0]); assert.strictEqual(await p.evaluate(() => window.SyokMesh3D._state().name), "Lamp", "No keeps what is on screen");
+    answer = true; await p.click('#s3List .s3-proj:has-text("Cup")'); await p.waitForFunction(() => window.SyokMesh3D._state().name === "Cup", null, { timeout: 60000 });
+    await p.waitForFunction(() => document.querySelector("#s3List .s3-proj.on .s3-nm").textContent === "Cup");
+    await p.click('.m3p-mb[data-menu="File"]'); await p.click('.m3p-it[data-act="projects"]'); await p.waitForFunction(() => document.querySelectorAll("#m3Projects .m3-proj").length === 2);
+    await p.click('#m3Projects .m3-proj:has-text("Lamp") >> text=Open'); await p.waitForFunction(() => window.SyokMesh3D._state().name === "Lamp" && !document.getElementById("m3Projects"), null, { timeout: 60000 });
+    await p.waitForFunction(() => document.querySelector("#s3List .s3-proj.on .s3-nm").textContent === "Lamp"); assert.ok(asked[asked.length - 1].startsWith("Open “Lamp”?"), "the window asks the same question");
+    await c.close();
+  });
+  await check("the account row (a copy without the header): a menu with Settings, Get help and Sign in; Settings opens the advanced settings; Escape closes the menu", async () => {
+    const { c, p } = await newCtx(); await ready(p); await p.click("#s3Acct");
+    assert.deepStrictEqual(await p.$$eval("#s3Menu [role=menuitem]", (b) => b.map((x) => x.textContent)), ["Settings", "Get help", "Sign in"]);
+    assert.strictEqual(await p.getAttribute("#s3Menu a", "href"), "/app/?signin=1");
+    await p.keyboard.press("Escape"); assert.strictEqual(await p.locator("#s3Menu").count(), 0);
+    await p.click("#s3Acct"); await p.click('#s3Menu >> text=Settings'); assert.ok(await p.isVisible(".m3as-ov")); await p.click("#m3as-close");
+    await p.click("#s3Acct"); await p.click('#s3Menu >> text=Get help'); assert.ok(await p.isVisible("#splash")); await p.click("#splGo");
+    await c.close();
+  });
+  await check("a phone: the pane is a drawer, closed at first; tapping outside closes it; no sideways scroll", async () => {
+    const { c, p } = await newCtx({ width: 390, height: 844 }); await ready(p);
+    assert.strictEqual((await view(p)).pane, 0); await p.click("#s3Toggle"); let g = await view(p); assert.strictEqual(g.pane, 240); assert.strictEqual(g.sheet, 0, "the drawer lies over the page"); assert.ok(g.sx <= 391);
+    await p.mouse.click(370, 400); await p.waitForTimeout(200); assert.strictEqual((await view(p)).pane, 0);
+    assert.strictEqual(await p.evaluate(() => localStorage.getItem("syok3d.pane")), null, "a drawer is not a remembered choice"); await c.close();
+  });
+
+  // -------------------------------------------------------------------------- the shared header
+  await check("a copy of the page that is not on the Syok site never asks for /syok-header.js and keeps its own top bar", async () => {
+    const { c, p } = await newCtx(); const asked = []; p.on("request", (r) => { if (/syok-header/.test(r.url())) asked.push(r.url()); }); await ready(p);
+    assert.deepStrictEqual(asked, []); assert.ok(await p.isVisible(".bl-logo") && await p.isVisible("#blAcct") && await p.isVisible("#s3Toggle")); await c.close();
+  });
+  await check("if the header cannot be loaded the own top bar stays, complete", async () => {
+    const { c, p } = await newCtx(); await p.addInitScript(() => { window.SYOK_HEADER_URL = "/no-such-header.js"; }); await ready(p);
+    assert.deepStrictEqual(await p.evaluate(() => [...document.documentElement.classList].filter((x) => /^syh/.test(x))), []);
+    assert.ok(await p.isVisible(".bl-logo") && await p.isVisible("#blAcct") && await p.isVisible("#s3Toggle")); assert.strictEqual((await view(p)).paneTop, 0); await c.close();
+  });
+  await check("what the page hands to the header: tool, colours, pane, path, note, busy, search, help — and the old logo and account leave the top bar", async () => {
+    const { c, p } = await newCtx(); await p.addInitScript(() => { window.SYOK_HEADER_URL = "/stub-header.js"; }); await ready(p);
+    const o = await p.evaluate(() => { const m = window.__mount; return { tool: m.tool, name: m.name, theme: m.theme, width: m.pane.width(), open: m.pane.open(), path: m.path().map((x) => x.t), busy: m.busy(), note: m.note(), help: m.help.map((x) => x.label), hrefs: m.help.filter((x) => x.href).map((x) => x.href), lessons: m.lessons.map((x) => x.label) }; });
+    assert.deepStrictEqual(o, { tool: "3d", name: "3D Studio", theme: "dark", width: 240, open: true, path: ["Layout", "New project"], busy: false, note: "", help: ["About 3D Studio", "Shortcuts", "Source code", "Report a problem"], hrefs: ["https://github.com/syok-labs/syok-3d-studio", "https://github.com/syok-labs/syok-3d-studio/issues/new"], lessons: ["About 3D Studio"] });
+    assert.strictEqual(await p.isVisible(".bl-logo"), false); assert.strictEqual(await p.isVisible("#blAcct"), false); assert.strictEqual(await p.isVisible("#s3Toggle"), false);
+    let g = await view(p); assert.deepStrictEqual([g.pane, g.paneTop, g.sheet], [240, 52, 240]); assert.ok(g.sy <= 900, "the editor is as high as the window less the header");
+    assert.strictEqual(await p.evaluate(() => Math.round(document.getElementById("blStatus").getBoundingClientRect().bottom)), 900);
+    await p.evaluate(() => { window.__mount.pane.toggle(); }); assert.deepStrictEqual([(await view(p)).pane, await p.evaluate(() => window.__mount.pane.open())], [0, false]); await p.evaluate(() => window.__mount.pane.toggle());
+    await p.click("#s3New"); await p.waitForFunction(() => window.SyokMesh3D._state().hist);
+    const before = await p.evaluate(() => window.__refresh);
+    await p.click('.bl-wst:has-text("Modeling")'); await p.waitForFunction((n) => window.__refresh > n, before);
+    await p.evaluate(() => { window.SyokMesh3D._state().name = "Vase"; window.SyokMesh3D.api().render(); });
+    assert.deepStrictEqual(await p.evaluate(() => window.__mount.path().map((x) => x.t)), ["Modeling", "Vase"]); assert.strictEqual(await p.evaluate(() => window.__mount.busy()), true, "unsaved");
+    await p.evaluate(() => window.SyokMesh3DSave.saveNow()); assert.strictEqual(await p.evaluate(() => window.__mount.busy()), false);
+    await p.waitForFunction(() => document.querySelector("#s3List .s3-proj"));
+    const found = await p.evaluate(() => window.__mount.search().map((x) => x.t)); for (const t of ["New project", "Open a file", "From photos", "Vase", "Layout", "Print check", "Gear", "Hole / cut", "STL (3D print)", "Advanced settings"]) assert.ok(found.includes(t), "search has " + t + ": " + found.join(" | "));
+    await p.evaluate(() => window.__mount.search().find((x) => x.t === "Animation").run()); assert.strictEqual(await p.evaluate(() => window.__mount.path()[0].t), "Animation");
+    await p.click("#s3Acct"); assert.deepStrictEqual(await p.evaluate(() => window.__menu.map((x) => (x ? x.label : "-"))), ["Settings", "Get help", "-", "Sign in"]);
+    await p.evaluate(() => window.__menu[1].run()); assert.strictEqual(await p.evaluate(() => window.__popup), "help");
+    await p.evaluate(() => { window.__signedIn = true; }); await p.click("#s3Acct"); await p.evaluate(() => window.__menu[3].run()); await p.waitForFunction(() => window.__signout === "/syok-3d-studio/");
+    await c.close();
+  });
+  if (!HEADER) console.log(" - the checks with the real shared header were NOT run: /syok-header.js was not found (set SYOK_HEADER_FILE)");
+  else await check("with the real shared header: it works while the start screen is open; the pane button, path, Tutorial, Help and Providers work, x closes each and the address does not change", async () => {
+    const { c, p } = await newCtx(); await p.addInitScript(() => { window.SYOK_HEADER_URL = "/syok-header.js"; window.__signedIn = true; localStorage.setItem("syok_access_token", "local-mock"); }); await boot(p);
+    await p.waitForSelector("#syh"); assert.ok(await p.isVisible("#splash"));
+    { const g = await p.evaluate(() => [document.getElementById("syh").getBoundingClientRect().bottom, document.querySelector("#splash .spl-card").getBoundingClientRect().top]); assert.ok(g[1] >= g[0], "the start screen opens under the header: " + g); }
+    for (const [b, title] of [["#syhTut", "Tutorial"], ["#syhHelp", "Help"]]) { await p.click(b); assert.strictEqual(await p.textContent("#syhDlgT"), title); await p.keyboard.press("Tab"); assert.ok(await p.evaluate(() => document.getElementById("syhDlg").contains(document.activeElement)), "the keyboard stays in the pop-up"); await p.keyboard.press("Escape"); assert.strictEqual(await p.locator("#syhDlg").count(), 0); assert.ok(await p.isVisible("#splash"), "the start screen is still open"); }
+    await p.click("#splGo"); await p.waitForFunction(() => !document.getElementById("s3New").disabled, null, { timeout: 90000 });
+    const address = p.url();
+    const line = await p.evaluate(() => ({ cell: document.querySelector("#syh .syh-l").getBoundingClientRect().right, pane: document.getElementById("s3Pane").getBoundingClientRect().right, top: document.getElementById("blTop").getBoundingClientRect().top }));
+    assert.deepStrictEqual(line, { cell: 240, pane: 240, top: 52 }, "one vertical line, and the menus directly under the header");
+    await p.waitForFunction(() => /Layout.*New project/.test(document.getElementById("syhPath").textContent));
+    await p.click("#syhPane"); await p.waitForTimeout(300); assert.strictEqual((await view(p)).pane, 0); await p.click("#syhPane"); await p.waitForTimeout(300); assert.strictEqual((await view(p)).pane, 240);
+    for (const [b, title] of [["#syhTut", "Tutorial"], ["#syhHelp", "Help"], ["#syhProv", "Your connected providers"]]) { await p.click(b); assert.strictEqual(await p.textContent("#syhDlgT"), title); await p.click("#syhDlg .syh-x"); assert.strictEqual(await p.locator("#syhDlg").count(), 0); assert.strictEqual(p.url(), address); }
+    await p.waitForFunction(() => /2 provider/.test(document.getElementById("syhProv").textContent));
+    await p.click("#syhHelp"); await p.click('#syhDlg button:has-text("Shortcuts")'); assert.ok(await p.isVisible("#keys")); await p.click("#keysClose");
+    await c.close();
   });
 
   console.log("\nconsole / page errors:", errors.length ? errors : "none"); assert.deepStrictEqual(errors, [], "no console errors");
