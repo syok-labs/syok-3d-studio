@@ -60,6 +60,7 @@
   $("splKeys").addEventListener("click", () => openDialog(keys));
   $("keysClose").addEventListener("click", () => closeDialog(keys));
   document.addEventListener("keydown", (e) => {
+    const t = document.activeElement; if (document.getElementById("syhDlg") || (t && t.closest && t.closest("#syh"))) return; // the shared header and its pop-ups handle their own keys
     if (e.key === "Escape") { if (!keys.hidden) { e.preventDefault(); e.stopPropagation(); closeDialog(keys); } else if (splashOpen()) { e.preventDefault(); e.stopPropagation(); closeSplash(false); } }
     if (e.key === "Tab") { const d = !keys.hidden ? keys : splashOpen() ? splash : null; if (!d) return; const f = [...d.querySelectorAll("button:not(:disabled),a[href],input")].filter((x) => x.offsetParent !== null); if (!f.length) return; const first = f[0], last = f[f.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } else if (!d.contains(document.activeElement)) { e.preventDefault(); first.focus(); } }
   }, true);

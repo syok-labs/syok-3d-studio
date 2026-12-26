@@ -358,12 +358,12 @@ const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web
     await c.close();
   });
   if (!HEADER) console.log(" - the checks with the real shared header were NOT run: /syok-header.js was not found (set SYOK_HEADER_FILE)");
-  else await check("with the real shared header: the start screen covers it; the pane button, path, Tutorial, Help and Providers work, x closes each and the address does not change", async () => {
+  else await check("with the real shared header: it works while the start screen is open; the pane button, path, Tutorial, Help and Providers work, x closes each and the address does not change", async () => {
     const { c, p } = await newCtx(); await p.addInitScript(() => { window.SYOK_HEADER_URL = "/syok-header.js"; window.__signedIn = true; localStorage.setItem("syok_access_token", "local-mock"); }); await boot(p);
     await p.waitForSelector("#syh"); assert.ok(await p.isVisible("#splash"));
-    assert.strictEqual(await p.evaluate(() => !!document.elementFromPoint(20, 26).closest("#splash")), true, "the start screen is above the header, nothing of it is cut off");
-    assert.strictEqual(await p.evaluate(() => document.getElementById("syh").inert), true);
-    await p.click("#splGo"); await p.waitForFunction(() => !document.getElementById("syh").inert && !document.getElementById("s3New").disabled, null, { timeout: 90000 });
+    { const g = await p.evaluate(() => [document.getElementById("syh").getBoundingClientRect().bottom, document.querySelector("#splash .spl-card").getBoundingClientRect().top]); assert.ok(g[1] >= g[0], "the start screen opens under the header: " + g); }
+    for (const [b, title] of [["#syhTut", "Tutorial"], ["#syhHelp", "Help"]]) { await p.click(b); assert.strictEqual(await p.textContent("#syhDlgT"), title); await p.keyboard.press("Tab"); assert.ok(await p.evaluate(() => document.getElementById("syhDlg").contains(document.activeElement)), "the keyboard stays in the pop-up"); await p.keyboard.press("Escape"); assert.strictEqual(await p.locator("#syhDlg").count(), 0); assert.ok(await p.isVisible("#splash"), "the start screen is still open"); }
+    await p.click("#splGo"); await p.waitForFunction(() => !document.getElementById("s3New").disabled, null, { timeout: 90000 });
     const address = p.url();
     const line = await p.evaluate(() => ({ cell: document.querySelector("#syh .syh-l").getBoundingClientRect().right, pane: document.getElementById("s3Pane").getBoundingClientRect().right, top: document.getElementById("blTop").getBoundingClientRect().top }));
     assert.deepStrictEqual(line, { cell: 240, pane: 240, top: 52 }, "one vertical line, and the menus directly under the header");

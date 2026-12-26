@@ -169,11 +169,11 @@
     return out;
   }
 
-  // ---------------------------------------------------------------- the start screen and dialogs keep everything behind them out of reach
+  // ---------------------------------------------------------------- the start screen and dialogs keep the pane behind them out of reach; the shared header stays above them and works
   const covers = [$("splash"), $("keys")].filter(Boolean);
   function behind() {
     const on = covers.some((el) => !el.hidden && getComputedStyle(el).display !== "none");
-    pane.inert = on; const bar = $("syh"); if (bar) bar.inert = on;
+    pane.inert = on;
   }
   const watch = new MutationObserver(behind); for (const el of covers) watch.observe(el, { attributes: true, attributeFilter: ["hidden"] });
   watch.observe(html, { attributes: true, attributeFilter: ["data-splash"] });
