@@ -1,18 +1,50 @@
 /* Syok 3D Studio standalone page (syok-ai.com/syok-3d-studio): the page around the editor. Self-contained: no theme.css, no web fonts.
  * The editor's own areas are styled by /app/mesh3d-blender.css; colours come from its --bl-* tokens. The only colour literals of
  * this file are the splash artwork's, defined once in the :root block below. */
-:root{--art-top:#8f7be0;--art-left:#5a43b0;--art-right:#3b2a7a;--art-hole:#1d1d1d;--art-wall:#2b2155;--art-wire:#cfc4f5;--art-grid:#555555}
+:root{--art-top:#8f7be0;--art-left:#5a43b0;--art-right:#3b2a7a;--art-hole:#1d1d1d;--art-wall:#2b2155;--art-wire:#cfc4f5;--art-grid:#555555;--s3-top:0px;--s3-w:240px}
+/* the shared header (on the Syok site) is 52px high and fixed at the top */
+html.syh-wait,html.syh-on{--s3-top:52px}
 *,*::before,*::after{box-sizing:border-box}
 html,body{height:100%;margin:0;padding:0}
-body{background:var(--bl-bg);color:var(--bl-text);font:12px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+body{padding-top:var(--s3-top);background:var(--bl-bg);color:var(--bl-text);font:12px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
 a{color:var(--bl-acc-2)}
 :focus-visible{outline:2px solid var(--bl-acc-2);outline-offset:2px}
 .skip{position:absolute;left:8px;top:-60px;z-index:300;padding:6px 10px;border-radius:3px;background:var(--bl-acc);color:var(--bl-white);text-decoration:none}
 .skip:focus{top:6px}
-#sheet-mesh{display:block;height:100vh;height:100dvh;min-height:0}
+#sheet-mesh{display:block;height:calc(100vh - var(--s3-top));height:calc(100dvh - var(--s3-top));min-height:0}
+/* the left pane (pane.js): hidden means gone, the editor takes the whole width */
+.s3-pane{display:none;position:fixed;left:0;top:var(--s3-top);bottom:0;width:var(--s3-w);z-index:40;flex-direction:column;gap:2px;padding:8px;background:var(--bl-panel-2);border-right:1px solid var(--bl-line);font-size:13px}
+html.s3-pane-on .s3-pane,html.s3-drawer .s3-pane{display:flex}
+html.s3-pane-on #sheet-mesh{margin-left:var(--s3-w)}
+.s3-acts{display:flex;flex-direction:column;gap:2px;flex:none}
+.s3-row{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;margin:0;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--bl-text);font:inherit;text-align:left;cursor:pointer}
+.s3-row svg{flex:none}
+.s3-row:hover:not(:disabled){background:var(--bl-line-2)}
+.s3-row:disabled{opacity:.45;cursor:default}
+.s3-h{flex:none;margin:12px 10px 4px;font-size:12px;font-weight:600;color:var(--bl-dim)}
+.s3-list{flex:1;min-height:0;overflow:auto}
+.s3-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s3-proj small{flex:none;font-size:11px;color:var(--bl-dim)}
+.s3-proj.on{background:var(--bl-head)}
+.s3-empty{margin:4px 10px;color:var(--bl-dim);font-size:12px}
+.s3-acct{flex:none}
+.s3-av{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:var(--bl-acc);color:var(--bl-white);font-size:12px;font-weight:600}
+.s3-shade{position:fixed;left:0;right:0;top:var(--s3-top);bottom:0;z-index:850;background:rgba(0,0,0,.5)}
+.s3-shade[hidden]{display:none}
+.s3-menu{position:fixed;z-index:9100;width:224px;padding:6px;border-radius:10px;border:1px solid var(--bl-line-2);background:var(--bl-panel);box-shadow:0 12px 40px rgba(0,0,0,.55);font-size:13px}
+.s3-menu button,.s3-menu a{display:block;width:100%;margin:0;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--bl-text);font:inherit;text-align:left;text-decoration:none;cursor:pointer}
+.s3-menu button:hover,.s3-menu a:hover{background:var(--bl-line-2)}
+.s3-menu hr{border:0;border-top:1px solid var(--bl-line-2);margin:6px 0}
+.s3-tg{display:grid;place-items:center;flex:none;width:30px;height:28px;align-self:center;margin:0 4px 0 0;padding:0;border:0;border-radius:4px;background:transparent;color:var(--bl-text);cursor:pointer}
+.s3-tg:hover{background:var(--bl-line-2)}
+/* with the shared header, its own logo, account and pane button are not needed; the start screen and dialogs cover the header */
+html.syh-wait .bl-logo,html.syh-wait #blAcct,html.syh-wait .s3-tg,html.syh-on .bl-logo,html.syh-on #blAcct,html.syh-on .s3-tg{display:none}
+html.syh-on .spl,html.syh-on .skip{z-index:950}
+/* without the logo and account the menus and tabs fit one row in less width */
+@container (min-width:1101px){html.syh-on .bl-ws{order:0;flex:1 1 0}}
 .boot,.noscript{margin:0;padding:16px;color:var(--bl-dim)}
 .noscript{position:fixed;left:0;right:0;bottom:0;background:var(--bl-head);z-index:400}
-@media (max-width:820px){body{overflow:auto}#sheet-mesh{height:auto;min-height:100vh}}
+@media (max-width:820px){body{overflow:auto;height:auto;min-height:100%}#sheet-mesh{height:auto;min-height:calc(100vh - var(--s3-top))}.s3-pane{z-index:860;width:min(var(--s3-w),86vw);box-shadow:8px 0 32px rgba(0,0,0,.5)}.s3-row{min-height:40px}}
 /* splash and dialogs */
 .spl{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(0,0,0,.62)}
 .spl[hidden],[data-splash="off"] #splash{display:none}

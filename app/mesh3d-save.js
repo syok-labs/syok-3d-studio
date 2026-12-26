@@ -55,6 +55,8 @@
     return out.sort((x, y) => y.savedAt - x.savedAt);
   }
   const cloudDel = async (fid) => { const r = await appObj().apiRaw("/v1/store/files/" + fid, { method: "DELETE" }); if (!r.ok && r.status !== 404) throw new Error("cloud delete failed (" + r.status + ")"); };
+  /** Tells the page that the saved projects (or how saving went) changed, so a list on screen can be read again. */
+  const changed = (what) => { try { window.dispatchEvent(new CustomEvent("syok3d:saved", { detail: what })); } catch { /* no window events: nothing to tell */ } };
   async function cloudSaveNow() {
     const rec = cloudRec; if (!rec || cloudBusy || !cloudOn()) return false;
     cloudBusy = true;
@@ -67,7 +69,7 @@
       for (const f of all) if (f.id === rec.id && f.fid !== (up && up.id)) await cloudDel(f.fid); // one file per project: the newest
       const seen = []; for (const f of all) if (!seen.includes(f.id)) seen.push(f.id);
       for (const id of seen.slice(CLOUD_KEEP)) for (const f of all) if (f.id === id) await cloudDel(f.fid).catch(() => undefined);
-      cloudStatus = "saved"; return true;
+      cloudStatus = "saved"; changed("cloud"); return true;
     } catch (e) { cloudStatus = "error: " + (e && e.message || e); return false; } finally { cloudBusy = false; }
   }
   function cloudTick() { if (cloudRec && !cloudBusy && cloudOn() && Date.now() - cloudAt >= CLOUD_EVERY) cloudSaveNow(); }
@@ -81,8 +83,9 @@
       const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb };
       await put(rec); lastPrint = print; status = "saved"; cloudRec = rec;
       const all = (await getAll()).sort((x, y) => y.savedAt - x.savedAt); for (const old of all.slice(KEEP)) await del(old.id);
+      changed("local");
       return true;
-    } catch (e) { status = "error: " + (e && e.message || e); return false; } finally { busy = false; }
+    } catch (e) { status = "error: " + (e && e.message || e); changed("error"); return false; } finally { busy = false; }
   }
 
   function tick() {
@@ -127,6 +130,34 @@
 
 
   // ---------------------------------------------------------------- My projects
+  /** Every saved project, newest first: this browser's copies and, when `cloud` is given, the cloud's, one row for each project. */
+  function merge(local, cloud) {
+    const byId = new Map(); for (const r of local) byId.set(r.id, { id: r.id, name: r.name, savedAt: r.savedAt, local: r }); for (const c of cloud) { const x = byId.get(c.id) || { id: c.id, name: c.name, savedAt: c.savedAt }; x.cloud = c; if (!x.local || c.savedAt > x.savedAt) { x.savedAt = Math.max(x.savedAt || 0, c.savedAt); } byId.set(c.id, x); }
+    return [...byId.values()].sort((x, y) => y.savedAt - x.savedAt);
+  }
+  /** Is there something on screen that is not saved yet (so leaving or replacing it would lose work)? An untouched New project is not work. */
+  function dirty() {
+    const a = api(); if (!a || !a.S.hist) return false; const S = a.S, h = S.hist;
+    if (S.name === "New project" && !h.ops.length && !h.undone.length && h.model.parts.length === 1) return false;
+    return printOf(S) !== lastPrint;
+  }
+  /** Save what is on screen now if it is not saved yet. false = it could not be saved. */
+  async function flush() {
+    for (let i = 0; i < 50 && busy; i++) await new Promise((res) => setTimeout(res, 100)); // a save already running finishes first
+    return dirty() ? saveNow() : true;
+  }
+  const currentId = () => { const a = api(); return a && a.S.hist ? ids.get(a.S.hist) || "" : ""; };
+  /** Open one row of the list. The one way a saved project is opened (the My projects window and the page's left pane): it asks first
+   *  when something is on screen, and saves what has not been saved yet. false = the person said no. */
+  async function openItem(it) {
+    const a = api(); if (a && a.S.hist) {
+      if (!window.confirm("Open “" + it.name + "”? What is on screen now is already saved and stays in My projects.")) return false;
+      if (!(await flush()) && !window.confirm("What is on screen could not be saved just now. Open “" + it.name + "” anyway and lose the unsaved changes?")) return false;
+    }
+    const src = it.local && (!it.cloud || it.local.savedAt >= it.cloud.savedAt) ? it.local : Object.assign({ name: it.name, id: it.id }, it.cloud);
+    await restore(src); const offerBox = document.getElementById("m3Restore"); if (offerBox) { dismissed = true; offerBox.remove(); }
+    changed("open"); return true;
+  }
   async function openList() {
     document.getElementById("m3Projects") && document.getElementById("m3Projects").remove();
     const o = document.createElement("div"); o.id = "m3Projects"; o.setAttribute("role", "dialog"); o.setAttribute("aria-label", "My projects");
@@ -139,14 +170,13 @@
       const note = document.createElement("div"); note.style.cssText = "color:#aaa;margin-bottom:8px"; note.textContent = "Loading…"; box.appendChild(note);
       const local = await getAll().catch(() => []); let cloud = [], cloudMsg = "";
       if (cloudOn()) { try { cloud = await cloudList(); } catch (e) { cloudMsg = "Your cloud could not be reached just now (" + e.message + "). Showing this browser's copies only."; } } else cloudMsg = "Not signed in, so only this browser's copies are shown. Sign in to also keep a copy in your own cloud.";
-      const byId = new Map(); for (const r of local) byId.set(r.id, { id: r.id, name: r.name, savedAt: r.savedAt, local: r }); for (const c of cloud) { const x = byId.get(c.id) || { id: c.id, name: c.name, savedAt: c.savedAt }; x.cloud = c; if (!x.local || c.savedAt > x.savedAt) { x.savedAt = Math.max(x.savedAt || 0, c.savedAt); } byId.set(c.id, x); }
-      const rows = [...byId.values()].sort((x, y) => y.savedAt - x.savedAt);
+      const rows = merge(local, cloud);
       note.textContent = rows.length ? "Saved automatically after each change. Opening one starts a fresh undo history." : "Nothing saved yet. Your project is saved automatically after each change.";
       for (const it of rows) {
         const row = document.createElement("div"); row.className = "m3-proj"; row.style.cssText = "display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #333";
         const name = document.createElement("div"); name.style.cssText = "flex:1;min-width:0"; const nm = document.createElement("div"); nm.textContent = it.name; nm.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap"; const sub = document.createElement("div"); sub.style.cssText = "color:#999;font-size:12px"; sub.textContent = ago(it.savedAt) + " · " + [it.local ? "this browser" : "", it.cloud ? "your cloud" : ""].filter(Boolean).join(" + "); name.append(nm, sub);
-        row.append(name, btn("Open", async () => { try { const a = api(); if (a && a.S.hist && !window.confirm("Open “" + it.name + "”? What is on screen now is already saved and stays in My projects.")) return; const src = it.local && (!it.cloud || it.local.savedAt >= it.cloud.savedAt) ? it.local : Object.assign({ name: it.name, id: it.id }, it.cloud); await restore(src); o.remove(); } catch (e) { note.textContent = "Could not open it: " + e.message; } }, true),
-          btn("Delete", async () => { if (!window.confirm("Delete “" + it.name + "” from " + [it.local ? "this browser" : "", it.cloud ? "your cloud" : ""].filter(Boolean).join(" and ") + "? This cannot be undone.")) return; try { if (it.local) await del(it.id); if (it.cloud) await cloudDel(it.cloud.fid); const a = api(); if (a && a.S.hist && ids.get(a.S.hist) === it.id) { lastPrint = printOf(a.S); cloudRec = null; } await paint(); } catch (e) { note.textContent = "Could not delete: " + e.message; } }));
+        row.append(name, btn("Open", async () => { try { if (await openItem(it)) o.remove(); } catch (e) { note.textContent = "Could not open it: " + e.message; } }, true),
+          btn("Delete", async () => { if (!window.confirm("Delete “" + it.name + "” from " + [it.local ? "this browser" : "", it.cloud ? "your cloud" : ""].filter(Boolean).join(" and ") + "? This cannot be undone.")) return; try { if (it.local) await del(it.id); if (it.cloud) await cloudDel(it.cloud.fid); const a = api(); if (a && a.S.hist && ids.get(a.S.hist) === it.id) { lastPrint = printOf(a.S); cloudRec = null; } changed("delete"); await paint(); } catch (e) { note.textContent = "Could not delete: " + e.message; } }));
         box.appendChild(row);
       }
       const foot = document.createElement("div"); foot.style.cssText = "color:#999;font-size:12px;margin-top:10px"; foot.textContent = (cloudMsg ? cloudMsg + " " : "") + "This browser keeps the last " + KEEP + "; your cloud (your own Cloudflare R2, folder “" + FOLDER + "”) keeps the last " + CLOUD_KEEP + ". Export is still the safest backup."; box.appendChild(foot);
@@ -164,6 +194,6 @@
     window.addEventListener("pagehide", () => { const a = api(); if (a && printOf(a.S) !== lastPrint) saveNow(); }); // best effort
   }
 
-  window.SyokMesh3DSave = { status: () => status, cloudStatus: () => cloudStatus, cloudOn, cloudList, cloudSaveNow, openList, saveNow, list: () => getAll().then((x) => x.sort((p, q) => q.savedAt - p.savedAt)), restore, remove: del, offer, _printOf: printOf };
+  window.SyokMesh3DSave = { status: () => status, cloudStatus: () => cloudStatus, cloudOn, cloudList, cloudSaveNow, openList, openItem, merge, dirty, flush, currentId, saveNow, list: () => getAll().then((x) => x.sort((p, q) => q.savedAt - p.savedAt)), restore, remove: del, offer, _printOf: printOf };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();
