@@ -116,6 +116,13 @@
     return readyPromise;
   }
   function workerUrl() { return personalWorkerUrl; }
+  /** The name of this account's own browser database: the same rule as nameFor() in app/scope.js (the account that used this browser first keeps
+   *  the plain name, every other one gets "name:<id>"), so a project saved in the app is the same project here, and nobody sees another account's. */
+  function dbName(name) {
+    var owner = null, first = null;
+    try { owner = root.localStorage.getItem("syok_owner"); first = root.localStorage.getItem("syok_legacy_owner"); } catch (e) { /* storage blocked: the plain name */ }
+    return !owner || owner === "?" || owner === first ? name : name + ":" + owner;
+  }
   function isPaid() { try { return !ME || !!ME.isAdmin || !!(ME.entitlement && ME.entitlement.allowed); } catch (e) { return true; } }
 
   // ---- calls (copy of api / apiRaw) -------------------------------------------------------------------------------
@@ -191,5 +198,5 @@
   // The account's first letter for the top bar (the e-mail is never shown or sent anywhere by this file).
   function account() { var e = ME && ME.user && ME.user.email ? String(ME.user.email) : ""; var c = e.trim().charAt(0).toUpperCase(); return signedIn() ? { initial: /[A-Z0-9]/.test(c) ? c : "" } : null; }
 
-  root.SyokStudioBridge = { account: account, api: api, apiRaw: apiRaw, openSheet: openSheet, isPaid: isPaid, showToast: showToast, loadTjs: loadTjs, workerUrl: workerUrl, authHeader: authHeader, signedIn: signedIn, signInUrl: signInUrl, ready: ready, safeReturnPath: safeReturnPath };
+  root.SyokStudioBridge = { account: account, api: api, apiRaw: apiRaw, openSheet: openSheet, isPaid: isPaid, showToast: showToast, loadTjs: loadTjs, workerUrl: workerUrl, authHeader: authHeader, signedIn: signedIn, signInUrl: signInUrl, ready: ready, safeReturnPath: safeReturnPath, dbName: dbName };
 })(typeof window !== "undefined" ? window : globalThis);

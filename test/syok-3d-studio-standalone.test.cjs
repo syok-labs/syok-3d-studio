@@ -258,6 +258,37 @@ const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web
     const big = await scan(p, "#sheet-mesh"); assert.deepStrictEqual(big, [], "phone text sizes"); await c.close();
   });
 
+  // -------------------------------------------------------------------------- opened from another page of the site
+  const HANDOFF = async (p, it) => p.evaluate(async (it) => { const C = window.SyokMesh3DCore, g = C.boxGeom(30, 20, 10); if (it.kind === "file") it.file = new File([C.toOBJ({ parts: [C.newPart("mug", g.pos, g.idx)] })], "mug.obj");
+    await new Promise((res, rej) => { const q = indexedDB.open("syok-3d-handoff", 1); q.onupgradeneeded = () => q.result.createObjectStore("items", { keyPath: "id" }); q.onerror = rej; q.onsuccess = () => { const t = q.result.transaction("items", "readwrite"); t.objectStore("items").put(it); t.oncomplete = () => { q.result.close(); res(); }; }; }); }, it);
+  const kept = (p) => p.evaluate(() => new Promise((res) => { const q = indexedDB.open("syok-3d-handoff", 1); q.onsuccess = () => { const g = q.result.transaction("items").objectStore("items").getAllKeys(); g.onsuccess = () => { q.result.close(); res(g.result); }; }; }));
+  const goto = async (p, q) => { await p.goto(URL0 + q); await p.waitForFunction(() => document.querySelector("#m3Pro") && window.SyokMesh3DPro && window.SyokMesh3DPro.engineState, null, { timeout: 90000 }); };
+  const noteOf = (p) => p.evaluate(() => window.SyokMesh3D._state().note);
+  await check("?open=<id>: a 3D file another page left in this browser opens by itself (no splash in the way), is deleted from there with anything older than 10 minutes, and the address is cleaned; a reload does not ask again", async () => {
+    const { c, p } = await newCtx(); await boot(p); await HANDOFF(p, { id: "h1234567890", at: Date.now(), kind: "file" }); await HANDOFF(p, { id: "hold00000000", at: Date.now() - 11 * 60000, kind: "brief", text: "old" }); await HANDOFF(p, { id: "hother000000", at: Date.now(), kind: "brief", text: "for another tab" });
+    await goto(p, "?open=h1234567890&v=7#x"); await p.waitForFunction(() => window.SyokMesh3D._state().hist, null, { timeout: 30000 });
+    const g = await p.evaluate(() => { const S = window.SyokMesh3D._state(); return { size: window.SyokMesh3DCore.modelBox(S.hist.model).size.map(Math.round), url: location.search + location.hash, splash: document.getElementById("splash").hidden, inert: document.getElementById("sheet-mesh").inert }; });
+    assert.deepStrictEqual(g, { size: [30, 20, 10], url: "?v=7#x", splash: true, inert: false }); assert.deepStrictEqual(await kept(p), ["hother000000"]); await c.close();
+  });
+  await check("?open=<id> with a written brief: the AI shape boxes are open with the brief in them and nothing is started; an id that is not there says how to open the file by hand; a malformed id does nothing", async () => {
+    const { c, p } = await newCtx(); await boot(p); await HANDOFF(p, { id: "hbrief000000", at: Date.now(), kind: "brief", text: "a small wooden chair" });
+    await goto(p, "?open=hbrief000000"); await p.waitForFunction(() => /brief is in the AI shape boxes/.test(window.SyokMesh3D._state().note), null, { timeout: 30000 }); assert.deepStrictEqual(await p.evaluate(() => [document.getElementById("m3TcPrompt").value, document.getElementById("m3pTprompt").value, !!window.SyokMesh3D._state().hist]), ["a small wooden chair", "a small wooden chair", false]);
+    await goto(p, "?open=hmissing0000"); await p.waitForFunction(() => /did not arrive/.test(window.SyokMesh3D._state().note), null, { timeout: 30000 });
+    await goto(p, "?open=" + encodeURIComponent('"><img src=x>')); await p.waitForTimeout(600); assert.deepStrictEqual([await p.evaluate(() => location.search), (await noteOf(p)) || ""], ["", ""]); assert.ok(await p.isVisible("#splash"), "the page opens as usual"); await c.close();
+  });
+  const TEAM = `window.__team = { connects: 0, calls: [], ok: true }; window.SyokTeam = { init() {}, room() { const T = window.__team; return { ready: () => !!T.on, connect: async () => { T.connects++; if (T.ok) T.on = true; return !!T.on; }, async call(m, path) { T.calls.push(m + " " + path); const text = btoa("v 0 0 0\\nv 10 0 0\\nv 0 10 0\\nv 0 0 10\\nf 1 3 2\\nf 1 2 4\\nf 2 3 4\\nf 1 4 3\\n");
+    if (path === "/models") return { status: 200, body: { models: [] } }; if (path === "/models/ab12cd34ef") return { status: 200, body: { model: { id: "ab12cd34ef", name: "Shared tetra", file: "t.obj", mime: "text/plain", chunks: 1, versions: [{ v: 1, ops: [] }] } } }; if (path === "/models/ab12cd34ef/chunk/0") return { status: 200, body: { b64: text } }; return { status: 404, body: { message: "No such model." } }; } }; } };`;
+  const signedCtx = async () => { const x = await newCtx(); await x.p.addInitScript(() => { window.__signedIn = true; let b; Object.defineProperty(window, "SyokStudioBridge", { configurable: true, get: () => b, set: (v) => { b = v; v.ready = async () => {}; } }); }); await x.p.route("**/app/team.js", (r) => r.fulfill({ status: 200, contentType: "text/javascript", body: TEAM })); return x; };
+  await check("Team: a visit alone never connects to the team; the Team tab connects, and ?shared=<id> connects and opens the shared model", async () => {
+    const { c, p } = await signedCtx(); await boot(p); await p.waitForFunction(() => window.__team); await p.waitForTimeout(500); assert.deepStrictEqual(await p.evaluate(() => [window.__team.connects, window.__team.calls.length]), [0, 0], "nothing is asked of the team on a visit");
+    await closeSplash(p); await p.click('.m3p-rb[data-tab="team"]'); await p.waitForFunction(() => window.__team.calls.includes("GET /models"), null, { timeout: 10000 }); assert.strictEqual(await p.evaluate(() => window.__team.connects), 1);
+    await goto(p, "?shared=ab12cd34ef"); await p.waitForFunction(() => window.SyokMesh3D._state().hist, null, { timeout: 30000 }); await p.waitForFunction(() => /Opened “Shared tetra” v1/.test(window.SyokMesh3D._state().note)); assert.deepStrictEqual(await p.evaluate(() => [window.SyokMesh3D._state().shared.id, location.search]), ["ab12cd34ef", ""]); await c.close();
+  });
+  await check("Team: without a team (or signed out) a shared link and the Team tab say in plain words what to do", async () => {
+    const { c, p } = await signedCtx(); await p.addInitScript(() => { const t = setInterval(() => { if (window.__team) { window.__team.ok = false; clearInterval(t); } }, 1); }); await goto(p, "?shared=ab12cd34ef"); await p.waitForFunction(() => /not connected to a team yet/.test(window.SyokMesh3D._state().note), null, { timeout: 30000 }); await c.close();
+    const o = await newCtx(); await goto(o.p, "?shared=ab12cd34ef"); await o.p.waitForFunction(() => /Sign in to Syok AI to open a model/.test(window.SyokMesh3D._state().note), null, { timeout: 30000 }); await o.c.close();
+  });
+
   // -------------------------------------------------------------------------- the left pane
   const view = (p) => p.evaluate(() => { const v = document.getElementById("m3View"), c = v.querySelector("canvas"), s = document.getElementById("s3Pane"), r = s.getBoundingClientRect(); return { pane: getComputedStyle(s).display === "none" ? 0 : Math.round(r.width), paneTop: Math.round(r.top), sheet: Math.round(document.getElementById("sheet-mesh").getBoundingClientRect().left), vw: v.clientWidth, vh: v.clientHeight, cw: c ? c.clientWidth : 0, ch: c ? c.clientHeight : 0, bw: c ? c.width : 0, bh: c ? c.height : 0, sx: document.documentElement.scrollWidth, sy: document.documentElement.scrollHeight }; });
   // the browser tells the 3D view its new size with its next drawn frame, which can take a while on a slow test machine: wait for that frame (at most 10 s), then measure; fits() is unchanged and fails if it never came
@@ -282,10 +313,11 @@ const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web
   });
   await check("New project, From photos and Open a file in the pane do what the menus do; a project that was just changed is saved before it is replaced", async () => {
     const { c, p } = await newCtx(); await ready(p); await p.click("#s3New"); await p.waitForFunction(() => window.SyokMesh3D._state().hist);
+    await p.waitForFunction(() => window.SyokMesh3DPro.engineState !== "loading", null, { timeout: 90000 }); // until the cutting engine is there, a step waits for it and would not be made yet when New project is pressed
     await p.evaluate(() => { window.SyokMesh3D._state().name = "First one"; window.SyokMesh3D.api().render(); window.SyokMesh3DPro._run([{ op: "duplicate_part", target: { part: "base plate" }, x: 10 }], "Duplicated."); });
     assert.strictEqual(await p.evaluate(() => window.SyokMesh3DSave.dirty()), true, "not saved yet: leaving now would lose it");
     await p.click("#s3New"); await p.waitForFunction(() => window.SyokMesh3D._state().name === "New project");
-    const saved = await p.evaluate(() => window.SyokMesh3DSave.list().then((l) => l.map((x) => [x.name, x.parts]))); assert.deepStrictEqual(saved, [["First one", 2]], "saved first, with the last change");
+    /* (on a slow machine the autosave has already kept the new, empty project as well) */ const saved = await p.evaluate(() => window.SyokMesh3DSave.list().then((l) => l.map((x) => [x.name, x.parts]))); assert.deepStrictEqual(saved.filter(([name, parts]) => !(name === "New project" && parts === 1)), [["First one", 2]], "saved first, with the last change: " + JSON.stringify(saved));
     assert.strictEqual(await p.evaluate(() => window.SyokMesh3DSave.dirty()), false, "an untouched New project is not work to lose");
     await p.click("#s3Photos"); await p.waitForTimeout(200); assert.strictEqual(await p.evaluate(() => window.SyokMesh3D._state().view), "photos");
     const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.click("#s3Open")]); assert.ok(chooser);
@@ -350,8 +382,8 @@ const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web
     await p.click('.bl-wst:has-text("Modeling")'); await p.waitForFunction((n) => window.__refresh > n, before);
     await p.evaluate(() => { window.SyokMesh3D._state().name = "Vase"; window.SyokMesh3D.api().render(); });
     assert.deepStrictEqual(await p.evaluate(() => window.__mount.path().map((x) => x.t)), ["Modeling", "Vase"]); assert.strictEqual(await p.evaluate(() => window.__mount.busy()), true, "unsaved");
-    await p.evaluate(() => window.SyokMesh3DSave.saveNow()); assert.strictEqual(await p.evaluate(() => window.__mount.busy()), false);
-    await p.waitForFunction(() => document.querySelector("#s3List .s3-proj"));
+    assert.strictEqual(await p.evaluate(() => window.SyokMesh3DSave.flush()), true); /* (flush: an autosave that is already running finishes first) */ assert.strictEqual(await p.evaluate(() => window.__mount.busy()), false);
+    await p.waitForFunction(() => [...document.querySelectorAll("#s3List .s3-proj")].some((b) => /Vase/.test(b.textContent)), null, { timeout: 15000 }); // the list is read again just after a save (an earlier autosave may still show its old name)
     const found = await p.evaluate(() => window.__mount.search().map((x) => x.t)); for (const t of ["New project", "Open a file", "From photos", "Vase", "Layout", "Print check", "Gear", "Hole / cut", "STL (3D print)", "Advanced settings"]) assert.ok(found.includes(t), "search has " + t + ": " + found.join(" | "));
     await p.evaluate(() => window.__mount.search().find((x) => x.t === "Animation").run()); assert.strictEqual(await p.evaluate(() => window.__mount.path()[0].t), "Animation");
     await p.click("#s3Acct"); assert.deepStrictEqual(await p.evaluate(() => window.__menu.map((x) => (x ? x.label : "-"))), ["Settings", "Get help", "-", "Sign in"]);

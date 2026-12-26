@@ -170,6 +170,17 @@ let base;
       await setStorage(page, { at: "AT-late", rt: "RT-late" });
       eq(await page.evaluate(async () => { await SyokStudioBridge.ready(); return SyokStudioBridge.workerUrl(); }), PERSONAL, "signed in later: ready() learns the personal Worker then"); await ctx.close();
     }
+    // 4b. the account's own browser database has the name the app gives it (app/scope.js nameFor)
+    {
+      const { ctx, page } = await open(browser);
+      const nm = (owner, first) => page.evaluate(([o, f]) => { for (const [k, v] of [["syok_owner", o], ["syok_legacy_owner", f]]) if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); return SyokStudioBridge.dbName("syok-3d-studio"); }, [owner, first]);
+      eq(await nm(null, null), "syok-3d-studio", "nobody signed in on this browser yet: the plain name");
+      eq(await nm("u1", "u1"), "syok-3d-studio", "the account that used this browser first keeps the plain name");
+      eq(await nm("u2", "u1"), "syok-3d-studio:u2", "another account has its own");
+      eq(await nm("?", "?"), "syok-3d-studio", "an owner that is not known yet: the plain name");
+      await ctx.close();
+    }
+
     // 5. the way back after signing in
     {
       const { ctx, page } = await open(browser);

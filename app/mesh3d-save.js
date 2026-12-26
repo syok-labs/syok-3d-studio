@@ -15,8 +15,9 @@
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
       try {
-        // On syok-ai.com the database name carries the signed-in account (SyokScope), so two people on one browser never see each other's last project. The standalone page has no SyokScope and uses the plain name.
-        (window.SyokScope && window.SyokScope.dbName ? window.SyokScope.dbName(DB) : Promise.resolve(DB)).then((name) => {
+        // On syok-ai.com the database name carries the signed-in account (SyokScope), so two people on one browser never see each other's last project. The standalone page has no SyokScope: its account bridge gives the same name.
+        const by = [window.SyokScope, window.SyokStudioBridge].find((x) => x && x.dbName);
+        Promise.resolve(by ? by.dbName(DB) : DB).then((name) => {
           const q = indexedDB.open(name, 1);
           q.onupgradeneeded = () => { q.result.createObjectStore(STORE, { keyPath: "id" }); };
           q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error || new Error("IndexedDB failed")); q.onblocked = () => rej(new Error("IndexedDB blocked"));

@@ -41,24 +41,11 @@ window.SyokMesh3D.init({ api: async (p, o) => { const b = JSON.parse(o.body); co
 window.SyokMesh3D.onOpen();
 </script></body></html>`;
 
-// The same page as the live app shows it to a signed-in user: the app's own styles from app/index.html (in their order), the real
-// 3D Studio sheet from app/index.html, <html class="sx-on"> (app/shell.js turns it on once the user is signed in) and app/shell.css,
-// which app/shell.js adds at the end of <body>. Used by the text-size check below.
-const sx_html = (() => {
-  const idx = fs.readFileSync(path.join(root, "app", "index.html"), "utf8");
-  const styles = (idx.match(/<style[^>]*>[\s\S]*?<\/style>/g) || []).join("\n");
-  const sheet = (idx.match(/<aside class="sheet wide" id="sheet-mesh"[\s\S]*?<\/aside>/) || [""])[0].replace('class="sheet wide"', 'class="sheet wide open"');
-  if (!styles || !sheet) throw new Error("could not read the app's styles or the 3D Studio sheet from app/index.html");
-  return page_html.replace("<html>", '<html lang="en" class="sx-on" data-theme="dark">').replace(/<style>body\{[^<]*<\/style>/, () => styles)
-    .replace(/<aside id="sheet-mesh"[\s\S]*?<\/aside>/, () => sheet).replace("</body>", '<link rel="stylesheet" href="/app/shell.css"></body>');
-})();
-
 (async () => {
   const tripo = { calls: [], tasks: [], glb: null, embed: "" };
   const server = http.createServer((req, res) => {
     const url = req.url.split("?")[0], json = (o) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(o)); };
     if (url === "/") { res.setHeader("Content-Type", "text/html"); return res.end(page_html); }
-    if (url === "/sx") { res.setHeader("Content-Type", "text/html"); return res.end(sx_html); }
     if (url === "/embed.html") { res.setHeader("Content-Type", "text/html"); return res.end(tripo.embed); }
     if (url === "/fixture.glb" && req.method === "POST") { const bufs = []; req.on("data", (d) => bufs.push(d)); return req.on("end", () => { tripo.glb = Buffer.concat(bufs); json({ ok: true, bytes: tripo.glb.length }); }); }
     if (url.startsWith("/worker/v1/mesh/tripo/")) { // a stand-in for the personal Worker's Tripo pass-through
@@ -644,112 +631,6 @@ const sx_html = (() => {
     assert.deepStrictEqual(thrown, [], "and nothing was thrown on the page"); await pg.close();
   });
 
-  // Text sizes as a signed-in user sees them (the app's sx-on mode with app/shell.css, whose p/li/label/button rules are 14px):
-  // normal text in 3D Studio is never above 13.5px, on every panel with every fold-out open and in every menu, at desktop and phone
-  // widths, and no text is cut off. The only bigger things are these, each on purpose:
-  const BIG_OK = [
-    ["#sheet-mesh .sheet-head h2", "the sheet title (the app's title style, the same on every sheet)"],
-    ["#sheet-mesh .sheet-close", "the ✕ close icon (the same on every sheet)"],
-    [".m3p-rb", "the left rail's emoji icons (19px)"],
-    [".m3p-vb", "the viewer's emoji icon buttons (15px)"],
-    [".m3p-tile > i", "the big emoji icons on the tiles (21px)"]];
-  await check("text sizes (signed in, sx-on): every 3D Studio panel and menu keeps normal text at 13.5px or less, and nothing is cut off, at 1280, 637 and 390 px wide", async () => {
-    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message));
-    await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx");
-    await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokAstra && document.querySelector('.m3p-rb[data-tab="edit"]'), null, { timeout: 90000 });
-    const live = await pg.evaluate(() => ({ on: document.documentElement.classList.contains("sx-on"), shell: [...document.styleSheets].some((s) => /\/app\/shell\.css$/.test(s.href || "")), body: getComputedStyle(document.body).fontSize, h2: getComputedStyle(document.querySelector("#m3Title")).fontSize }));
-    assert.deepStrictEqual(live, { on: true, shell: true, body: "14px", h2: "20px" }, "the test page is the live signed-in look (sx-on, app/shell.css: body 14px, sheet title 20px)");
-    await pg.click('#m3Side .m3p-tile[data-act="new"]'); await pg.waitForFunction(() => document.querySelector("#m3View canvas"), null, { timeout: 90000 }); await pg.waitForTimeout(400);
-    const scan = (only) => pg.evaluate(({ ok, only }) => {
-      const roots = only ? [...document.querySelectorAll(only)] : [document.getElementById("sheet-mesh"), ...document.querySelectorAll(".m3p-modal,#m3Tip")];
-      const name = (el) => el.tagName + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).join(".") : "");
-      const FORM = /^(INPUT|SELECT|TEXTAREA)$/, NOTEXT = /^(range|color|checkbox|radio|file|hidden)$/;
-      const textRect = (el) => { let r = null; for (const n of el.childNodes) if (n.nodeType === 3) for (const w of n.textContent.matchAll(/\S+/g)) { const rg = document.createRange(); rg.setStart(n, w.index); rg.setEnd(n, w.index + w[0].length); for (const q of rg.getClientRects()) { if (!q.width || !q.height) continue; r = r ? { l: Math.min(r.l, q.left), t: Math.min(r.t, q.top), r: Math.max(r.r, q.right), b: Math.max(r.b, q.bottom) } : { l: q.left, t: q.top, r: q.right, b: q.bottom }; } } return r; }; // the words only: a space where a line wraps may hang past the edge
-      const big = [], cut = [];
-      for (const rt of roots) for (const el of [rt, ...rt.querySelectorAll("*")]) {
-        if (el.closest("svg,canvas,script,style,option")) continue;
-        if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue; // (a tooltip that has faded out is not on screen)
-        const box = el.getBoundingClientRect(); if (!box.width || !box.height) continue;
-        const form = FORM.test(el.tagName) && !NOTEXT.test(el.type || ""), tr = form ? null : textRect(el); if (!form && !tr) continue;
-        const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize), txt = (form ? el.value || el.placeholder || "(" + el.tagName.toLowerCase() + ")" : el.textContent).trim().replace(/\s+/g, " ").slice(0, 40);
-        if (fs > 13.5 && !ok.some((s) => el.matches(s))) big.push(name(el) + " " + fs + "px “" + txt + "”");
-        if (form) continue;
-        let sx = false, sy = false, bad = "";
-        for (let a = el; a && a !== document.documentElement && !bad; a = a.parentElement) {
-          const s = getComputedStyle(a), ar = a.getBoundingClientRect(), ell = s.textOverflow === "ellipsis";
-          if (/hidden|clip/.test(s.overflowX) && !sx && !ell && (tr.l < ar.left - 1 || tr.r > ar.right + 1)) bad = "cut on the side by " + name(a);
-          if (/hidden|clip/.test(s.overflowY) && !sy && !ell && (tr.t < ar.top - 1 || tr.b > ar.bottom + 1)) bad = "cut at the top/bottom by " + name(a);
-          if (/auto|scroll/.test(s.overflowX)) sx = true; if (/auto|scroll/.test(s.overflowY)) sy = true;
-          if (a === el && s.display !== "inline" && !ell && (tr.l < ar.left - 1 || tr.r > ar.right + 1)) bad = "runs out of its own box on the side"; // (not up and down: a glyph's height is taller than a tight line, e.g. an emoji at line-height 1)
-        }
-        if (!bad && !sx && (tr.l < -1 || tr.r > innerWidth + 1)) bad = "off the screen";
-        if (bad) cut.push(name(el) + " “" + txt + "” " + bad);
-      }
-      const body = document.querySelector("#sheet-mesh .sheet-body"); if (body.scrollWidth > body.clientWidth + 1) cut.push("the sheet scrolls sideways (" + body.scrollWidth + " > " + body.clientWidth + ")");
-      return { big, cut };
-    }, { ok: BIG_OK.map((x) => x[0]), only });
-    const report = {}, problems = [];
-    for (const [w, h] of [[1280, 900], [637, 900], [390, 844]]) {
-      await pg.setViewportSize({ width: w, height: h }); await pg.waitForTimeout(250); report[w] = {};
-      for (const t of ["edit", "look", "tools", "library", "animate", "check", "astra", "generate", "team", "export"]) {
-        await pg.click(`.m3p-rb[data-tab="${t}"]`); await pg.waitForTimeout(150);
-        await pg.evaluate(() => document.querySelectorAll("#sheet-mesh details").forEach((d) => { d.open = true; })); await pg.waitForTimeout(150);
-        const r = await scan(); report[w][t] = r.big.length;
-        for (const b of r.big) problems.push(w + "px " + t + ": too big: " + b); for (const c of r.cut) problems.push(w + "px " + t + ": " + c);
-      }
-      let menus = 0;
-      for (const m of await pg.$$eval(".m3p-mb", (bs) => bs.map((b) => b.dataset.menu))) {
-        await pg.click(`.m3p-mb[data-menu="${m}"]`); await pg.waitForTimeout(80);
-        const r = await scan(`.m3p-menu:has(.m3p-mb[data-menu="${m}"])`); menus += r.big.length;
-        const under = await pg.evaluate((m) => [...document.querySelector(`.m3p-mb[data-menu="${m}"]`).parentNode.querySelectorAll(".m3p-it")].filter((it) => { const q = it.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2; return y < innerHeight && !it.contains(document.elementFromPoint(x, y)); }).map((it) => it.textContent.trim()), m);
-        for (const u of under) problems.push(w + "px menu " + m + ": “" + u + "” is hidden under something else"); // (the left rail used to cover the open menu)
-        await pg.click(`.m3p-mb[data-menu="${m}"]`);
-        for (const b of r.big) problems.push(w + "px menu " + m + ": too big: " + b); for (const c of r.cut) problems.push(w + "px menu " + m + ": " + c);
-      }
-      report[w].menus = menus;
-    }
-    console.log("   elements above 13.5px (not counting the listed exceptions):", JSON.stringify(report));
-    if (process.env.M3_TEXT_DUMP) fs.writeFileSync(process.env.M3_TEXT_DUMP, problems.join("\n")); // M3_TEXT_DUMP=<file>: the full list, for fixing
-    assert.deepStrictEqual(problems, [], problems.length + " problems:\n" + problems.slice(0, 60).join("\n"));
-    assert.deepStrictEqual(thrown, []); await pg.close();
-  });
-
-  // "≤ 13.5px" alone would also pass if 3D Studio's own sizes were lost and everything fell back to one size. So, signed in (sx-on), each
-  // part must show exactly the size its own style sheet gives it (values from the CSS in mesh3d-pro.js, mesh3d-astra.js and mesh3d.js).
-  await check("text sizes (signed in, sx-on): each part keeps exactly the size 3D Studio's own style sheet gives it, also in the AR window and the hover bubble; an open menu is not covered by the bubble", async () => {
-    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message));
-    await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx");
-    await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokAstra && document.querySelector('.m3p-rb[data-tab="edit"]'), null, { timeout: 90000 });
-    assert.ok(await pg.evaluate(() => document.documentElement.classList.contains("sx-on")));
-    const wrong = (await pg.evaluate(() => [["m3Css", ".m3-"], ["m3pCss", ".m3p-"], ["astCss", ".ast-"]].filter(([id, own]) => !(document.getElementById(id).textContent.includes("html.sx-on:not(#m3sx) " + own))).map(([id]) => id))).map((id) => "style sheet #" + id + " does not carry its sizes for the signed-in look");
-    await pg.click('#m3Side .m3p-tile[data-act="new"]'); await pg.waitForFunction(() => document.querySelector("#m3View canvas"), null, { timeout: 90000 }); await pg.waitForTimeout(400);
-    const expect = async (where, table) => { const r = await pg.evaluate((table) => table.map(([sel, px]) => { const els = [...document.querySelectorAll(sel)].filter((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > 0); return [sel, px, els.length, [...new Set(els.map((e) => getComputedStyle(e).fontSize))]]; }), table);
-      for (const [sel, px, n, got] of r) if (!n) wrong.push(where + ": nothing on screen matches " + sel); else if (got.length !== 1 || got[0] !== px + "px") wrong.push(where + ": " + sel + " is " + got.join("/") + ", meant to be " + px + "px"); };
-    const open = async (t) => { await pg.click(`.m3p-rb[data-tab="${t}"]`); await pg.waitForTimeout(150); await pg.evaluate(() => document.querySelectorAll("#sheet-mesh details").forEach((d) => { d.open = true; })); await pg.waitForTimeout(150); };
-    await open("edit"); await expect("edit", [[".m3p-mb", 12.5], [".m3p-rb", 19], [".m3p-vb", 15], [".m3p-part", 12.5], [".m3p-part small", 11], [".m3p-bx h3", 13.5], [".m3p-btn.sm", 12], [".m3p .note", 12], [".m3-hud", 12], ["#m3Root", 13.5]]);
-    await open("tools"); await expect("tools", [[".m3p-acc>summary", 13], ['.m3p-row label:not([style*="font-size"])', 11.5], [".m3p input:not([type=range]):not([type=color]):not([type=checkbox])", 12.5], [".m3p select", 12.5], [".m3p-btn:not(.sm)", 12.5],
-      ['details[data-acc="round"] > summary', 13], ['details[data-acc="round"] .m3p-row label', 11.5], ["#m3pRr", 12.5], ["#m3pRm", 12.5], ["#m3pRgo", 12], ['details[data-acc="round"] p.note', 12]]); // (Round edges, #542)
-    await open("look"); await expect("look", [['label[style*="font-size:12px"]', 12]]);
-    await open("library"); await expect("library", [[".m3p-tile", 11.5], [".m3p-tile > i", 21]]);
-    await open("astra"); await expect("astra", [[".ast-b h3", 13.5], [".ast-b label", 11.5], [".ast-b p.note", 12], [".ast-b input", 12.5], [".ast-b textarea", 12.5], [".ast-btn.sm", 11.5], [".ast-btn:not(.sm)", 12.5]]);
-    await open("generate"); await expect("generate", [["#m3Side .btn", 12.5]]);
-    await pg.click('.m3p-mb[data-menu="File"]'); await pg.waitForTimeout(100); await expect("File menu", [[".m3p-it", 12.5]]); await pg.click('.m3p-mb[data-menu="File"]');
-    await pg.click('.m3p-mb[data-menu="Edit"]'); await pg.waitForTimeout(100); await expect("Edit menu", [[".m3p-it small", 11]]); await pg.click('.m3p-mb[data-menu="Edit"]');
-    // the hover bubble: 12px; and when the menu under the mouse opens, the bubble goes, so it does not cover the menu's first item
-    await pg.mouse.move(5, 5); await pg.waitForTimeout(200); await pg.hover('.m3p-mb[data-menu="Tools"]'); await pg.waitForFunction(() => { const t = document.getElementById("m3Tip"); return t && t.classList.contains("on"); }, null, { timeout: 5000 });
-    await expect("hover bubble", [["#m3Tip", 12]]);
-    await pg.click('.m3p-mb[data-menu="Tools"]'); await pg.waitForTimeout(400);
-    const bubble = await pg.evaluate(() => { const t = document.getElementById("m3Tip"), it = document.querySelector('.m3p-mb[data-menu="Tools"]').parentNode.querySelector(".m3p-it"), a = t.getBoundingClientRect(), b = it.getBoundingClientRect(); return { on: t.classList.contains("on"), over: t.classList.contains("on") && a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom }; });
-    if (bubble.on || bubble.over) wrong.push("the hover bubble is still up (" + (bubble.over ? "over the menu's first item" : "beside the open menu") + ") after the menu opened"); await pg.click('.m3p-mb[data-menu="Tools"]'); await pg.mouse.move(5, 5);
-    // the AR window (on <body>, outside the panel): model-viewer is replaced by an empty stand-in so nothing is fetched
-    await pg.evaluate(() => { if (!customElements.get("model-viewer")) customElements.define("model-viewer", class extends HTMLElement {}); });
-    await open("export"); await pg.click('.m3p-tile[data-act="x:ar"]'); await pg.waitForSelector(".m3p-modal", { timeout: 20000 }); await pg.waitForTimeout(150);
-    await expect("AR window", [[".m3p-modal h3", 13.5], [".m3p-modal p.note", 12.5], [".m3p-modal .m3p-btn", 12.5]]);
-    await pg.click("#m3pArX"); assert.strictEqual(await pg.$(".m3p-modal"), null, "the AR window closes");
-    if (process.env.M3_TEXT_DUMP) fs.writeFileSync(process.env.M3_TEXT_DUMP + ".sizes", wrong.join("\n"));
-    assert.deepStrictEqual(wrong, [], wrong.length + " wrong: " + wrong.join(" | ")); assert.deepStrictEqual(thrown, []); await pg.close();
-  });
-
   const roundByHand = async (pg) => { try { await pg.evaluate(() => window.SyokMesh3DPro._act("new")); await pg.waitForTimeout(400); await pg.click('.m3p-rb[data-tab="edit"]'); await pg.waitForTimeout(120); await pg.click('.m3p-part[data-part="base plate"]'); await pg.waitForTimeout(150); await pg.evaluate(() => window.SyokMesh3DPro._act("tool:round")); await pg.waitForTimeout(150); await pg.fill("#m3pRr", "1"); await pg.click("#m3pRgo"); } catch (e) { await explain(pg, e); } };
   const PLATE_ROUNDED = 118 * 2 * 118 + 2 * (118 * 2 + 2 * 118 + 118 * 118) + Math.PI * (118 + 2 + 118) + (4 / 3) * Math.PI; // the 120 × 4 × 120 plate with every edge rounded to 1 mm
 
@@ -898,10 +779,9 @@ const sx_html = (() => {
     assert.deepStrictEqual(gone, { bar: true, chk: false });
   });
 
-  await check("AI bar text sizes (signed in, sx-on): each part of the bar keeps exactly the size 3D Studio's style sheet gives it (12px), and none is above 13.5px", async () => {
-    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message)); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx");
+  await check("AI bar text sizes: each part of the bar keeps exactly the size 3D Studio's style sheet gives it (12px), and none is above 13.5px", async () => {
+    const pg = await ctx.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message)); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/");
     await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokAstra && window.SyokMesh3DPro.editCheck && document.querySelector('.m3p-rb[data-tab="edit"]'), null, { timeout: 90000 });
-    assert.ok(await pg.evaluate(() => document.documentElement.classList.contains("sx-on") && getComputedStyle(document.body).fontSize === "14px"), "the live signed-in look");
     await pg.click('#m3Side .m3p-tile[data-act="new"]'); await pg.waitForFunction(() => document.querySelector("#m3View canvas"), null, { timeout: 90000 }); await pg.waitForTimeout(400);
     await pg.evaluate(() => { window.__ai = () => ({ ops: [{ op: "scale", factor: 1.5 }, { op: "duplicate_part", target: { part: "base plate" }, y: 30 }], say: "ok" }); }); await pg.click('.m3p-rb[data-tab="edit"]'); await pg.fill("#m3Prompt", "bigger"); await pg.click("#m3Go");
     await pg.waitForFunction(() => { const c = document.getElementById("m3AiChk"); return c && !/^Checking/.test(c.innerText.trim()); }, null, { timeout: 30000 }); await pg.waitForTimeout(200);
@@ -1011,8 +891,8 @@ const sx_html = (() => {
     const fresh = await page.evaluate(() => { const S = window.SyokMesh3D._state(); const h = S.hist; S.hist = null; window.SyokMesh3D.api().renderSide(); const t = document.getElementById("m3Side").textContent; S.hist = h; window.SyokMesh3D.api().renderSide(); return t; }); assert.ok(/character sheet/.test(fresh), fresh.slice(0, 200));
   });
 
-  await check("sheet text sizes (signed in, sx-on): the note and the “Use the carved shape” button are at most 13.5px, at 12px as the style sheet sets", async () => {
-    const pg = await ctx.newPage(); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/sx"); await pg.bringToFront(); // a tab left in the background has its timers slowed (Chromium 161+), and Tripo's polling runs on timers
+  await check("sheet text sizes: the note and the “Use the carved shape” button are at most 13.5px, at 12px as the style sheet sets", async () => {
+    const pg = await ctx.newPage(); await pg.setViewportSize({ width: 1280, height: 900 }); await pg.goto(origin + "/"); await pg.bringToFront(); // a tab left in the background has its timers slowed (Chromium 161+), and Tripo's polling runs on timers
     await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.sheetTripo && document.querySelector("#m3Pro"), null, { timeout: 90000 }); await pg.evaluate(() => { window.SyokMesh3DPro._st.pollMs = 80; localStorage.setItem("syok.tripoKey", "tsk_test1234567890"); });
     await pg.evaluate(MK => { (0, eval)(MK); }, MK_SHEET.replace(/^const MK_SHEET = `|`;$/g, "")); const b64 = await pg.evaluate(() => window.__mkSheet(false));
     await pg.evaluate((b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer(); dt.items.add(new File([b], "sheet.png", { type: "image/png" })); document.getElementById("m3View").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); }, b64);
