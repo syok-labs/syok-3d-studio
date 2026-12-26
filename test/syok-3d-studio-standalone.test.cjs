@@ -19,7 +19,7 @@ window.SyokStudioBridge = { signedIn: () => !!window.__signedIn, signInUrl: () =
 // a stand-in for /syok-header.js: it keeps what the page handed to mount(), and what the page asked of the header afterwards
 const STUB = `window.SyokHeader = { mount(o) { window.__mount = o; window.__refresh = 0; const b = document.createElement("header"); b.id = "syh"; b.style.cssText = "position:fixed;left:0;right:0;top:0;height:52px;z-index:900"; document.body.insertBefore(b, document.body.firstChild); document.documentElement.classList.add("syh-on");
   return { refresh() { window.__refresh++; }, menu(btn, items) { window.__menu = items; }, popup(k) { window.__popup = k; }, signOut(to) { window.__signout = to; } }; } };`;
-const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web", "syok-header.js"), "/home/claude/syok-ai-web/syok-header.js"].find((f) => f && fs.existsSync(f));
+const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web", "syok-header.js")].find((f) => f && fs.existsSync(f));
 
 (async () => {
   let missingBridge = false;
@@ -260,16 +260,18 @@ const HEADER = [process.env.SYOK_HEADER_FILE, path.join(root, "..", "syok-ai-web
 
   // -------------------------------------------------------------------------- the left pane
   const view = (p) => p.evaluate(() => { const v = document.getElementById("m3View"), c = v.querySelector("canvas"), s = document.getElementById("s3Pane"), r = s.getBoundingClientRect(); return { pane: getComputedStyle(s).display === "none" ? 0 : Math.round(r.width), paneTop: Math.round(r.top), sheet: Math.round(document.getElementById("sheet-mesh").getBoundingClientRect().left), vw: v.clientWidth, vh: v.clientHeight, cw: c ? c.clientWidth : 0, ch: c ? c.clientHeight : 0, bw: c ? c.width : 0, bh: c ? c.height : 0, sx: document.documentElement.scrollWidth, sy: document.documentElement.scrollHeight }; });
+  // the browser tells the 3D view its new size with its next drawn frame, which can take a while on a slow test machine: wait for that frame (at most 10 s), then measure; fits() is unchanged and fails if it never came
+  const drawn = (p) => p.waitForFunction(() => { const v = document.getElementById("m3View"), c = v.querySelector("canvas"); return c && c.width === v.clientWidth && c.height === v.clientHeight; }, null, { timeout: 10000 }).catch(() => {});
   const fits = (g, how) => { assert.deepStrictEqual([g.cw, g.ch, g.bw, g.bh], [g.vw, g.vh, g.vw, g.vh], how + ": the 3D picture has exactly the size of its area (never stretched) " + JSON.stringify(g)); };
   const ready = async (p) => { await boot(p); await closeSplash(p); await p.waitForFunction(() => !document.getElementById("s3New").disabled, null, { timeout: 90000 }); };
   const rows = (p) => p.evaluate(() => [...document.querySelectorAll("#s3List .s3-proj")].map((b) => ({ name: b.querySelector(".s3-nm").textContent, age: b.querySelector("small").textContent, on: b.classList.contains("on") })));
 
   await check("the pane: 240 px, New project / Open a file / From photos, My projects and the account; hidden means gone and the editor takes the whole width; the 3D picture follows; the choice is remembered", async () => {
-    const { c, p } = await newCtx(); await ready(p); await p.click("#s3New"); await p.waitForFunction(() => document.querySelector("#m3View canvas")); await p.waitForTimeout(500);
+    const { c, p } = await newCtx(); await ready(p); await p.click("#s3New"); await p.waitForFunction(() => document.querySelector("#m3View canvas")); await p.waitForTimeout(500); await drawn(p);
     let g = await view(p); assert.deepStrictEqual([g.pane, g.paneTop, g.sheet], [240, 0, 240]); fits(g, "shown"); const narrow = g.vw;
     assert.deepStrictEqual(await p.$$eval("#s3Pane .s3-acts button", (b) => b.map((x) => x.textContent.trim())), ["New project", "Open a file", "From photos"]);
     assert.strictEqual(await p.getAttribute("#s3Toggle", "aria-expanded"), "true");
-    await p.click("#s3Toggle"); await p.waitForTimeout(400); g = await view(p);
+    await p.click("#s3Toggle"); await p.waitForTimeout(400); await drawn(p); g = await view(p);
     assert.deepStrictEqual([g.pane, g.sheet], [0, 0], "nothing of the pane is left"); assert.strictEqual(g.vw, narrow + 240); fits(g, "hidden"); assert.ok(g.sx <= 1440 && g.sy <= 900, "no scroll bars");
     assert.strictEqual(await p.evaluate(() => localStorage.getItem("syok3d.pane")), "off");
     await p.reload(); await p.waitForSelector("#s3Toggle", { timeout: 90000 }); await closeSplash(p); assert.strictEqual((await view(p)).pane, 0, "still hidden after a reload");
