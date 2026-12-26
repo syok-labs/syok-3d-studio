@@ -477,11 +477,16 @@ ${aiCheckHtml(ai)}</div>`;
 
   // ---------------------------------------------------------------- team sharing (models live in the owner's Team room)
   const room = () => (window.SyokTeam && window.SyokTeam.room ? window.SyokTeam.room() : null);
-  function needRoom() { const r = room(); if (!r || !r.ready()) throw new Error("Join your Team coding room first (AI Library → 👥 Team coding room), then share from here."); return r; }
+  /** The team room, connected. It is asked only when something here needs it (the start screen's list, the Team tab, Share, a shared model's link). */
+  async function needRoom() {
+    const r = room(); if (r && !r.ready() && r.connect) await r.connect().catch(() => undefined);
+    if (!r || !r.ready()) throw new Error("You are not connected to a team yet. Open Syok → Studio → Team first (create your team space, or join one with the invite), then come back here.");
+    return r;
+  }
   const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
   async function share() {
-    const r = needRoom(); if (!S.hist) return;
+    const r = await needRoom(); if (!S.hist) return;
     if (refuseInBefore()) return;
     if (S.shared) { // a new version = the op log on the same base file (tiny)
       // Opened with edits left out? Then what is on screen is not the whole saved version, and saving it would drop those edits from the newest version for everyone.
@@ -513,7 +518,7 @@ ${aiCheckHtml(ai)}</div>`;
     setNote(`✓ Shared with the team as “${S.name}”.`, "ok"); render();
   }
   async function loadShared() {
-    const side = $("m3Side"); try { const r = needRoom(); const res = await r.call("GET", "/models"); S.sharedList = res.status === 200 ? res.body.models : []; S.sharedErr = res.status === 200 ? "" : (res.body && res.body.message) || "Could not load."; } catch (e) { S.sharedList = []; S.sharedErr = e.message; }
+    const side = $("m3Side"); try { const r = await needRoom(); const res = await r.call("GET", "/models"); S.sharedList = res.status === 200 ? res.body.models : []; S.sharedErr = res.status === 200 ? "" : (res.body && res.body.message) || "Could not load."; } catch (e) { S.sharedList = []; S.sharedErr = e.message; }
     if (side && S.view === "shared") renderShared(side);
   }
   function renderShared(side) {
@@ -523,10 +528,10 @@ ${aiCheckHtml(ai)}</div>`;
     $("m3Back").addEventListener("click", () => { S.view = "edit"; renderSide(); });
     $("m3Refresh").addEventListener("click", () => { S.sharedList = undefined; renderShared(side); loadShared(); });
     side.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openShared(b.dataset.open).catch((e) => setNote(e.message, "err"))));
-    side.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Delete this shared model for everyone?")) return; const r = needRoom(); await r.call("DELETE", `/models/${b.dataset.del}`); if (S.shared && S.shared.id === b.dataset.del) S.shared = null; loadShared(); }));
+    side.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Delete this shared model for everyone?")) return; const r = await needRoom(); await r.call("DELETE", `/models/${b.dataset.del}`); if (S.shared && S.shared.id === b.dataset.del) S.shared = null; loadShared(); }));
   }
   async function openShared(id, version) {
-    const r = needRoom(); setNote("Downloading from the team room…", "");
+    const r = await needRoom(); setNote("Downloading from the team room…", "");
     const meta = await r.call("GET", `/models/${id}`); if (meta.status !== 200) throw new Error((meta.body && meta.body.message) || "No such model.");
     const m = meta.body.model; let data = "";
     for (let i = 0; i < m.chunks; i++) { const c = await r.call("GET", `/models/${id}/chunk/${i}`); if (c.status !== 200) throw new Error("Download failed."); data += c.body.b64; setNote(`Downloading… ${Math.round(((i + 1) / m.chunks) * 100)}%`, ""); }

@@ -66,9 +66,6 @@ This repository is where Syok 3D Studio's code is developed and tested. Every ch
 
 ```sh
 npm install --no-save jsdom playwright && npx playwright install chromium
-curl -fsSL https://syok-ai.com/app/ -o app/index.html
-curl -fsSL https://syok-ai.com/app/shell.css -o app/shell.css
-curl -fsSL https://syok-ai.com/app/shell.js -o app/shell.js
 REQUIRE_BROWSER=1 M3_ALL=1 node test/mesh3d-core.test.cjs   # and the other three files in test/
 node --test test/gnm.test.mjs                  # the head model against Google's own code (no browser)
 node test/mesh3d-gnm-core.test.cjs             # the head tool's plain code (no browser)

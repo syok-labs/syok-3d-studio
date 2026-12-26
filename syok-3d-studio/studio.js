@@ -18,7 +18,9 @@
   M.init(bridge);
   // The Team room (shared models) is Syok app code served at /app/team.js, not part of this repository: load it only for a
   // signed-in person, once the account is known; if it is not there (a copy of this page outside syok-ai.com), Team stays off.
-  if (bridge.ready && bridge.signedIn && bridge.signedIn()) bridge.ready().then(() => { if (window.SyokTeam) return; const s = document.createElement("script"); s.src = "/app/team.js"; s.onload = () => { try { window.SyokTeam && window.SyokTeam.init({ api: bridge.api, apiRaw: bridge.apiRaw, showToast: bridge.showToast, workerUrl: bridge.workerUrl }); recent(); } catch { /* Team stays off */ } }; s.onerror = () => {}; document.head.appendChild(s); });
+  let teamHere; const team = new Promise((res) => { teamHere = res; }); setTimeout(() => teamHere(), 20000); // settled when the Team code is there (or is not coming)
+  if (!signedIn() || !bridge.ready) teamHere();
+  else bridge.ready().then(() => { if (window.SyokTeam) return teamHere(); const s = document.createElement("script"); s.src = "/app/team.js"; s.onload = () => { try { window.SyokTeam && window.SyokTeam.init({ api: bridge.api, apiRaw: bridge.apiRaw, showToast: bridge.showToast, workerUrl: bridge.workerUrl }); recent(); } catch { /* Team stays off */ } teamHere(); }; s.onerror = () => teamHere(); document.head.appendChild(s); });
 
   // ------------------------------------------------------------- start the editor when its Pro files have arrived
   let ready = false; const readyFns = [];
@@ -69,10 +71,49 @@
   splash.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) { closeSplash(); whenReady(() => M.openFile(f).catch((err) => { const n = $("m3Msg"); if (n) n.textContent = err.message; })); } });
   document.addEventListener("syok3d:help", (e) => { if (e.detail === "about") showSplash(); else if (e.detail === "shortcuts") openDialog(keys); });
 
+  // ------------------------------------------------------------- what another page of the site asked for, in the address:
+  //   ?open=<id>    a 3D file, or a written brief, that page left in this browser (database "syok-3d-handoff"); it is taken out and deleted
+  //   ?shared=<id>  a model shared with the team
+  // The address is cleaned at once, so a reload or a copied link does not ask again.
+  const HAND = "syok-3d-handoff", HAND_KEEP = 10 * 60000;
+  function takeItem(id) {
+    return new Promise((res, rej) => {
+      const q = indexedDB.open(HAND, 1); q.onupgradeneeded = () => q.result.createObjectStore("items", { keyPath: "id" }); q.onerror = () => rej(q.error);
+      q.onsuccess = () => { const d = q.result, t = d.transaction("items", "readwrite"), st = t.objectStore("items"), g = st.getAll(); let it = null;
+        g.onsuccess = () => { for (const x of g.result) { if (x.id === id) it = x; if (x.id === id || Date.now() - x.at > HAND_KEEP) st.delete(x.id); } };
+        t.oncomplete = () => { d.close(); res(it); }; t.onerror = t.onabort = () => { d.close(); rej(t.error); }; };
+    });
+  }
+  const say = (text, kind) => M.api().setNote(text, kind === undefined ? "err" : kind);
+  async function openItem(id) {
+    const it = await takeItem(id).catch(() => null);
+    if (it && it.kind === "file" && it.file) { await M.openFile(it.file instanceof File ? it.file : new File([it.file], it.name || "model.glb")); return; }
+    if (it && it.kind === "brief" && it.text) {
+      const text = String(it.text); M._state().tcPrompt = text.slice(0, 200); window.SyokMesh3DPro._st.tripoPrompt = text.slice(0, 300);
+      window.SyokMesh3DPro._go("generate"); say("Your brief is in the AI shape boxes on the right. Pick one of them to make the model.", "ok"); return;
+    }
+    say("The file did not arrive. Open it here with File ▸ Open 3D file, or drop it on the 3D view.");
+  }
+  async function openTeamModel(id) {
+    if (!signedIn()) return say("Sign in to Syok AI to open a model that was shared with your team.");
+    say("Connecting to your team…", ""); await team; await M.openShared(id);
+  }
+  // what nobody collected is not kept longer than 10 minutes (looked at only when that database exists)
+  try { indexedDB.databases().then((l) => { if (l.some((d) => d.name === HAND)) return takeItem(""); }).catch(() => {}); } catch { /* an older browser: it is cleaned at the next hand-over */ }
+  (function asked() {
+    let q; try { q = new URLSearchParams(window.location.search); } catch { return; }
+    const item = q.get("open"), shared = q.get("shared"); if (item === null && shared === null) return;
+    q.delete("open"); q.delete("shared"); try { history.replaceState(null, "", window.location.pathname + (q.toString() ? "?" + q : "") + window.location.hash); } catch { /* ok */ }
+    const run = /^[a-z0-9]{8,40}$/.test(item || "") ? () => openItem(item) : /^[a-z0-9]{10}$/.test(shared || "") ? () => openTeamModel(shared) : null; if (!run) return;
+    if (!splash.hidden) closeSplash(false);
+    whenReady(() => run().catch((e) => say(e.message)));
+  })();
+
   // recent shared models (the Team room), only when signed in and the room is available
+  let listed = false;
   async function recent() {
     try {
-      if (!signedIn() || !window.SyokTeam) return;
+      if (listed || !ready || !signedIn() || !window.SyokTeam || !splashOpen()) return; listed = true; // the list is on the start screen only: without it the team is not asked
       const a = M.api(); await a.loadShared(); const list = (M._state().sharedList || []).slice(0, 5); if (!list.length) return;
       const ul = $("splRecentList"); ul.innerHTML = "";
       for (const m of list) { const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = "spl-act"; b.textContent = m.name || m.file; b.addEventListener("click", () => { closeSplash(); M.openShared(m.id).catch(() => {}); }); li.appendChild(b); ul.appendChild(li); }

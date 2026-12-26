@@ -56,19 +56,8 @@ jobs:
             echo "== $f"; node "$f" || rc=1
           done
           exit $rc
-      # The Pro browser test shows 3D Studio the way the signed-in app does, with the app page's own styles and the app shell
-      # (the old embedded sheet). Those three files are part of the public site, not of this repository: take the live copies.
-      # Only the tests below need them; the standalone page tests above do not.
-      - name: Fetch the app page and shell from syok-ai.com (for the embedded-sheet browser tests only)
-        run: |
-          set -e
-          mkdir -p app
-          curl -fsSL https://syok-ai.com/app/ -o app/index.html
-          curl -fsSL https://syok-ai.com/app/shell.css -o app/shell.css
-          curl -fsSL https://syok-ai.com/app/shell.js -o app/shell.js
-          grep -q 'id="sheet-mesh"' app/index.html
       # M3_ALL: run the cutting checks on both engines (the built-in cutter and Manifold).
-      - name: Engine and embedded-sheet tests
+      - name: Engine and editor tests
         env:
           REQUIRE_BROWSER: "1"
           M3_ALL: "1"
