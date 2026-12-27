@@ -1,0 +1,29 @@
+name: which small vision AI can count parts
+# Free check on public runners, only on its own branch or by hand. No secrets, no GPU.
+on: {push: {branches: [vision-ai-comparison]}, workflow_dispatch: {}}
+permissions: {contents: read}
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: qwen3vl-8b, repo: Qwen/Qwen3-VL-8B-Instruct-GGUF, m: "*Q8_0.gguf", p: "mmproj*F16.gguf"}
+          - {id: qwen35-9b, repo: unsloth/Qwen3.5-9B-GGUF, m: "Qwen3.5-9B-Q8_0.gguf", p: "mmproj-F16.gguf"}
+          - {id: qwen25vl-7b, repo: unsloth/Qwen2.5-VL-7B-Instruct-GGUF, m: "*Q8_0.gguf", p: "mmproj-F16.gguf"}
+          - {id: qwen3vl-4b, repo: Qwen/Qwen3-VL-4B-Instruct-GGUF, m: "*Q8_0.gguf", p: "mmproj*F16.gguf"}
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    defaults: {run: {working-directory: engine/bench/vision}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q huggingface_hub pillow
+      - run: |
+          python -c "from huggingface_hub import snapshot_download as d; d('${{ matrix.repo }}',allow_patterns=['${{ matrix.m }}','${{ matrix.p }}'],local_dir='m')"
+          ls -la m; free -g
+      - run: git clone -q --depth 1 https://github.com/ggml-org/llama.cpp lc && cmake -S lc -B lc/build -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF >/dev/null && cmake --build lc/build -j4 --target llama-server 2>&1 | tail -2
+      - run: |
+          M=$(ls m/*.gguf | grep -v mmproj | head -1); P=$(ls m/mmproj* | head -1)
+          nohup lc/build/bin/llama-server -m "$M" --mmproj "$P" --port 8093 -c 6144 -t 4 --jinja -np 1 --no-repack --cache-ram 0 > srv.log 2>&1 &
+          for i in $(seq 60); do curl -s localhost:8093/health | grep -q ok && break; sleep 3; done
+          python -u bench.py || { tail -30 srv.log; exit 1; }
