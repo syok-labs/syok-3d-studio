@@ -1,0 +1,28 @@
+name: the real vision model in the real ComfyUI
+on: {push: {branches: [vision-comfy]}}
+permissions: {contents: read}
+jobs:
+  comfy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: |
+          git clone -q --depth 1 -b v0.45.5 https://github.com/Comfy-Org/ComfyUI /tmp/comfy
+          pip install -q torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r /tmp/comfy/requirements.txt scipy
+          python - <<'P'
+          import sys; sys.path.insert(0, "engine")
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          from syok3d import models
+          m = next(m for m in models.FILES if m["file"].startswith("qwen3vl"))
+          p = Path("/tmp/models") / m["folder"]; p.mkdir(parents=True)
+          f = Path(hf_hub_download(m["repo_id"], m["path"], revision=m["revision"], local_dir="/tmp/dl"))
+          assert f.stat().st_size == m["size"] and models.sha256_of(f) == m["sha256"], "not the pinned file"
+          f.rename(p / m["file"]); print("the pinned file, size and sha256 right")
+          P
+      - run: python -u engine/bench/vision/comfy_ask.py /tmp/comfy /tmp/models
+        timeout-minutes: 110

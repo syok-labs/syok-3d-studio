@@ -15,11 +15,22 @@ comfy.start()
 work = runner.Run(comfy, lambda: None, lambda: 9999, Path(tempfile.mkdtemp()), comfy.input / "job", comfy.output / "job")
 work.src.mkdir(parents=True)
 ask = understand.Gatekeeper().asker(work)
-car, mug = (Image.open(HERE / "v" / n).convert("RGB") for n in ("car5_grey_30b.jpg", "mug2_grey_0.jpg"))
-began = time.time()
+mug = Image.open(HERE / "v" / "mug2_grey_0.jpg").convert("RGB").resize((256, 256))
+last = [time.time()]
+
+
+def alive():
+    if time.time() - last[0] > 120:
+        last[0] = time.time()
+        print("...", " ".join(comfy.tail(300).split())[-250:], flush=True)
+
+
+work.check = alive
 try:
-    said = ask([(car, understand.BOXES.format(part="wheel", name="toy car")), (mug, understand.BOXES.format(part="handle", name="mug")), (mug, "What is this? One word.")])
-    print("RESULT", [len(understand.read_boxes(x)) for x in said], said, round(time.time() - began), "s", flush=True)
+    for length, text in ((4, "What is this? One word."), (60, understand.BOXES.format(part="handle", name="mug"))):
+        began = time.time()
+        said = ask([(mug, text)], length)
+        print("RESULT", len(understand.read_boxes(said[0])), said, round(time.time() - began), "s", flush=True)
 finally:
     print(comfy.tail(2500))
     comfy.stop()
