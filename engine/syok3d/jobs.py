@@ -3,7 +3,7 @@
     job.json        the request, the state and the results the page shows
     in_<view>.png   the pictures (re-encoded: no metadata, no file names)
     view_<view>.png the cleaned pictures the model saw
-    drawn_<name>.png the hidden sides drawn by the engine and accepted (check=full)
+    drawn_<name>.png, refused_<name>.png   the hidden sides drawn by the engine: used, or not used because a part did not fit
     try_<n>.png / try_<n>.safetensors    preview and state of every try
     model_<n>.glb   the finished model made from try n
 """
@@ -188,7 +188,7 @@ def public(root, job, usd, limit=600):
     tries = [{k: t[k] for k in ("try", "score", "outline", "picture", "health", "checks")} |
              {"preview": f"/jobs/{job}/preview/{t['try']}.png", "model": str(t["try"]) in m["models"]} for t in m["tries"]]
     return {"job": job, "kind": m["kind"], "state": m["state"], "step": m["step"], "progress": round(m["progress"], 3),
-            "warnings": m["warnings"], "tries": tries, "best": m["best"], "models": m["models"], "inspector": m.get("inspector"), "options": m["options"],
+            "warnings": m["warnings"], "tries": tries, "best": m["best"], "models": m["models"], "inspector": m.get("inspector"), "times": m.get("times") or [], "options": m["options"],
             "seconds": round(m["seconds"], 1), "usd_estimate": usd(m["seconds"]), "error": m["error"], "expires": m["created"] + TTL}
 
 

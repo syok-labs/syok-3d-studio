@@ -240,6 +240,9 @@ def _save(job, out):
     st = read_job.remote(job)
     print(json.dumps(st, indent=1))
     folder = Path(out).resolve().parent
+    seen = st.get("inspector") or {}
+    for name in [f"drawn_{v}.png" for v in seen.get("drawn", [])] + [f"refused_{v}.png" for v in seen.get("refused", [])]:
+        (folder / f"{Path(out).stem}-{name}").write_bytes(read_job.remote(job, name))
     for t in st["tries"]:
         (folder / f"{Path(out).stem}-try{t['try'] + 1}.png").write_bytes(read_job.remote(job, f"try_{t['try']}.png"))
     if st["state"] != "done":

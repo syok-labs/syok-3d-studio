@@ -97,6 +97,15 @@ def test_half_of_the_tries_get_the_accepted_drawn_views(go):
     assert s["inspector"]["facts"] == FACTS and s["inspector"]["finished"] == {str(s["best"]): {"ok": True, "problems": []}}
 
 
+def test_a_refused_view_is_kept_to_look_at_and_every_step_has_its_time(go):
+    state, s, job = go(Eyes(views=lambda v: v != "left"), tries="4")
+    d = jobs.folder(go.world.root, job)
+    assert s["inspector"]["refused"] == ["left"] and (d / "refused_left.png").is_file() and not (d / "drawn_left.png").exists()
+    names = [n for n, _ in s["times"]]
+    assert names[0] == "Starting the engine" and "Checking the tries from all sides" in names and names[-1] == "A last look at the finished model"
+    assert [t for _, t in s["times"]] == sorted(t for _, t in s["times"])
+
+
 def test_a_rejected_try_never_wins_and_the_winner_keeps_its_views_and_seed(go):
     state, s, job = go(Eyes(tries=lambda n: n == 3), tries="4")
     assert state == "done" and s["best"] == 3 and s["tries"][0]["try"] == 3 and s["warnings"] == []
