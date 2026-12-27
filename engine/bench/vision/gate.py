@@ -17,6 +17,10 @@ BOAR = {"leg": 4, "ear": 2, "tail": 1, "snout": 1, "eye": 2}
 SHAPES = {"model": ("mech pig", BOAR, False), "one": ("mech pig", BOAR, True), "mug1": ("mug", {"handle": 1}, True), "mug2": ("mug", {"handle": 1}, False),
           "chair4": ("chair", {"leg": 4, "backrest": 1, "seat": 1}, True), "chair5": ("chair", {"leg": 4, "backrest": 1, "seat": 1}, False),
           "chair3": ("chair", {"leg": 4, "backrest": 1, "seat": 1}, None),
+          **{f"dog{n}": ("dog", {"leg": 4, "ear": 2, "tail": 1, "snout": 1}, n == 1) for n in (1, 2)},
+          **{f"unicorn{n}": ("unicorn", {"leg": 4, "ear": 2, "horn": 1, "tail": 1}, n == 1) for n in (1, 2)},
+          **{f"table{n}": ("table", {"leg": 4, "table top": 1}, n == 4) for n in (4, 5)},
+          **{f"teapot{n}": ("teapot", {"spout": 1, "handle": 1, "lid": 1}, n == 1) for n in (1, 2)},
           "car4": ("toy car", {"wheel": 4, "cabin": 1}, True), "car5": ("toy car", {"wheel": 4, "cabin": 1}, False)}
 
 
@@ -25,7 +29,7 @@ def ask(questions, length=220):
     for picture, text in questions:
         picture.save("/tmp/q.png")
         said, sec = one(["/tmp/q.png"], text, length, 1024)
-        print("   ", sec, "s", " ".join(said.split())[:160], flush=True)
+        print("   ", sec, "s", " ".join(said.split())[:700], flush=True)
         out.append(said)
     return out
 
