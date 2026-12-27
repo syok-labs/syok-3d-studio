@@ -452,7 +452,8 @@
       dl.addEventListener("click", () => {
         if (!result) return;
         const c = document.createElement("canvas"); c.width = c.height = result.size; c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(result.rgba), result.size, result.size), 0, 0);
-        c.toBlob((b) => { if (!b) { setMsg("The picture could not be made into a PNG.", true); return; } const u = URL.createObjectURL(b), l = document.createElement("a"); l.href = u; l.download = safeName(lowName) + "-normal-" + result.size + (result.stats.directx ? "-dx" : "-gl") + ".png"; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }, "image/png");
+        { const pic = root.SyokMesh3DMaps.readUrl(c.toDataURL("image/png")), b = pic && new Blob([pic.bytes], { type: "image/png" }); // (not canvas.toBlob: a busy page can keep that waiting for 15 seconds)
+          if (!b) { setMsg("The picture could not be made into a PNG.", true); return; } const u = URL.createObjectURL(b), l = document.createElement("a"); l.href = u; l.download = safeName(lowName) + "-normal-" + result.size + (result.stats.directx ? "-dx" : "-gl") + ".png"; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
       });
       if (names.length < 2) setMsg("This model has only " + names.length + " part. Baking needs two: the detailed part and a reduced copy of it (make one with “📉 Reduce triangles…” on a copy).", true);
       else setMsg("Choose the two parts and press Bake.");
