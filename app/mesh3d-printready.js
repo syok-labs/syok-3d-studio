@@ -280,7 +280,12 @@
       const tot = { trianglesBefore: 0, trianglesAfter: 0, verticesBefore: 0, verticesAfter: 0, zeroArea: 0, collapsedByWeld: 0, unusedVertices: 0, weldedVertices: 0 }, keep = [];
       for (const p of m.parts) {
         const c = cleanMesh({ pos: p.pos, idx: p.idx }, 1e-4); for (const k of Object.keys(tot)) tot[k] += c.stats[k] || 0;
-        if (c.idx.length) { p.pos = c.pos; p.idx = c.idx; keep.push(p); } else L.push(`The part “${p.name}” had no real triangles left after cleaning, so it was removed.`);
+        if (c.idx.length) {
+          // (cleaning also renumbers the points: a part with nothing to clean is left exactly as it is, so its pictures stay; otherwise they no longer fit)
+          const same = !c.stats.removedTriangles && c.stats.verticesAfter === p.pos.length / 3 && p.uv;
+          if (!same) { if (p.uv) { if (p.map || p.maps) L.push(`The pictures of “${p.name}” were taken off: joining its points changed the surface they were made for.`); C.dropPictures(p); } p.pos = c.pos; p.idx = c.idx; }
+          keep.push(p);
+        } else L.push(`The part “${p.name}” had no real triangles left after cleaning, so it was removed.`);
       }
       if (!keep.length) throw new Error("Nothing was left after removing empty triangles.");
       m.parts = keep; tot.removedTriangles = tot.trianglesBefore - tot.trianglesAfter; rep.steps.clean = tot;

@@ -15,7 +15,7 @@
  *   baselineGlb(parts)           the plain float32 GLB the studio's normal download writes (used for "original size" when the studio's own exporter is not there)
  *
  * Units: parts are millimetres, y up; the .glb stores metres (glTF standard). Same input → same bytes (nothing random, no clock). Nothing is uploaded.
- * What is kept: shape (every triangle, same order), colour, metal, rough, transparency, picture textures (png/jpeg inside the project) with their uv, part names.
+ * What is kept: shape (every triangle, same order), colour, metal, rough, transparency, picture textures and layers (colour, bump, roughness + metal, glow, shade; png/jpeg inside the project, byte for byte) with their uv, part names.
  * What is not: paint strokes that have not been baked into a texture. Duplicate points are NOT welded, so flat and smooth shading look the same as before.
  */
 (function (root) {
@@ -84,12 +84,16 @@
     const bytes = b64ToBytes(m[2]); if (bytes.length > LIMITS.MAX_TEXTURE_BYTES) return { why: "has a texture bigger than " + fmtBytes(LIMITS.MAX_TEXTURE_BYTES) };
     return { mime: m[1], bytes };
   }
+  const Maps = root.SyokMesh3DMaps || (IS_NODE ? require("./mesh3d-maps.js") : null), LAYERS = ["normal", "mr", "emissive", "ao"];
+  /** The picture layers besides the colour picture (bump, roughness + metal, glow, shade) that can be kept: { normal, … } of { mime, bytes, url }; empty when none. */
+  function layersOf(p) { const L = p.maps && Maps ? Maps.layersOf(p) || {} : {}, out = {}; for (const k of LAYERS) if (L[k] && L[k].bytes.length <= LIMITS.MAX_TEXTURE_BYTES) out[k] = L[k]; return out; }
   /** What cannot be kept, in plain words, to show BEFORE building. */
   function warningsFor(parts) {
     const w = [];
     for (const p of parts || []) {
       if (hasStrokes(p)) w.push("Paint strokes on “" + p.name + "” are not stored in the compressed file (its colour and material values are). Bake them into a texture first if you need them.");
       const t = p.map ? textureOf(p) : null; if (t && t.why) w.push("“" + p.name + "” " + t.why + ", so the texture is left out (its plain colour is kept).");
+      if (p.maps) { const L = layersOf(p); for (const k of LAYERS) if (p.maps[k] && !L[k]) w.push("The " + Maps.LABEL[k].toLowerCase() + " layer of “" + p.name + "” cannot be stored (it is not a PNG or JPEG that fits its surface), so it is left out."); }
     }
     return w;
   }
@@ -175,7 +179,7 @@
     const why = refusal(parts); if (why) throw new Error(why);
     const E = eng && eng.encoder; if (!E) throw new Error("The compression engine is not loaded.");
     const model = boundsOf(parts), maxQ = Math.pow(2, preset.bits) - 1, warnings = warningsFor(parts);
-    const bin = [], fbSize = { n: 0 }; let binOff = 0;
+    const bin = [], fbSize = { n: 0 }, picByUrl = new Map(); let binOff = 0;
     const json = { asset: { version: "2.0", generator: "Syok AI 3D Studio (meshopt)" }, extensionsUsed: [EXT_QUANT, EXT_MESHOPT], extensionsRequired: [EXT_QUANT, EXT_MESHOPT], scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], materials: [], accessors: [], bufferViews: [], buffers: [], samplers: undefined, textures: undefined, images: undefined };
     const put = (u8) => { const start = binOff; bin.push(u8); binOff += u8.length; const pn = pad4(binOff) - binOff; if (pn) { bin.push(new Uint8Array(pn)); binOff += pn; } return start; };
     // a compressed view: the bytes live in buffer 0; the "fallback" view (buffer 1, no data) tells a reader what the bytes decode to
@@ -205,8 +209,8 @@
       const nsrc = new Float32Array(nu * 4); for (let i = 0; i < nu; i++) { const v = order[i]; let x = nrmAll[v * 3], y = nrmAll[v * 3 + 1], z = nrmAll[v * 3 + 2]; if (!(Math.hypot(x, y, z) > 0.5)) { x = 0; y = 1; z = 0; } nsrc[i * 4] = x; nsrc[i * 4 + 1] = y; nsrc[i * 4 + 2] = z; }
       const nstride = preset.normalStride, nfil = E.encodeFilterOct(nsrc, nu, nstride, preset.normalBits), vNrm = addCompressed(nfil, nu, nstride, "ATTRIBUTES", "OCTAHEDRAL", 34962);
       // uv: 16-bit normalised when every value is in 0..1, else plain floats
-      let vUv = -1, uvQuant = false; const tex = textureOf(p), useTex = !!(tex && !tex.why);
-      if (useTex) {
+      let vUv = -1, uvQuant = false; const tex = textureOf(p), useTex = !!(tex && !tex.why), layers = layersOf(p);
+      if (useTex || Object.keys(layers).length) {
         let inside = true; for (let i = 0; i < nu && inside; i++) for (let k = 0; k < 2; k++) { const u = p.uv[order[i] * 2 + k]; if (!(u >= 0 && u <= 1)) { inside = false; break; } }
         if (inside) { uvQuant = true; const u16 = new Uint16Array(nu * 2); for (let i = 0; i < nu; i++) for (let k = 0; k < 2; k++) u16[i * 2 + k] = Math.round(p.uv[order[i] * 2 + k] * 65535); vUv = addCompressed(new Uint8Array(u16.buffer), nu, 4, "ATTRIBUTES", null, 34962); }
         else { const f = new Float32Array(nu * 2); for (let i = 0; i < nu; i++) for (let k = 0; k < 2; k++) f[i * 2 + k] = p.uv[order[i] * 2 + k]; vUv = addCompressed(new Uint8Array(f.buffer), nu, 8, "ATTRIBUTES", null, 34962); }
@@ -220,11 +224,14 @@
       const aIdx = A.length; A.push({ bufferView: vIdx, componentType: wide ? 5125 : 5123, count: ix.length, type: "SCALAR" });
       // material
       const col = colorOf(p), op = opacityOf(p), mat = { name: p.name, pbrMetallicRoughness: { baseColorFactor: [Math.fround(useTex ? 1 : col[0]), Math.fround(useTex ? 1 : col[1]), Math.fround(useTex ? 1 : col[2]), Math.fround(op)], metallicFactor: Math.fround(p.metal === undefined ? 0.1 : p.metal), roughnessFactor: Math.fround(p.rough === undefined ? 0.6 : p.rough) }, alphaMode: op < 1 ? "BLEND" : "OPAQUE" };
-      if (useTex) {
-        const start = put(tex.bytes); json.bufferViews.push({ buffer: 0, byteOffset: start, byteLength: tex.bytes.length }); json.images = json.images || []; json.textures = json.textures || []; json.samplers = json.samplers || [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }];
-        json.images.push({ bufferView: json.bufferViews.length - 1, mimeType: tex.mime }); json.textures.push({ sampler: 0, source: json.images.length - 1 }); mat.pbrMetallicRoughness.baseColorTexture = { index: json.textures.length - 1 };
-      }
-      json.materials.push(mat); if (useTex) texCount++;
+      const addPicture = (pic) => {
+        if (picByUrl.has(pic.url)) return picByUrl.get(pic.url); // the same picture is stored once
+        const start = put(pic.bytes); json.bufferViews.push({ buffer: 0, byteOffset: start, byteLength: pic.bytes.length }); json.images = json.images || []; json.textures = json.textures || []; json.samplers = json.samplers || [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }];
+        json.images.push({ bufferView: json.bufferViews.length - 1, mimeType: pic.mime }); json.textures.push({ sampler: 0, source: json.images.length - 1 }); picByUrl.set(pic.url, json.textures.length - 1); return json.textures.length - 1;
+      };
+      if (useTex) mat.pbrMetallicRoughness.baseColorTexture = { index: addPicture({ url: p.map, mime: tex.mime, bytes: tex.bytes }) };
+      if (Maps) for (const e of Maps.writeMaterial(mat, p, layers, addPicture)) if (!json.extensionsUsed.includes(e)) json.extensionsUsed.push(e);
+      json.materials.push(mat); if (useTex || Object.keys(layers).length) texCount++;
       const attrs = { POSITION: a0, NORMAL: a0 + 1 }; if (aUv >= 0) attrs.TEXCOORD_0 = aUv;
       json.meshes.push({ name: p.name, primitives: [{ attributes: attrs, indices: aIdx, material: json.materials.length - 1 }] });
       json.nodes.push({ name: p.name, mesh: json.meshes.length - 1, translation: tr, scale: [sc, sc, sc], extras: { syokName: p.name } }); json.scenes[0].nodes.push(json.nodes.length - 1);
@@ -300,6 +307,14 @@
         if (prim.attributes.TEXCOORD_0 !== undefined && p.uv) { const duv = readAccessor(json, viewBytes, prim.attributes.TEXCOORD_0); for (const [ov, dvx] of seen) for (let k = 0; k < 2; k++) uvMax = Math.max(uvMax, Math.abs(duv[dvx * 2 + k] - p.uv[ov * 2 + k])); }
         else if (p.map && p.uv && textureOf(p) && !textureOf(p).why) problems.push("The texture of “" + p.name + "” is missing from the file.");
         const m = json.materials[prim.material], pbr = m && m.pbrMetallicRoughness, col = colorOf(p), op = opacityOf(p), tex = p.map ? textureOf(p) : null, hasTex = !!(tex && !tex.why);
+        const layers = layersOf(p), bytesAt = (i) => { const tx = (json.textures || [])[i], im = tx && (json.images || [])[tx.source]; return im && im.bufferView !== undefined ? { mime: im.mimeType, bytes: viewBytes(im.bufferView) } : null; };
+        for (const k of Object.keys(layers)) { // every layer: the picture byte for byte, and how strongly it is used
+          const ref = !m ? null : k === "mr" ? pbr && pbr.metallicRoughnessTexture : k === "normal" ? m.normalTexture : k === "ao" ? m.occlusionTexture : m.emissiveTexture, got = ref && bytesAt(ref.index), want = layers[k];
+          let same = !!got && got.mime === want.mime && got.bytes.length === want.bytes.length; for (let i = 0; same && i < got.bytes.length; i++) if (got.bytes[i] !== want.bytes[i]) same = false;
+          if (same && k === "normal" && Math.abs((ref.scale === undefined ? 1 : ref.scale) - (p.normalScale === undefined ? 1 : p.normalScale)) > 1e-6) same = false;
+          if (!same) problems.push("The " + Maps.LABEL[k].toLowerCase() + " layer of “" + p.name + "” in the file is not the same as in the model.");
+        }
+        if (Object.keys(layers).length && prim.attributes.TEXCOORD_0 === undefined) problems.push("The texture coordinates of “" + p.name + "” are missing from the file.");
         if (!pbr) { colorsOk = false; } else {
           const f = pbr.baseColorFactor || [1, 1, 1, 1], want = hasTex ? [1, 1, 1, op] : [col[0], col[1], col[2], op], tol = LIMITS.COLOR_LIMIT + 1e-7;
           for (let k = 0; k < 4; k++) if (!(Math.abs(f[k] - want[k]) <= tol)) colorsOk = false;

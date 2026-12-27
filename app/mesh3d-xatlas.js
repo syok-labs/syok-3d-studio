@@ -110,7 +110,7 @@
     C.registerOp(OP, { doc: "INTERNAL (written by the repair tools, not for AI use): replaces the UV map of the target part with a precomputed one (point map, triangle list and UV numbers).", args: { orig: "string!", idx: "string!", uv: "string!", vertsIn: "number!", trisIn: "number!", size: "number" } }, (m, op, t) => {
       if (t.parts.length !== 1) throw new Error("uv_apply needs exactly one target part.");
       const p = t.parts[0], r = applyData(p, op), rgbHex = UvMod && UvMod.rgbHex ? UvMod.rgbHex : () => "#bfbfc7";
-      p.pos = r.pos; p.idx = r.idx; p.uv = r.uv; delete p.map; p.uvInfo = r.info;
+      p.pos = r.pos; p.idx = r.idx; C.dropPictures(p); p.uv = r.uv; p.uvInfo = r.info;
       const keep = p.paint && p.paint.base && p.paint.base.kind === "checker";
       p.paint = { size: r.size, base: keep ? { kind: "checker" } : { kind: "color", hex: rgbHex(p.color) }, chunks: [] };
       if (keep && UvMod && UvMod.bakePart) UvMod.bakePart(p, p.paint); // the test picture stays on screen

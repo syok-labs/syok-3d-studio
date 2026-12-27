@@ -395,7 +395,7 @@
       if (!(op.triangles >= 1)) throw new Error("reduce_mesh.triangles must be 1 or more");
       for (const p of t.parts) {
         const o = optsOf(op), hit = cacheGet(cacheKey(p, o)), r = hit || reducePart(p, op), q = Object.assign({}, p, { pos: r.pos, idx: r.idx });
-        if (r.uv) q.uv = r.uv; else delete q.uv;
+        if (r.uv) q.uv = r.uv; else if (q.uv) C.dropPictures(q);
         for (const k of uncarried(p)) delete q[k];
         m.parts[m.parts.indexOf(p)] = q;
       }

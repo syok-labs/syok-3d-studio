@@ -229,7 +229,8 @@
   const boxOf = (pos) => { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { const v = pos[i + k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; } return { mn, mx, size: [0, 1, 2].map((k) => (mx[k] > mn[k] ? mx[k] - mn[k] : 0)) }; };
   /** Used points of all parts, as one flat list. */
   function pointsOf(parts) { let n = 0; for (const p of parts) n += triIdx(p).length; const out = new Float64Array(n * 3); let o = 0; for (const p of parts) { const ix = triIdx(p), seen = new Uint8Array(p.pos.length / 3); for (let i = 0; i < ix.length; i++) { const v = ix[i]; if (seen[v]) continue; seen[v] = 1; out[o++] = p.pos[v * 3]; out[o++] = p.pos[v * 3 + 1]; out[o++] = p.pos[v * 3 + 2]; } } return out.subarray(0, o); }
-  const partCopy = (p, pos, idx) => ({ name: p.name, pos, idx, color: p.color ? p.color.slice() : [0.75, 0.75, 0.78], metal: p.metal === undefined ? 0.1 : p.metal, rough: p.rough === undefined ? 0.6 : p.rough, opacity: p.opacity === undefined ? 1 : p.opacity });
+  const finish = (p) => { const f = C && C.finishOf ? C.finishOf(p) : [p.metal, p.rough]; return [f[0] === undefined ? 0.1 : f[0], f[1] === undefined ? 0.6 : f[1]]; };
+  const partCopy = (p, pos, idx) => ({ name: p.name, pos, idx, color: p.color ? p.color.slice() : [0.75, 0.75, 0.78], metal: finish(p)[0], rough: finish(p)[1], opacity: p.opacity === undefined ? 1 : p.opacity });
   /** Why a set of parts cannot be packed (plain words), or null. */
   function refusal(parts) {
     if (!parts || !parts.length) return "There is nothing to pack: the model has no parts.";
@@ -316,7 +317,7 @@
     if (!L.closed) { fitNote = "Fit number hidden: this model is not watertight (it has open edges or loose triangles), so its volume is not reliable."; warnings.push(fitNote); }
     else if (parts.length > 1) { fitNote = "Fit number hidden: it is only given for a single part (overlapping parts would be counted twice)."; }
     else if (collision && L.volume > 0) { fit = collision.volumeMm3 / L.volume; fitNote = "Hull volume ÷ part volume. 1.00 is a perfect fit; higher means a looser fit. ONE convex piece cannot follow a hollow or L-shaped object."; if (fit > 1.5) warnings.push("The collision shape is a loose fit (" + fit.toFixed(2) + "×): the object is hollow or not convex."); }
-    const strokes = parts.filter(hasStrokes).map((p) => p.name), maps = parts.filter((p) => p.map).map((p) => p.name);
+    const strokes = parts.filter(hasStrokes).map((p) => p.name), maps = parts.filter((p) => p.map || p.maps).map((p) => p.name);
     if (strokes.length) warnings.push("Paint strokes on " + strokes.map((s) => "“" + s + "”").join(", ") + " are not kept in the detail levels (they come from triangle reduction).");
     if (maps.length) notes.push("Texture pictures are not packed; colour and material values are.");
     const files = [], enc = new TextEncoder();
