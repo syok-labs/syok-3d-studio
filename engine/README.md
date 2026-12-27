@@ -2,7 +2,7 @@
 
 **Syok 3D engine (based on Microsoft TRELLIS.2)** turns one photo, or four pictures of a character (front, left, back, right), into a textured 3D model. It runs in **your own** [Modal](https://modal.com) account. Your pictures go to your account only, and Modal bills you for the seconds the GPU works.
 
-> **Status: built and tested without a GPU.** No model has been made with it yet. Times and costs marked "estimate" below are not our measurements.
+> **Status: one real run so far** (28 December 2026): one photo, 4 tries, `standard`, 94 GPU seconds, about US$0.06 plus the wait before the machine switches off. The steps of `check=full` have not run on a GPU yet. Times and costs marked "estimate" below are not our measurements.
 
 ## What it does that a plain copy does not
 
@@ -42,7 +42,7 @@ curl -H "Modal-Key: $KEY" -H "Modal-Secret: $SECRET" -F photo=@chair.jpg -F heig
 | Call | What it does |
 |---|---|
 | `GET /health` | are the model files there, limits, choices |
-| `POST /setup?set=photo` or `sheet` | download missing model files |
+| `POST /setup?set=photo`, `sheet` or `understand` | download missing model files |
 | `POST /jobs` | start a job (**paid**) and get its id |
 | `GET /jobs/{id}` | state, step, progress, tries with scores, GPU seconds, estimated US$ |
 | `GET /jobs/{id}/preview/{n}.png` | picture of a try |
@@ -60,6 +60,7 @@ curl -H "Modal-Key: $KEY" -H "Modal-Secret: $SECRET" -F photo=@chair.jpg -F heig
 | `height_mm` | 1 to 5000 | the longest side becomes 100 mm |
 | `watertight` | `yes` / `no` (not with `fast`) | `no` |
 | `seed` | a whole number: the same number on the same photo and settings aims at the same tries | random |
+| `check` | `full` or `off`. `full` needs the extra files (set `understand`, about 31 GB); without them it is the same as `off` | `full` |
 | `adapter`, `adapter_strength` | one of your own trained adapters, 0 to 2 | none |
 
 Jobs and pictures are deleted after 24 hours.
@@ -86,9 +87,18 @@ Voyager's card gives about 18 GB of GPU memory with all models loaded, for their
 
 ## How the best try is chosen
 
-For each try the engine searches for the camera your photo was taken from, then adds up: 60 % overlap of the outlines, 25 % likeness of the shaded shape to the photo (DINOv3 features), 15 % health (crumbs, holes, flat backs). It is measured on random synthetic objects only; see `tests/test_scoring.py`. Four candidates per object, one of them right, so guessing wins 25%. With the simple edge features the tests use, the right one won for **113 of 120** objects that were not used to set the weights. With the DINOv3 features the engine really uses, only 13 of those objects were measured (a CPU is slow): it won **11 of 13**, and the edge features 10 of the same 13. That is too few to say which is better. Real tries of the network differ in subtler ways, so expect less.
+For each try the engine searches for the camera your photo was taken from, then adds up: 60 % overlap of the outlines, 25 % likeness of the shaded shape to the photo (DINOv3 features), 15 % health (loose chunks, wide openings, flat backs). It is measured on random synthetic objects only; see `tests/test_scoring.py`. Four candidates per object, one of them right, so guessing wins 25%. With the simple edge features the tests use, the right one won for **114 of 120** objects that were not used to set the weights. With the DINOv3 features the engine really uses, only 13 of those objects were measured (a CPU is slow): it won **11 of 13**, and the edge features 10 of the same 13. That is too few to say which is better. Real tries of the network differ in subtler ways, so expect less.
 
 It judges form, not colour, and it cannot know what the back of your object looks like: neither can the model, which makes it up.
+
+## What `check=full` adds
+
+1. **It looks at the photo first** and notes what is there and how many of each part.
+2. **It draws the sides you did not photograph** (back, left, right, back left) with Qwen-Image-Edit-2511 and keeps only drawings that fit those notes. Half of the tries get them next to your photo. ComfyUI averages the network's answer over the pictures at every step: your photo counts 1, each drawing 0.5. That is proven on ComfyUI's own code with a tiny network (`tests/comfy_check/averaging.py`), not yet with the real one.
+3. **It inspects every try.** Rejected tries cannot win. If all are rejected there is one more round when time allows; if none passes you get the best one with a clear warning.
+4. **Lamps glow**: what shines in the photo gets a glow map, also on the far side when the model is the same there.
+
+Each of these can fail or run out of time without losing the job: the model is then made without it and a warning says so. The limit of GPU seconds for one run stays the same. **None of it has run on a GPU yet.**
 
 ## For developers
 
@@ -99,4 +109,4 @@ SYOK_CASES=100 python -m pytest -s tests/test_scoring.py
 python tests/comfy_check/check.py graphs --comfy /path/ComfyUI     # against the real ComfyUI v0.45.5
 ```
 
-`syok3d/` is plain Python (no Modal, no ComfyUI). `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
+`syok3d/` is plain Python (no Modal, no ComfyUI). The vision step plugs into `runner.Hooks`. `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
