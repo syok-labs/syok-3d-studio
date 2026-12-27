@@ -37,6 +37,7 @@ MACHINES = int(os.environ.get("SYOK_3D_MAX_MACHINES", "1"))
 IDLE = int(os.environ.get("SYOK_3D_IDLE_SECONDS", "60"))
 if not 60 <= MAX_SECONDS <= 3600 or not 1 <= MACHINES <= 4 or not 2 <= IDLE <= 300:
     raise SystemExit("SYOK_3D_MAX_SECONDS must be 60-3600, SYOK_3D_MAX_MACHINES 1-4 and SYOK_3D_IDLE_SECONDS 2-300.")
+BOOT = 180                                           # seconds allowed for starting a machine in the "at most" number (not measured yet)
 GRACE = 60                                           # Modal ends the call this long after our own limit, whatever happens
 cost.per_second(GPU)                                 # an unknown GPU name stops here, before anything is built
 SETTINGS = {k: str(v) for k, v in (("SYOK_3D_GPU", GPU), ("SYOK_3D_MAX_SECONDS", MAX_SECONDS), ("SYOK_3D_MAX_MACHINES", MACHINES),
@@ -84,8 +85,9 @@ def usd(seconds):
 
 
 def most():
-    """The dearest one run can be: Modal's own time limit, the wait before the machine goes off, and all the memory allowed."""
-    return cost.usd(MAX_SECONDS + GRACE + IDLE, GPU, CORES, MEMORY_MAX_GIB)
+    """The dearest one run can be: Modal's own time limit, an allowance for starting the machine (Modal bills that too, before our
+    clock runs), the wait before it goes off, and all the memory allowed."""
+    return cost.usd(BOOT + MAX_SECONDS + GRACE + IDLE, GPU, CORES, MEMORY_MAX_GIB)
 
 
 def flag(which):

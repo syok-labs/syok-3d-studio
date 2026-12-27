@@ -265,3 +265,24 @@ def test_stored_pictures_keep_no_metadata_or_names(world):
     job = post(world, {"photo": ("my-secret-name.jpg", png(im, "JPEG", exif=ex))}).json()["job"]
     for p in (world.root / job).iterdir():
         assert b"home address" not in p.read_bytes() and b"my-secret" not in p.read_bytes()
+
+
+def test_a_long_step_keeps_its_seconds_and_a_delete_stops_the_gpu_work(world, monkeypatch):
+    """One long step: the seconds are on file while it still runs (a run moved to another machine must not forget them), and a
+    delete reaches ComfyUI as Stop, the one signal that makes it stop working."""
+    job = post(world).json()["job"]
+    now, got = [0.0], {}
+
+    def one_long_step(graph, check, *a, **k):
+        for _ in range(5):
+            now[0] += 10
+            check()
+        got["seconds"] = world.client.get(f"/jobs/{job}").json()["seconds"]
+        world.client.delete(f"/jobs/{job}")
+        now[0] += 10
+        with pytest.raises(runner.Stop) as e:
+            check()
+        raise e.value
+    monkeypatch.setattr(world.comfy, "run", one_long_step)
+    assert world.run(job, clock=lambda: now[0]) == "deleted"
+    assert got["seconds"] >= 30

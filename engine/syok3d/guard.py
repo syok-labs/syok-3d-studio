@@ -76,6 +76,8 @@ def check_models_folder(root):
         if p.suffix.lower() not in (".safetensors", ".pt", ".pth", ".ckpt", ".bin", ".onnx", ".gguf"):
             continue
         rel = p.relative_to(root).as_posix()
+        if rel.startswith(".partial-"):                    # left by a download that died; ComfyUI is never pointed there
+            continue
         if rel in known:
             continue
         if rel.startswith("loras/"):

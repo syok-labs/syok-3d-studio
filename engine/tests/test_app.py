@@ -21,7 +21,7 @@ def test_defaults_and_the_dearest_run():
     import json
     gpu, seconds, machines, idle, run, most = json.loads(load().stdout)
     assert (gpu, seconds, machines, idle) == ("L40S", 600, 1, 60)
-    assert run == pytest.approx(0.40586, abs=1e-5) and most == pytest.approx(720 * (0.000553 + 4 * 0.0000131 + 80 * 0.00000222), abs=1e-5)
+    assert run == pytest.approx(0.40586, abs=1e-5) and most == pytest.approx((180 + 720) * (0.000553 + 4 * 0.0000131 + 80 * 0.00000222), abs=1e-5)
 
 
 @pytest.mark.parametrize("env", [{"SYOK_3D_GPU": "H9000"}, {"SYOK_3D_MAX_SECONDS": "99999"}, {"SYOK_3D_MAX_MACHINES": "50"}, {"SYOK_3D_IDLE_SECONDS": "3600"}])

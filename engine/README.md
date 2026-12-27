@@ -19,6 +19,7 @@ You need a GitHub account and a Modal account. Modal's Starter plan included US$
 2. **Get a Modal token**: in Modal open Settings, then API Tokens, then New Token. You get two values, one starting with `ak-` and one with `as-`.
 3. **Store them in your fork**: Settings, then Secrets and variables, then Actions, then New repository secret. Make two: `MODAL_TOKEN_ID` (the `ak-` value) and `MODAL_TOKEN_SECRET` (the `as-` value). Never put them in a file or a chat.
 4. **Install the engine**: open the Actions tab, choose **deploy Syok 3D engine to my Modal**, press Run workflow and tick **fetch_photo**. This builds the engine and downloads 14 GB of model files into your Modal storage. No GPU is used. Tick **fetch_sheet** as well only if you want character sheets (12 GB more; read the note about the EU in [THIRD-PARTY.md](THIRD-PARTY.md) first).
+   A fork of a public repository is public, and so are its run logs. A stranger could read your Modal workspace name, the engine's address (it answers 401 without your proxy token) and the drawn test model, never your tokens. To keep that private too, use a private copy instead of a fork.
 5. **Make a proxy token**: in Modal open Settings, then Proxy Auth Tokens. Every call to the engine needs it. Without it the address answers 401.
 
 By downloading the files you accept their licences. One of them, Meta's DINOv3 License, forbids military, weapons and espionage use.
@@ -77,7 +78,7 @@ A run is billed per second: L40S GPU 0.000553 + 4 CPU cores 0.0000524 + 32 GiB m
 
 Where these come from: Voyager, who made the turbo files, publish 15.46 s for a 1024 model with the fast exporter, 48.02 s for the original with ComfyUI's exporter, and 8.93 s for a whole 512 run, all on a warm L40S. We add 8.93 s for each extra try, which should be too much rather than too little. Character sheets use a model that is not shortened to 4 steps: slower, with no published time that we found.
 
-**Safety stops**: a run ends itself after 600 GPU seconds, Modal ends it 60 s later in any case, one GPU at a time, at most 5 jobs waiting. The dearest one run can be is **US$0.57**. Change the limit with `SYOK_3D_MAX_SECONDS` when you deploy.
+**Safety stops**: a run ends itself after 600 GPU seconds, Modal ends it 60 s later in any case, one GPU at a time, at most 5 jobs waiting. The dearest one run can be is **US$0.71**: 600 s, those 60 s, 60 s of waiting before the machine switches off, and 180 s allowed for starting it (Modal bills that too; how long it takes is not measured). With a limit of 300 s it is US$0.47. Change the limit with `SYOK_3D_MAX_SECONDS` when you deploy.
 
 ## Memory
 

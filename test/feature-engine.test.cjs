@@ -28,7 +28,7 @@ function engine(req, res, rest) {
   await t("what is sent is always from the engine's own list of choices", () => {
     assert.deepStrictEqual(E.options({}), { tries: "4", detail: "standard", triangles: "200000", texture: "2048", height_mm: "100", watertight: "no" });
     assert.deepStrictEqual(E.options({ tries: 99, detail: "<b>", triangles: 5, texture: 9, height_mm: 1e9, watertight: true }), { tries: "8", detail: "standard", triangles: "1000", texture: "2048", height_mm: "5000", watertight: "yes" });
-    assert.strictEqual(E.options({ detail: "fast", watertight: true }).watertight, "no"); assert.strictEqual(E.usd(0.567), "US$0.57");
+    assert.strictEqual(E.options({ detail: "fast", watertight: true }).watertight, "no"); assert.deepStrictEqual([0.5638, 0.57, 0.001, 0].map(E.usd), ["US$0.57", "US$0.57", "US$0.01", "US$0.00"], "a price is rounded up, never down");
   });
   // ================================================================== Chromium
   let chromium; try { ({ chromium } = require("playwright")); } catch { if (process.env.REQUIRE_BROWSER) throw new Error("REQUIRE_BROWSER is set but Playwright is not installed"); console.log("feature-engine browser tests: skipped (Playwright is not installed here)"); return done(); }

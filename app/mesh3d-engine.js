@@ -11,7 +11,7 @@
   "use strict";
   const KEY = "syok.own3dJob", DAY = 24 * 3600e3, JOB = /^[0-9a-f]{16,64}$/, VIEWS = ["front", "left", "back", "right"], POLL = 4000;
   const NAME = "Syok 3D engine", GUIDE = "https://github.com/syok-labs/syok-3d-studio/blob/main/engine/README.md";
-  const usd = (n) => "US$" + (Math.round(Number(n) * 100) / 100).toFixed(2), num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d);
+  const usd = (n) => "US$" + (Math.ceil(Number(n) * 100 - 1e-6) / 100).toFixed(2) /* money is rounded up, never down */, num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : d);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   /** What the engine is told. Everything is a plain choice from its own list; anything else falls back to the default. */
   function options(o) {

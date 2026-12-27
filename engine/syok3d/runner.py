@@ -131,7 +131,7 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
     moved = meta["state"] == "running" and call is not None and meta.get("call") == call
     if meta["state"] != "queued" and not moved:
         return meta["state"]                                # a repeated call must not pay twice
-    before, seen = meta["seconds"], [clock()]
+    before, seen, kept = meta["seconds"], [clock()], [clock()]
     began_at = meta.get("run_from", before) if moved else before
     allowed = limit - (before - began_at)
     jobs.update(root, job, call=call, run_from=began_at)
@@ -146,7 +146,14 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
         if clock() - seen[0] > 5:                           # deleted by the person? then stop paying
             seen[0] = clock()
             reload()
-            jobs.folder(root, job)
+            try:
+                jobs.folder(root, job)
+            except jobs.JobError as e:
+                raise Stop(str(e)) from None                # Stop, so that ComfyUI is stopped too
+            if clock() - kept[0] > 20:                      # a run that Modal moves to another machine must not forget what it used
+                kept[0] = clock()
+                jobs.update(root, job, seconds=before + clock() - began)
+                commit()
 
     try:
         o, kind, views = meta["options"], meta["kind"], meta["views"]

@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       max_gpu_seconds:
-        description: "Hard limit of GPU seconds for one run. 600 = at most about US$0.57 on an L40S, 300 = at most about US$0.33"
+        description: "Hard limit of GPU seconds for one run. At most about US$0.71 at 600 on an L40S, US$0.47 at 300, US$0.94 at 900 (starting the machine included)"
         type: choice
         options: ["300", "600", "900"]
         default: "600"
@@ -73,7 +73,7 @@ jobs:
       - name: Paid test (one model)
         if: ${{ inputs.paid_test }}
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install torch==2.16.0+cpu --index-url https://download.pytorch.org/whl/cpu
           python bench/make_set.py --out testset --only 1
           PIC=$(ls testset/pictures/*.png | head -1)
           modal run app.py::make --photo "$PIC" --out testset/model.glb --seed 7 2>&1 | tee paid-test.log
