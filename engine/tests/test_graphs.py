@@ -92,7 +92,7 @@ def test_catalogue():
     assert round(sum(m["size"] for m in models.wanted(["photo"])) / 1e9, 1) == 14.0
     assert round(sum(m["size"] for m in models.wanted(["photo", "sheet"])) / 1e9, 1) == 26.3
     extra = models.wanted(["understand"])
-    assert round(sum(m["size"] for m in extra) / 1e9, 1) == 31.3 and {m["licence"] for m in extra} == {"Apache-2.0"}
+    assert round(sum(m["size"] for m in extra) / 1e9, 1) == 40.6 and {m["licence"] for m in extra} == {"Apache-2.0"}
     assert not {m["file"] for m in extra} & {m["file"] for m in models.wanted(["photo", "sheet"])}     # version 1 needs none of them
 
 

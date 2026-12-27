@@ -13,6 +13,10 @@ on:
         description: "Also download the model files for character sheets (about 12 GB more)"
         type: boolean
         default: false
+      fetch_understand:
+        description: "Also download the files for the parts check (about 41 GB more, CPU only)"
+        type: boolean
+        default: false
       paid_test:
         description: "PAID: make one model from a drawn test picture (it stops at the limit below)"
         type: boolean
@@ -62,6 +66,9 @@ jobs:
       - name: Download the model files for character sheets (size and sha256 checked)
         if: ${{ inputs.fetch_sheet }}
         run: modal run app.py::fetch --sets sheet 2>&1 | tee fetch-sheet.log
+      - name: Download the files for the parts check (size and sha256 checked)
+        if: ${{ inputs.fetch_understand }}
+        run: modal run app.py::fetch --sets understand 2>&1 | tee fetch-understand.log
       - name: The engine answers (free, CPU only), and the web address refuses a call without the proxy token
         run: |
           modal run app.py::health 2>&1 | tee health.log

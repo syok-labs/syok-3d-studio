@@ -3,7 +3,7 @@
     modal deploy app.py                                # from this folder (engine/); builds the image, free of GPU time
     modal run app.py::fetch                            # once: the single-photo model files, about 14 GB (CPU only)
     modal run app.py::fetch --sets photo,sheet         # + the character-sheet files, about 26 GB in all
-    modal run app.py::fetch --sets understand          # + the files for check=full, about 31 GB more
+    modal run app.py::fetch --sets understand          # + the files for check=full, about 41 GB more
     modal run app.py::health                           # free: which files are there
     modal run app.py::make --photo chair.png --out chair.glb       # PAID: one model (add --tries 1 for the cheapest)
 

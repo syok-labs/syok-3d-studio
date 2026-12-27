@@ -109,6 +109,19 @@ def test_the_stump_of_a_part_is_not_a_second_part():
     assert u.inspect(s, facts("snout", 1), Eyes(s, k, stump=True))["ok"]
 
 
+def test_a_find_outside_the_first_box_is_no_twin_and_big_parts_stay_on():
+    s, k = body(TAIL, ((0, 0.9, 0.5), 0.15))
+
+    class Late(Eyes):                                       # calls something else a tail once the tail is gone
+        def one(self, side, gone, turn):
+            self.knobs = k[:1] if gone is None else k
+            return super().one(side, gone, turn)
+    assert u.inspect(s, facts("tail", 1), Late(s, k))["ok"]
+    s, k = body(((0, 0, 1.0), 0.8))
+    e = Eyes(s, k)
+    assert u.inspect(s, facts("cabin", 1), e)["ok"] and e.calls == [10]
+
+
 def test_a_box_too_many_from_one_side_only_is_the_eyes_mistake():
     s, k = body(TAIL)
     e = Eyes(s, k, wrong=("135", 0))
