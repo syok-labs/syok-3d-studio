@@ -1,6 +1,6 @@
 """The gatekeeper: a vision model (Qwen3-VL-8B, inside the same ComfyUI) says what the photo shows, and every try is checked against it.
 
-How parts are counted was chosen by measurement (engine/bench/vision, 28 Dec 2026), on right and wrong chairs, cars, mugs and the
+How parts are counted was chosen by measurement (branch vision-ai-comparison, engine/bench/vision, 28 Dec 2026), on right and wrong chairs, cars, mugs and the
 first real model, a boar with a second tail:
   * "How many tails?"                      misses the second tail and miscounts legs;
   * "Draw a box around every wheel"        right for all seven chairs, cars and mugs when the best single view counts;

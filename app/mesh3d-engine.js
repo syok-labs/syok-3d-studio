@@ -27,7 +27,7 @@
   /** Its verdict on one try -> {mark, text}, or null when it did not look at that try. */
   function verdict(ins, n) {
     const v = ins && ins.tries && ins.tries[String(n)]; if (!v) return null; const why = (x) => (Array.isArray(x) ? x.join("; ") : "");
-    return !v.ok ? { mark: "✗", text: "Rejected: " + (why(v.problems) || "it does not fit the photo") } : why(v.doubts) ? { mark: "?", text: "Unsure: " + why(v.doubts) } : { mark: "✓", text: "Parts checked" };
+    return !v.ok ? { mark: "✗", text: "Rejected: " + (why(v.problems) || "it does not fit the photo") } : why(v.doubts) ? { mark: "?", text: "Unsure: " + why(v.doubts) } : { mark: "✓", text: v.counts && !Object.keys(v.counts).length ? "Nothing to count in this photo" : "Parts checked" };
   }
   const pure = { options, usd, JOB, sawText, verdict };
   if (typeof module !== "undefined" && module.exports) module.exports = pure;

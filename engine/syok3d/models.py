@@ -51,7 +51,7 @@ FILES = [
        295140688, "42426ded4e25fd22879d9e198b857556445ef4ca56e8da3246d0345155bb6765", "Apache-2.0", ("understand",)),
     _m("loras", "lightx2v/Qwen-Image-Edit-2511-Lightning", LIGHTNING, "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
        849608296, "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f", "Apache-2.0", ("understand",)),
-    # Names and counts the parts (understand.py), measured against three other models in engine/bench/vision.
+    # Names and counts the parts (understand.py), measured against other small models (branch vision-ai-comparison, engine/bench/vision).
     _m("text_encoders", "Comfy-Org/Qwen3-VL", COMFY_Q3, "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
        9350798360, "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f", "Apache-2.0", ("understand",)),
 ]

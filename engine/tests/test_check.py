@@ -94,7 +94,7 @@ def test_half_of_the_tries_get_the_accepted_drawn_views(go):
     assert {k for k in b if k.startswith("cond_")} == {"cond_back", "cond_right", "cond_back_left"}
     assert a["structure"]["inputs"]["seed"] == 5 != b["structure"]["inputs"]["seed"]
     assert sorted(t["try"] for t in s["tries"]) == [0, 1, 2, 3, 4] and s["inspector"]["drawn"] == ["back", "back_left", "right"]
-    assert s["inspector"]["facts"] == FACTS and s["inspector"]["finished"] == {str(s["best"]): {"ok": True, "problems": []}}
+    assert s["inspector"]["facts"] == FACTS and s["inspector"]["finished"] == {str(s["best"]): {"ok": True, "problems": [], "doubts": []}}
 
 
 def test_a_refused_view_is_kept_to_look_at_and_every_step_has_its_time(go):
@@ -124,6 +124,18 @@ def test_all_rejected_gives_one_more_round_and_then_an_honest_answer(go):
     state, s, _ = go(Eyes(tries=lambda n: False, final=False), tries="4")
     assert state == "done" and s["inspector"]["rounds"] == 2 and len(s["tries"]) == 8
     assert len(s["warnings"]) == 1 and "No try passed" in s["warnings"][0] and "two tails" in s["warnings"][0]
+
+
+def test_one_try_that_cannot_be_looked_at_does_not_end_the_check(go):
+    class Trips(Eyes):
+        def inspect(self, run, facts, item):
+            if "try" in item and not self.seen:
+                self.seen.append(-1)
+                raise RuntimeError("no mesh")
+            v = super().inspect(run, facts, item)
+            return {**v, "problems": None, "doubts": "x"}
+    state, s, _ = go(Trips(), tries="4")
+    assert state == "done" and len(s["inspector"]["tries"]) == 1 and [w for w in s["warnings"] if "Checking try" in w and "did not work" in w]
 
 
 def test_no_time_no_second_round(go):
