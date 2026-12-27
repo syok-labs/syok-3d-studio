@@ -19,7 +19,7 @@ jobs:
       matrix:
         ai:
           - {id: qwen3vl-8b, repo: Qwen/Qwen3-VL-8B-Instruct-GGUF, m: "*Q4_K_M.gguf", p: "mmproj*F16.gguf"}
-        what: ["model 'boar figure' tail", "one 'boar figure' tail", "mug1 mug handle", "mug2 mug handle", "one 'boar figure' snout", "model 'boar figure' head", "chair4 chair backrest", "car4 'toy car' roof"]
+        what: ["mug1 mug handle", "mug2 mug handle", "chair4 chair backrest", "car4 'toy car' body", "car4 'toy car' wheel", "chair4 chair leg", "one 'boar figure' mane", "one 'boar figure' leg", "one 'boar figure' ear"]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults: {run: {working-directory: engine/bench/vision}}
