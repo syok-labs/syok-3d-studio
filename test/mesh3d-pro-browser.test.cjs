@@ -949,7 +949,7 @@ window.SyokMesh3D.onOpen();
     await pg.evaluate(async () => { const all = await window.SyokMesh3DSave.list(); for (const r of all) await window.SyokMesh3DSave.remove(r.id); });
     await pg.evaluate(() => { const b = document.querySelector('[data-act="new"]'); b.click(); });
     await pg.waitForFunction(() => window.SyokMesh3DSave.status() === "saved", null, { timeout: 90000 });
-    const rec = await pg.evaluate(async () => { const l = await window.SyokMesh3DSave.list(); return { n: l.length, name: l[0].name, parts: l[0].parts, bytes: l[0].glb.byteLength }; });
+    const rec = await pg.evaluate(async () => { const l = await window.SyokMesh3DSave.list(); return { n: l.length, name: l[0].name, parts: l[0].parts, bytes: (await window.SyokMesh3DSave.read(l[0].id)).glb.byteLength }; });
     assert.strictEqual(rec.n, 1, "records after the first save: " + JSON.stringify(rec)); assert.strictEqual(rec.name, "New project", JSON.stringify(rec)); assert.ok(rec.parts >= 1 && rec.bytes > 200, JSON.stringify(rec));
     // a change is saved too: the saved copy is newer and holds the new colour
     const t0 = await pg.evaluate(async () => (await window.SyokMesh3DSave.list())[0].savedAt);
@@ -987,7 +987,61 @@ window.SyokMesh3D.onOpen();
     assert.ok(!names.includes("syok-3d-studio"), "no unscoped database: " + JSON.stringify(names));
     assert.deepStrictEqual(thrown, []); await own.close();
   });
-  await check("cloud copy: when signed in the project is also kept in the person's own cloud (one file per project, newest wins, last 20 kept); My projects lists, opens and deletes it even when this browser's copy is gone", async () => {
+  await check("saved projects: there is no limit on how many; one without a cloud copy is copied there later; two tabs never remove each other's copy; a deleted one does not come back; a full browser gives up only what is in the cloud", async () => {
+    const own = await browser.newContext({ viewport: { width: 1360, height: 900 } }), pg = await own.newPage(), thrown = []; pg.on("pageerror", (e) => thrown.push(e.message)); pg.on("dialog", (d) => d.accept());
+    await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });
+    await pg.evaluate(() => document.querySelector('[data-act="new"]').click()); await pg.waitForFunction(() => window.SyokMesh3DSave.status() === "saved", null, { timeout: 90000 });
+    // 30 older projects in this browser, saved while signed out
+    await pg.evaluate(async () => {
+      const Sv = window.SyokMesh3DSave, mine = (await Sv.list())[0], full = await Sv.read(mine.id); window.__mine = mine.id;
+      const d = await new Promise((ok, no) => { const q = indexedDB.open("syok-3d-studio"); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+      await new Promise((ok, no) => { const t = d.transaction("projects", "readwrite"); for (let i = 0; i < 30; i++) t.objectStore("projects").put({ ...full, id: "pold" + i, name: "Old " + i, savedAt: 1000 + i }); t.oncomplete = ok; t.onerror = () => no(t.error); }); d.close();
+    });
+    const t0 = await pg.evaluate(async () => (await window.SyokMesh3DSave.list())[0].savedAt);
+    await pg.evaluate(() => { const a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#ff0000" }]); a.afterEdit(); });
+    await pg.waitForFunction(async (t) => (await window.SyokMesh3DSave.list())[0].savedAt > t, t0, { timeout: 60000 });
+    assert.deepStrictEqual(await pg.evaluate(async () => { const l = await window.SyokMesh3DSave.list(); return [l.length, l.some((r) => "glb" in r), l[l.length - 1].name]; }), [31, false, "Old 0"], "all are kept, and the list does not carry the models");
+    // signed in: every project gets its cloud copy, once. Two of them are there already: one the same, one from before the last change
+    const done = await pg.evaluate(async () => {
+      const Sv = window.SyokMesh3DSave, A = window.SyokMesh3D.api().App, C = window.__cloud = { files: [], n: 0, puts: [], during: null };
+      const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
+      const add = (name, at, size) => { const f = { id: "f" + (++C.n), name, folder: "3D Studio", kind: "file", size, createdAt: at, url: "blob:none" }; C.files.push(f); return f; };
+      add("Old 3__pold3.glb", 5000, 5); add("Old 4__pold4.glb", 500, 5);
+      A.apiRaw = async (path, opts = {}) => {
+        const u = new URL(path, "https://x.example"), d = /files\/(\w+)$/.exec(u.pathname);
+        if (opts.method === "PUT") { const name = u.searchParams.get("name"); C.puts.push(name); if (/__pold7\./.test(name)) return J({ error: "too_big", message: "too big" }, 413); const f = add(name, Date.now() + C.n, opts.body.byteLength); if (C.during) { const x = C.during; C.during = null; await x(name); } return J({ file: f }, 201); }
+        if (opts.method === "DELETE") { C.files = C.files.filter((f) => f.id !== d[1]); return J({ ok: true }); }
+        return J({ files: C.files.map((f) => ({ ...f })) });
+      };
+      A.workerUrl = () => "https://personal.example";
+      // the first upload: another tab puts the same project there a moment later, so that copy is the newer one
+      C.during = async (name) => { C.twin = add(name, Date.now() + 90000, 7).id; };
+      let last = 0; for (let i = 0; i < 400; i++) { await Sv.cloudCatchUp(); const l = await Sv.list(); last = l.filter((r) => r.cloudFor === r.savedAt).length; if (last === 30) break; await new Promise((r) => setTimeout(r, 50)); }
+      const ids = C.files.map((f) => /__(p\w+)\.glb/.exec(f.name)[1]);
+      return { last, ids: new Set(ids).size, files: ids.length, twin: C.files.some((f) => f.id === C.twin), put3: C.puts.filter((n) => /__pold3\./.test(n)).length, put4: C.puts.filter((n) => /__pold4\./.test(n)).length, big: C.puts.filter((n) => /__pold7\./.test(n)).length, local: (await Sv.list()).length };
+    });
+    // (31 files for 30 projects: the other tab's newer copy and this tab's own both stay until the next change; neither is thrown away on a guess)
+    assert.deepStrictEqual(done, { last: 30, ids: 30, files: 31, twin: true, put3: 0, put4: 1, big: 1, local: 31 });
+    // deleting one takes its cloud copy too, also when the list was drawn before that copy arrived
+    assert.deepStrictEqual(await pg.evaluate(async () => { const Sv = window.SyokMesh3DSave, l = await Sv.list(); await Sv.erase({ id: "pold9", name: "Old 9", local: l.find((r) => r.id === "pold9") }); return [(await Sv.list()).length, window.__cloud.files.some((f) => /__pold9\./.test(f.name))]; }), [30, false]);
+    // the browser is full (it refuses a save until two projects are gone): only copies that are in the cloud go, oldest first, and it says so
+    const full = await pg.evaluate(async () => {
+      const Sv = window.SyokMesh3DSave, P = IDBObjectStore.prototype, put = P.put, del = P.delete; let left = 2; window.__cloud.files = window.__cloud.files.filter((f) => !/__pold0\./.test(f.name)); // the oldest one's cloud copy was deleted elsewhere
+      P.delete = function (id) { left--; return del.call(this, id); };
+      P.put = function (v) { if (v.id === window.__mine && left > 0) throw new DOMException("full", "QuotaExceededError"); return put.call(this, v); };
+      const a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#0000ff" }]); let ok = false; for (let i = 0; i < 50 && !ok; i++) { ok = await Sv.saveNow(); if (!ok) await new Promise((r) => setTimeout(r, 100)); }
+      const names = (await Sv.list()).map((r) => r.name), note = document.body.textContent.includes("is now kept only in your cloud");
+      // full again, and nothing is in the cloud: nothing goes, and the save says why it failed
+      left = 1e9; window.__cloud.files = []; a.S.hist.apply([{ op: "color", hex: "#00ffff" }]); const n = names.length, ok2 = await Sv.saveNow(), st = Sv.status(); P.put = put; P.delete = del;
+      return { ok, gone: ["Old 0", "Old 1", "Old 2", "Old 3"].map((x) => !names.includes(x)), n, note, ok2, st: /^error: this browser has no space left/.test(st), after: (await Sv.list()).length };
+    });
+    assert.deepStrictEqual(full, { ok: true, gone: [false, true, true, false], n: 28, note: true, ok2: false, st: true, after: 28 });
+    // My projects lists them all and says that they are kept
+    await pg.evaluate(() => document.querySelector('[data-act="projects"]').click()); await pg.waitForSelector("#m3Projects .m3-proj", { timeout: 30000 });
+    const box = await pg.evaluate(() => ({ rows: document.querySelectorAll("#m3Projects .m3-proj").length, text: document.querySelector("#m3Projects").textContent })); assert.strictEqual(box.rows, 28); assert.ok(/28 projects\. All of them are kept until you delete them/.test(box.text) && !/keeps the last/.test(box.text), box.text.slice(-400));
+    assert.deepStrictEqual(thrown, []); await own.close();
+  });
+  await check("cloud copy: when signed in the project is also kept in the person's own cloud (one file per project, newest wins, every project kept); My projects lists, opens and deletes it even when this browser's copy is gone", async () => {
     const own = await browser.newContext({ viewport: { width: 1360, height: 900 } }), pg = await own.newPage(), thrown = [], asked = []; pg.on("pageerror", (e) => thrown.push(e.message)); pg.on("dialog", (d) => { asked.push(d.message()); d.accept(); });
     await pg.goto(origin + "/"); await pg.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave && document.querySelector("#m3Pro"), null, { timeout: 90000 });
     await pg.evaluate(async () => {
@@ -1005,13 +1059,13 @@ window.SyokMesh3D.onOpen();
         const d = /^\/v1\/store\/files\/(\w+)$/.exec(u.pathname); if (d && opts.method === "DELETE") { C.files = C.files.filter((f) => f.id !== d[1]); return J({ ok: true }); }
         return J({ error: "nope" }, 404);
       };
-      // 22 older projects already in the cloud: after the next save only the newest 20 projects may remain
+      // 22 older projects already in the cloud: none of them may go when one more is saved
       for (let i = 0; i < 22; i++) window.__cloud.files.push({ id: "o" + i, name: "old " + i + "__ptest" + i + ".glb", folder: "3D Studio", path: "x", kind: "file", size: 5, createdAt: 1000 + i, url: "blob:none" });
     });
     await pg.evaluate(() => document.querySelector('[data-act="new"]').click());
     await pg.waitForFunction(() => window.SyokMesh3DSave.cloudStatus() === "saved", null, { timeout: 90000 });
     let st = await pg.evaluate(() => ({ files: window.__cloud.files.map((f) => ({ n: f.name, folder: f.folder, type: f._type })), ids: new Set(window.__cloud.files.map((f) => (/__(p\w+)\.glb/.exec(f.name) || [])[1])).size }));
-    assert.strictEqual(st.ids, 20, "the last 20 projects are kept: " + JSON.stringify(st.ids));
+    assert.strictEqual(st.ids, 23, "all 22 older projects and the new one are kept: " + JSON.stringify(st.ids));
     const mine = st.files.filter((f) => /^New project__p/.test(f.n)); assert.strictEqual(mine.length, 1, JSON.stringify(st.files.slice(-3))); assert.strictEqual(mine[0].folder, "3D Studio"); assert.strictEqual(mine[0].type, "model/gltf-binary");
     // a later change replaces the file (still one per project) with a newer one
     const created0 = await pg.evaluate(() => window.__cloud.files.find((f) => /^New project__p/.test(f.name)).createdAt);
