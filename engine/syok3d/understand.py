@@ -6,7 +6,8 @@ first real model, a boar with a second tail:
   * "Draw a box around every wheel"        right for all seven chairs, cars and mugs when the best single view counts;
   * two tails close together get ONE box:  so a part that must be there once is taken off the model and asked for again.
 A second find only counts when, from two sides, it was already inside the first big box but is not where the part was taken off.
-Without that rule the stump of a snout is a snout again. Big parts are not taken off: they are not lumped together, and a chair
+And one thing can only be one part: pointed ears also got boxes as horns, a spout as a handle.
+Without the first rule the stump of a snout is a snout again. Big parts are not taken off: they are not lumped together, and a chair
 without its seat is in pieces, one of which the model calls a seat."""
 import json
 import re
@@ -64,13 +65,17 @@ def read_boxes(text):
             b = [min(max(float(x) / 1000, 0), 1) for x in m.groups()]
         except ValueError:
             continue
-        if b[2] - b[0] > 0.004 and b[3] - b[1] > 0.004 and all(_shared(b, k) / (_area(b) + _area(k) - _shared(b, k)) < 0.5 for k in keep):
+        if b[2] - b[0] > 0.004 and b[3] - b[1] > 0.004 and not any(_same(b, k) for k in keep):
             keep.append(b)
     return keep
 
 
 def _area(b):
     return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+
+def _same(a, b):
+    return _shared(a, b) > 0.5 * max(1e-9, _area(a) + _area(b) - _shared(a, b))
 
 
 def _longest(b):
@@ -147,20 +152,33 @@ def inspect(shape, facts, ask, thorough=True):
     """ask([(picture, text)]) -> [answer]. -> {"ok", "problems" (too many of something: reject), "doubts" (something was not found: may
     just be hidden), "counts" {part: most seen from one side}}."""
     parts = [(p["name"], p["count"]) for p in facts["parts"] if p["count"] <= MOST_COUNT][:MOST_PARTS]
-    say = {p: BOXES.format(part=p, name=facts["name"]) for p, _ in parts}
+    names = [p for p, _ in parts]
+    say = {p: BOXES.format(part=p, name=facts["name"]) for p in names}
     pictures = {s: shape.picture(s) for s in raster.SIDES}
-    answers = iter(ask([(pictures[s], say[p]) for p, _ in parts for s in raster.SIDES]) if parts else [])
-    found = {p: {s: read_boxes(next(answers)) for s in raster.SIDES} for p, _ in parts}
-    counts = {p: max(len(b) for b in found[p].values()) for p, _ in parts}
+    answers = iter(ask([(pictures[s], say[p]) for p in names for s in raster.SIDES]) if parts else [])
+    found = {p: {s: read_boxes(next(answers)) for s in raster.SIDES} for p in names}
+    counts = {p: max(len(b) for b in found[p].values()) for p in names}
     problems, doubts = [], []
 
+    def extra(p, boxes, n):
+        """How many of p are in these boxes ({part: boxes}, one picture) when one thing can only be one part: past the right number, a
+        pointed ear that also got a box as an ear is no horn."""
+        sure = [b for b in boxes[p] if not any(_same(b, o) for q in names if q != p for o in boxes[q])]
+        return len(sure) if len(sure) > n else min(n, len(boxes[p]))
+
     # Too many in one view: look again from the same side, turned a little and larger. Only what is seen twice counts.
-    again = [(p, n, s) for p, n in parts for s in sorted(found[p], key=lambda s: -len(found[p][s]))[:3] if len(found[p][s]) > n]
+    seen_in = {s: {q: found[q][s] for q in names} for s in raster.SIDES}
+    many = {p: {s: extra(p, seen_in[s], n) for s in raster.SIDES} for p, n in parts}
+    again = {p: [s for s in sorted(many[p], key=lambda s: -many[p][s])[:3] if many[p][s] > n] for p, n in parts}
+    sides = sorted({s for v in again.values() for s in v})
+    closer = {s: shape.picture(s, turn=10, size=768) for s in sides}
+    answers = iter(ask([(closer[s], say[q]) for s in sides for q in names]) if sides else [])
+    second = {s: {q: read_boxes(next(answers)) for q in names} for s in sides}
     twice = {}
-    for (p, n, s), text in zip(again, ask([(shape.picture(s, turn=10, size=768), say[p]) for p, _, s in again]) if again else []):
-        both = min(len(found[p][s]), len(read_boxes(text)))
+    for p, n in parts:
+        both = max([min(many[p][s], extra(p, second[s], n)) for s in again[p]], default=0)
         if both > n:
-            twice[p] = max(twice.get(p, 0), both)
+            twice[p] = both
     for p, n in parts:
         if p in twice:
             counts[p] = twice[p]
@@ -186,7 +204,8 @@ def inspect(shape, facts, ask, thorough=True):
                 old = shape.around(gone, s)
                 first = found[p][s][0] if len(found[p][s]) == 1 else [0, 0, 0, 0]
                 for b in read_boxes(next(answers)):
-                    if _shared(b, old) < 0.4 * _area(b) and _shared(b, first) > 0.7 * _area(b):
+                    other = any(_same(b, o) for q in names if q != p for o in found[q][s])
+                    if not other and _shared(b, old) < 0.4 * _area(b) and _shared(b, first) > 0.7 * _area(b):
                         new[s] = b
                         break
             if len(new) >= 2 and int(shape.inside(new, gone).sum()) >= 12:
