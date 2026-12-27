@@ -1,0 +1,12 @@
+# For the unit tests and the benchmark (CPU). The GPU image uses requirements-gpu.txt.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu
+numpy==2.5.5
+scipy==1.18.1
+pillow==13.0.0
+fastapi==0.168.5
+python-multipart==0.0.37
+httpx==0.29.0
+pytest==9.2.0
+modal==1.7.1
+trimesh==5.2.6
