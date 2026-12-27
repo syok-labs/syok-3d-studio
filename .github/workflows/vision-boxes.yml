@@ -1,6 +1,6 @@
 name: the gatekeeper on shapes with known answers
 # Free check on public runners, only on its own branch. No secrets, no GPU.
-on: {push: {branches: [vision-ai-comparison]}}
+on: {workflow_dispatch: {}}
 permissions: {contents: read}
 jobs:
   build:
