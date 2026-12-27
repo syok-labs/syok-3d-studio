@@ -1,6 +1,6 @@
 """Every model file the engine may load: where it comes from (a pinned revision), its exact size and sha256, its licence.
 
-Sizes and sha256 are what Hugging Face lists for these revisions (read 27 Dec 2026). `fetch` refuses a file that differs."""
+Sizes and sha256 are what Hugging Face lists for these revisions (read 27 and 28 Dec 2026). `fetch` refuses a file that differs."""
 import hashlib
 import json
 import re
@@ -10,6 +10,11 @@ TURBO = "8e7a565b9d7f931e77b329bf21daf916c1763485"
 COMFY_T2 = "430a9d09b2416687018c8fe8edced2ad4858a439"
 COMFY_P3 = "18e1dedea2294d98e81a74897e6e760fb268ac07"
 COMFY_BR = "884af709e9b795d89dafbf97f29c8d6a2386f5c6"
+COMFY_QE = "f68ace85e60b4a02a323e394253731947657b7d2"
+COMFY_Q3 = "6676014092425d9eb192d4f2974b5f04d5d6ca02"
+COMFY_QI = "1f12b17be14c89b026c51a91d67c32f84bb047bc"
+ANGLES = "e3066224ab74263f4a5b6179cd1a3b0a15577e44"
+LIGHTNING = "107d238d68b8387e32843d0b4a2e24ceb0d3ad86"
 
 
 def _m(folder, repo, rev, path, size, sha, licence, sets):
@@ -32,8 +37,26 @@ FILES = [
        "302d00adb453f089c87ea083ebde2c9087bc259170d17910136ad1d8231f49a3", "MIT", ("sheet",)),
     _m("clip_vision", "Comfy-Org/Pixal3D", COMFY_P3, "clip_vision/dino_v3_L_naf_fp32.safetensors", 1215214176,
        "4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f", "DINOv3 License + Apache-2.0", ("sheet",)),
+    # The set "understand" (check=full), all Apache-2.0. int8_convrot and not fp8mixed: the same size (20.50 against 20.53 GB), but the
+    # fp8 file asks for its layers to be unpacked and multiplied in full precision, while ComfyUI v0.45.5 multiplies int8 as it is
+    # (comfy-kitchen, pinned in requirements-gpu.txt). Its weights are rotated before rounding, which keeps the rounding error small.
+    _m("diffusion_models", "Comfy-Org/Qwen-Image-Edit", COMFY_QE, "split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors",
+       20499083824, "11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829", "Apache-2.0", ("understand",)),
+    # The same bytes also sit in a HunyuanVideo repository under Tencent's licence (ComfyUI's blueprint links there): take them from here.
+    _m("text_encoders", "Comfy-Org/Qwen-Image", COMFY_QI, "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+       9384670680, "cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4", "Apache-2.0", ("understand",)),
+    _m("vae", "Comfy-Org/Qwen-Image", COMFY_QI, "split_files/vae/qwen_image_vae.safetensors",
+       253806246, "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f", "Apache-2.0", ("understand",)),
+    _m("loras", "fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA", ANGLES, "qwen-image-edit-2511-multiple-angles-lora.safetensors",
+       295140688, "42426ded4e25fd22879d9e198b857556445ef4ca56e8da3246d0345155bb6765", "Apache-2.0", ("understand",)),
+    _m("loras", "lightx2v/Qwen-Image-Edit-2511-Lightning", LIGHTNING, "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+       849608296, "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f", "Apache-2.0", ("understand",)),
+    # Names and counts the parts (understand.py), measured against three other models in engine/bench/vision.
+    _m("text_encoders", "Comfy-Org/Qwen3-VL", COMFY_Q3, "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+       9350798360, "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f", "Apache-2.0", ("understand",)),
 ]
-SETS = ("photo", "sheet")                   # photo = one picture; sheet = front/left/back/right pictures of a character
+# photo = one picture; sheet = front/left/back/right pictures of a character; understand = extra files for check=full (with photo)
+SETS = ("photo", "sheet", "understand")
 LICENCES = {"MIT", "Apache-2.0", "DINOv3 License", "DINOv3 License + Apache-2.0"}
 ADAPTER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ADAPTER_LICENCES = {"MIT", "Apache-2.0", "CC0-1.0", "own"}

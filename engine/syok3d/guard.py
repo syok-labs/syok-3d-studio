@@ -30,6 +30,8 @@ NODES = {
     "Trellis2UpsampleStage", "Trellis2TextureStage", "VaeDecodeShapeTrellis", "VaeDecodeTextureTrellis", "RemeshMesh",
     "DecimateMesh", "MeshSmoothNormals", "UnwrapMesh", "BakeTextureFromVoxel", "BakeNormalMapFromMesh", "BakeAmbientOcclusion",
     "ApplyTextureToMesh", "SaveGLB", "VoyagerFastExport", "SyokKeepTries", "SyokScoreTries", "SyokLoadTry",
+    "ConditioningSetAreaStrength", "ConditioningCombine", "ModelSamplingAuraFlow", "CFGNorm", "CLIPLoader", "EmptySD3LatentImage",
+    "TextEncodeQwenImageEditPlus", "VAEDecode", "TextGenerateV2", "PreviewAny",
 }
 MODEL_INPUTS = ("unet_name", "vae_name", "clip_name", "bg_removal_name")
 
@@ -63,6 +65,9 @@ def check_graph(graph):
         for k in MODEL_INPUTS:
             if k in n["inputs"] and n["inputs"][k] not in known:
                 bad.append(f"node {i}: model file {n['inputs'][k]} is not on the allow list")
+        lora = n["inputs"].get("lora_name")
+        if lora is not None and lora not in known and not models.ADAPTER_NAME.match(str(lora).removesuffix(".safetensors")):
+            bad.append(f"node {i}: LoRA {lora} is neither on the allow list nor an adapter of our own")
         for v in n["inputs"].values():
             if isinstance(v, str) and FORBIDDEN_WEIGHTS.search(v):
                 bad.append(f"node {i}: {v} is a forbidden model")

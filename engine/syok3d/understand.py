@@ -1,0 +1,230 @@
+"""The gatekeeper: a vision model (Qwen3-VL-8B, inside the same ComfyUI) says what the photo shows, and every try is checked against it.
+
+How parts are counted was chosen by measurement (engine/bench/vision, 28 Dec 2026), on right and wrong chairs, cars, mugs and the
+first real model, a boar with a second tail:
+  * "How many tails?"                      misses the second tail and miscounts legs;
+  * "Draw a box around every wheel"        right for all seven chairs, cars and mugs when the best single view counts;
+  * two tails close together get ONE box:  so a part that must be there once is taken off the model and asked for again.
+A second find only counts when it is somewhere else: where a snout was cut off, the stump looks like a snout again."""
+import json
+import re
+
+import numpy as np
+import torch
+from PIL import Image
+
+from . import glb, prep, raster
+from .runner import Hooks
+
+VISION = "qwen3vl_8b_int8_convrot.safetensors"
+MOST_PARTS, MOST_COUNT = 5, 8                 # parts that are checked; more than 8 of something (rivets, spokes) is not counted
+SIZE = 512
+
+FACTS = '''Look at this photo of one object that will be rebuilt in 3D. Answer with JSON only:
+{"name": short name, "parts": [{"name": singular part name, "count": how many the WHOLE object has, including ones hidden from this side}], "unusual": [things in the photo that differ from a normal one of its kind], "glows": [parts that give off light]}
+List 4 to 8 clearly separate, countable outer parts (for example legs, ears, tail, wheels, wings, handles). Use what the photo shows; for hidden parts use what such an object normally has.'''
+BOXES = ('Locate every {part} of this {name} in the picture. Each separate {part} gets its own box. If there is none, answer []. '
+         'JSON only: [{{"bbox_2d": [x1, y1, x2, y2], "label": "{part}"}}]')
+
+
+# ---------------------------------------------------------------- answers -> facts and boxes
+
+def word(x, most=40):
+    """A short plain name from the model's answer (it goes back into questions and to the person)."""
+    return " ".join(re.sub(r"[^\w' -]", " ", str(x)).split())[:most].strip() if isinstance(x, str) else ""
+
+
+def read_facts(text):
+    """The answer to FACTS -> {"name", "parts", "unusual", "glows"}, or None when it is not usable."""
+    a, b = text.find("{"), text.rfind("}")
+    try:
+        d = json.loads(text[a:b + 1])
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or not word(d.get("name")):
+        return None
+    parts = {}
+    for p in d.get("parts") if isinstance(d.get("parts"), list) else []:
+        name, n = (word(p.get("name")).lower(), p.get("count")) if isinstance(p, dict) else ("", 0)
+        if name and isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 99 and name not in parts:
+            parts[name] = n
+    some = {k: [w for w in (word(x, 80) for x in d.get(k) if isinstance(x, str)) if w and w.lower() not in ("none", "no", "n a")][:8]
+            if isinstance(d.get(k), list) else [] for k in ("unusual", "glows")}
+    return {"name": word(d["name"]), "parts": [{"name": k, "count": n} for k, n in list(parts.items())[:8]], **some}
+
+
+def read_boxes(text):
+    """The answer to BOXES -> [[x1, y1, x2, y2]] in 0..1, the same place never twice."""
+    keep = []
+    for m in re.finditer(r"\[\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\]", text):
+        try:
+            b = [min(max(float(x) / 1000, 0), 1) for x in m.groups()]
+        except ValueError:
+            continue
+        if b[2] - b[0] > 0.004 and b[3] - b[1] > 0.004 and all(_shared(b, k) / (_area(b) + _area(k) - _shared(b, k)) < 0.5 for k in keep):
+            keep.append(b)
+    return keep
+
+
+def _area(b):
+    return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+
+def _shared(a, b):
+    return _area([max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])])
+
+
+# ---------------------------------------------------------------- pictures of a model
+
+class Shape:
+    """A model that parts can be taken off; every picture keeps the frame of the whole model."""
+
+    def __init__(self, v, f):
+        self.v, self.f = raster.normalise(v.float()), f.long()
+
+    def place(self, side, turn=0):
+        """Every point -> its place (0..1) and depth in the picture from `side`, turned a little when `turn` is set."""
+        a, e = raster.SIDES[side]
+        c = [torch.tensor([float(x)], device=self.v.device) for x in (a + turn, e, 30)]
+        xy, z = raster.project(self.v, *c)
+        return raster.fit_square(xy, 1.0)[0], z[0], c
+
+    def picture(self, side, gone=None, turn=0, size=SIZE):
+        xy, z, c = self.place(side, turn)
+        f = self.f if gone is None else self.f[~gone[self.f].any(1)]
+        fid, w = raster.rasterise(xy * size, z, f, size)
+        hit = fid >= 0
+        out = torch.full((size, size), 0.95, device=self.v.device)
+        if hit.any():
+            n = raster.vertex_normals(self.v, f)
+            n = torch.nn.functional.normalize((n[f[fid[hit]]] * w[hit][..., None]).sum(1), dim=1)
+            right, up, back = (x[0] for x in raster.view_axes(c[0], c[1]))
+            key = torch.nn.functional.normalize(0.45 * right + 0.65 * up + 0.8 * back, dim=0)
+            out[hit] = (0.82 * (0.30 + 0.62 * (n @ key).clamp_min(0) + 0.12 * (n @ back).abs())).clamp(0, 1)
+        return Image.fromarray((out.cpu().numpy() * 255 + 0.5).astype(np.uint8)).convert("RGB")
+
+    def inside(self, seen, gone=None):
+        """The points of the part that the boxes {side: box} show: inside nearly all of them (one in four may be wrong)."""
+        votes = torch.zeros(len(self.v), device=self.v.device)
+        for side, b in seen.items():
+            xy = self.place(side)[0]
+            votes += ((xy[:, 0] > b[0] - .01) & (xy[:, 0] < b[2] + .01) & (xy[:, 1] > b[1] - .01) & (xy[:, 1] < b[3] + .01)).float()
+        hit = votes >= max(2, len(seen) - max(1, len(seen) // 4))
+        return hit if gone is None else hit & ~gone
+
+    def around(self, points, side):
+        """The box of these points in the picture from `side`."""
+        xy = self.place(side)[0][points]
+        return [*xy.amin(0).tolist(), *xy.amax(0).tolist()]
+
+
+def load_shape(item):
+    """What the runner gives inspect(): a try (its rough mesh, written by ComfyUI's scoring node) or the finished GLB."""
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if "glb" in item:
+        js, blob = glb.read(item["glb"])
+        prim = glb._only(js)
+        v, f = glb.accessor(js, blob, prim["attributes"]["POSITION"]), glb.accessor(js, blob, prim["indices"])
+        return Shape(torch.tensor(np.array(v, np.float32), device=dev), torch.tensor(np.array(f).astype(np.int64), device=dev).reshape(-1, 3))
+    with np.load(item["folder"] / f"mesh_{item['number']}.npz") as z:
+        return Shape(torch.tensor(z["v"], device=dev), torch.tensor(z["f"].astype(np.int64), device=dev))
+
+
+# ---------------------------------------------------------------- the inspection
+
+def count(n, part):
+    return f"{n} {part}" if n == 1 else f"{n} x {part}"
+
+
+def inspect(shape, facts, ask, thorough=True):
+    """ask([(picture, text)]) -> [answer]. -> {"ok", "problems" (too many of something: reject), "doubts" (something was not found: may
+    just be hidden), "counts" {part: most seen from one side}}."""
+    parts = [(p["name"], p["count"]) for p in facts["parts"] if p["count"] <= MOST_COUNT][:MOST_PARTS]
+    say = {p: BOXES.format(part=p, name=facts["name"]) for p, _ in parts}
+    pictures = {s: shape.picture(s) for s in raster.SIDES}
+    answers = iter(ask([(pictures[s], say[p]) for p, _ in parts for s in raster.SIDES]) if parts else [])
+    found = {p: {s: read_boxes(next(answers)) for s in raster.SIDES} for p, _ in parts}
+    counts = {p: max(len(b) for b in found[p].values()) for p, _ in parts}
+    problems, doubts = [], []
+
+    # Too many in one view: look again from the same side, turned a little and larger. Only what is seen twice counts.
+    again = [(p, n, s) for p, n in parts for s in sorted(found[p], key=lambda s: -len(found[p][s]))[:3] if len(found[p][s]) > n]
+    twice = {}
+    for (p, n, s), text in zip(again, ask([(shape.picture(s, turn=10, size=768), say[p]) for p, _, s in again]) if again else []):
+        both = min(len(found[p][s]), len(read_boxes(text)))
+        if both > n:
+            twice[p] = max(twice.get(p, 0), both)
+    for p, n in parts:
+        if p in twice:
+            counts[p] = twice[p]
+            problems.append(f"it has {count(twice[p], p)}, but should have {n}")
+        elif counts[p] > n:
+            counts[p] = n                                   # seen once only: a mistake of the vision model
+        elif counts[p] < n:
+            doubts.append(f"only {counts[p]} of {count(n, p)} could be seen" if counts[p] else f"no {p} could be seen")
+
+    # One is right: take it off, and look for another one somewhere else.
+    if thorough:
+        off = {}
+        for p, n in parts:
+            seen = {s: b[0] for s, b in found[p].items() if len(b) == 1}
+            if n == 1 and p not in twice and len(seen) >= 2:
+                gone = shape.inside(seen)
+                if 0 < int(gone.sum()) < 0.35 * len(gone):
+                    off[p] = gone
+        answers = iter(ask([(shape.picture(s, off[p]), say[p]) for p in off for s in raster.SIDES]) if off else [])
+        for p, gone in off.items():
+            new = {}
+            for s in raster.SIDES:
+                old = shape.around(gone, s)
+                for b in read_boxes(next(answers)):
+                    if _shared(b, old) < 0.4 * _area(b):
+                        new[s] = b
+                        break
+            if len(new) >= 2 and int(shape.inside(new, gone).sum()) >= 12:
+                counts[p] = 2
+                problems.append(f"it has a second {p}")
+    return {"ok": not problems, "problems": problems, "doubts": doubts, "counts": counts}
+
+
+class Gatekeeper(Hooks):
+    def __init__(self):
+        self.asked = 0
+
+    def asker(self, run):
+        """ask([(picture, text)]) -> [answer], all in one ComfyUI workflow, so that the vision model is loaded once."""
+        from . import graphs
+
+        def ask(questions, length=220):
+            self.asked += 1
+            names, files = {}, []
+            for picture, text in questions:                 # the same picture is saved and read once
+                if id(picture) not in names:
+                    names[id(picture)] = f"ask_{self.asked}_{len(names)}.png"
+                    picture.save(run.src / names[id(picture)], compress_level=1)
+                files.append((f"{run.src.name}/{names[id(picture)]}", text))
+            said = run.comfy.run(graphs.ask_graph(VISION, files, length), run.check)["outputs"]
+            return [said[f"answer_{i}"]["text"][0] for i in range(len(files))]
+        return ask
+
+    def understand(self, run):
+        photo = prep.on_grey(Image.open(run.d / "view_front.png"))
+        ask = self.asker(run)
+        facts = read_facts(ask([(photo, FACTS)], 500)[0])
+        if facts:                                           # what the photo shows wins: a dragon with two heads keeps both
+            parts = facts["parts"]
+            shown = ask([(photo, BOXES.format(part=p["name"], name=facts["name"])) for p in parts]) if parts else []
+            for p, text in zip(parts, shown):
+                p["count"], p["seen"] = max(p["count"], len(read_boxes(text))), len(read_boxes(text))
+            parts.sort(key=lambda p: (p["count"] > MOST_COUNT, not p["seen"]))      # what can be checked best comes first
+        return facts
+
+    def check_view(self, run, facts, name, picture):
+        """A drawn side with too many of something must not teach the 3D model a mistake."""
+        parts = [p for p in facts["parts"] if p["count"] <= MOST_COUNT][:MOST_PARTS]
+        view = prep.on_grey(picture)
+        said = self.asker(run)([(view, BOXES.format(part=p["name"], name=facts["name"])) for p in parts]) if parts else []
+        return all(len(read_boxes(t)) <= p["count"] for p, t in zip(parts, said))
+
+    def inspect(self, run, facts, item):
+        return inspect(load_shape(item), facts, self.asker(run), thorough="glb" not in item)

@@ -124,6 +124,17 @@ def place(im, mask, scale, pad):
     return Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA")
 
 
+def on_grey(im, grey=211, fill=0.8):
+    """A prepared picture (subject on black, alpha = subject) -> the subject on plain light grey with air around it: what the edit
+    model gets. It keeps the background, so what it draws can be cut out as easily."""
+    n = round(OUT * fill)
+    a = np.asarray(im.convert("RGBA").resize((n, n), Image.LANCZOS), np.float32)
+    out = np.full((OUT, OUT, 3), float(grey), np.float32)
+    o = (OUT - n) // 2
+    out[o:o + n, o:o + n] = a[..., :3] + grey * (1 - a[..., 3:] / 255)               # the colours are already multiplied by alpha
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8))
+
+
 def _shrink(ch, cy, cx, side):
     """Crop with a black border, then a filtered resize (a plain transform would alias when making a picture smaller)."""
     n = int(round(side))

@@ -1,12 +1,13 @@
 """Checks against the real ComfyUI v0.45.5 on a CPU (not part of CI: it needs ComfyUI and PyTorch, about 3 GB).
 
     python tests/comfy_check/check.py graphs --comfy /path/ComfyUI
-        every workflow the service can send is posted to ComfyUI with EMPTY model files: accepted, node_errors {}; and six
+        every workflow the service can send is posted to ComfyUI with EMPTY model files: accepted, node_errors {}; and nine
         wrong ones must be refused
     python tests/comfy_check/check.py job --comfy /path/ComfyUI --small-models DIR
         one whole job and one more try through runner.run(): real BiRefNet, real DINOv3 scoring, real mesh export. Only the
         3D network itself is replaced by a stand-in. DIR holds clip_vision/dino_v3_vit_l.safetensors and
         background_removal/birefnet.safetensors.
+averaging.py next to this file proves on ComfyUI's own code that several pictures at once are averaged by strength.
 ComfyUI needs both node packs in custom_nodes: comfyui-voyager-trellis and a link to comfy_nodes/syok_engine; `job` also needs a
 link to tests/comfy_check/syok_stand_in."""
 import argparse
@@ -34,12 +35,12 @@ def empty_models(root, small=None):
         p.parent.mkdir(parents=True, exist_ok=True)
         real = Path(small or "/nowhere") / m["folder"] / m["file"]
         p.symlink_to(real.resolve()) if real.is_file() else p.write_bytes(b"")
-    (Path(root) / "loras").mkdir()
+    (Path(root) / "loras").mkdir(exist_ok=True)
     (Path(root) / "loras" / "test.safetensors").write_bytes(b"")
 
 
 def check_graphs(comfy):
-    for v in graphs.VIEWS:
+    for v in (*graphs.VIEWS, *graphs.DRAWN):
         Image.new("RGBA", (64, 64), (200, 10, 10, 255)).save(comfy.input / f"{v}.png")
 
     def post(g):
@@ -59,6 +60,8 @@ def check_graphs(comfy):
     for name, base, node, change in (
             ("unknown model file", "tries_photo", "unet", {"unet_name": "nope.safetensors"}), ("no tries", "tries_photo", "empty", {"batch_size": 0}),
             ("resolution 512", "refine_photo_standard", "stage_hr", {"target_resolution": 512}),
+            ("unknown LoRA", "views", "draw_fast", {"lora_name": "nope.safetensors"}), ("0 pixels", "views", "draw_empty", {"width": 0}),
+            ("strength below 0", "tries_photo_drawn", "weigh_back", {"strength": -1.0}),
             ("wrong kind of link", "refine_photo_standard", "mesh", {"samples": ["dino", 0]})):
         wrong[name] = copy.deepcopy(good[base])
         wrong[name][node]["inputs"].update(change)

@@ -66,7 +66,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "missing", lambda *_: [])
 
     class W:
-        started, fetched, state = [], [], {"photo": "ready", "sheet": "missing"}
+        started, fetched, state = [], [], {"photo": "ready", "sheet": "missing", "understand": "missing"}
         spawn_error = False
     w = W()
     w.started, w.fetched, w.state = [], [], dict(W.state)
@@ -90,7 +90,7 @@ def post(w, files=None, **data):
 
 def test_health_and_setup(world):
     h = world.client.get("/health").json()
-    assert h["models"] == {"photo": "ready", "sheet": "missing"} and h["limits"]["usd_per_run_at_most"] == 0.56
+    assert h["models"] == {"photo": "ready", "sheet": "missing", "understand": "missing"} and h["limits"]["usd_per_run_at_most"] == 0.56
     assert "TRELLIS.2" in h["name"]
     assert world.client.post("/setup?set=photo").json()["models"] == "ready" and world.fetched == []
     assert world.client.post("/setup?set=sheet").json()["models"] == "downloading" and world.fetched == ["sheet"]
@@ -146,7 +146,7 @@ def test_a_sheet(world):
     {"tries": "0"}, {"tries": "9"}, {"tries": "two"}, {"tries": "-1"}, {"tries": "4.0"}, {"detail": "ultra"}, {"triangles": "999"},
     {"triangles": "700001"}, {"texture": "3000"}, {"texture": "8192"}, {"seed": "-5"}, {"seed": "99999999999"}, {"height_mm": "0"}, {"height_mm": "nan"},
     {"height_mm": "1e3"}, {"height_mm": "6000"}, {"watertight": "maybe"}, {"watertight": "yes", "detail": "fast"}, {"adapter": "../x"},
-    {"adapter": "not-there"}, {"adapter": "x", "adapter_strength": "9"}])
+    {"adapter": "not-there"}, {"adapter": "x", "adapter_strength": "9"}, {"check": "half"}])
 def test_bad_fields_store_and_start_nothing(world, fields):
     r = post(world, **fields)
     assert r.status_code == 400 and r.json()["error"] and world.started == [] and list(world.root.iterdir()) == []

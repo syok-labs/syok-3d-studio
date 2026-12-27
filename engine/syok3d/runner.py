@@ -20,6 +20,41 @@ class Stop(Exception):
     """The run must end now: too long, or the job was deleted. str() is shown to the person."""
 
 
+class Late(Exception):
+    """An optional step ran into the time kept for the model itself."""
+
+
+class Hooks:
+    """What the vision step can add. These defaults do nothing, and the run is then exactly version 1. Every hook may raise: the run
+    goes on without it and says so. `run` is a Run: run.comfy (graphs go through run.comfy.run(graph, run.check)), run.check,
+    run.left() = seconds left, run.d = the job's folder, run.src / run.dst = this job's folders in ComfyUI's input and output."""
+
+    def understand(self, run):
+        """The photo (run.d / 'view_front.png') -> {"name", "parts", "unusual", "glows"}. None or {}: draw nothing, check nothing."""
+        return None
+
+    def check_view(self, run, facts, name, picture):
+        """May this drawn view (RGBA picture; name as in graphs.DRAWN) be used?"""
+        return True
+
+    def inspect(self, run, facts, item):
+        """item: {"try": the row of scores, "folder": where ComfyUI's scoring node wrote this try's files, "number": its number there},
+        or {"glb": bytes} for the finished model. -> {"ok": bool, "problems": [plain sentences], ...} or None = no opinion."""
+        return None
+
+
+class Run:
+    def __init__(self, comfy, check, left, d, src, dst):
+        self.comfy, self.check, self.left, self.d, self.src, self.dst = comfy, check, left, d, src, dst
+
+
+# Seconds that must be left. RESERVE: the tries and the finishing (the first paid run needed 94 s for everything). The others are
+# estimates, not measured: an optional step is not started without its own time on top of the reserve, and is cut off at the reserve.
+RESERVE = 200
+NEEDS = {"understand": 40, "draw": 120}
+FINISH = 120                                  # what a finished model may take when a second round of tries is considered
+
+
 class Comfy:
     def __init__(self, folder, models_dir, work="/tmp/comfy", port=8188, extra=()):
         self.folder, self.models, self.port, self.extra = folder, models_dir, port, list(extra)
@@ -117,7 +152,7 @@ def explain(e):
     return PLAIN
 
 
-def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lambda: None, clock=time.monotonic, call=None):
+def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lambda: None, clock=time.monotonic, call=None, hooks=None):
     """The whole paid run of one job (or of one more try when job.json's `want` is set). Never raises for a failed job: the
     error is written to the job. -> the job's state.
 
@@ -173,40 +208,43 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
         files = {v: f"{job}/view_{v}.png" for v in views}
         for v in views:
             shutil.copyfile(d / f"view_{v}.png", src / f"view_{v}.png")
+        work = Run(comfy, check, lambda: allowed - (clock() - began), d, src, dst)
+        extra = Extra(work, hooks, o, kind, models_dir, step)
         if meta["want"] is None:
-            step(f"Making {o['tries']} tries", 0.20)
-            comfy.run(graphs.tries_graph(kind, files, o["tries"], o["seed"], job, lora, o["adapter_strength"]), check)
-            scores = json.loads((dst / "scores.json").read_text())
-            for t in scores["tries"]:
-                for ext in ("png", "safetensors"):
-                    shutil.copyfile(dst / f"try_{t['try']}.{ext}", d / f"try_{t['try']}.{ext}")
-            meta = jobs.update(root, job, tries=scores["tries"], best=scores["best"])
-            if len(scores["tries"]) < o["tries"]:
-                gone = o["tries"] - len(scores["tries"])
-                meta = jobs.update(root, job, warnings=meta["warnings"] + [f"{gone} of {o['tries']} tries came out empty and were dropped."])
-            pick = scores["best"]
+            drawn = extra.prepare()
+            rows = make_tries(work, extra, kind, files, o, job, lora, drawn, step)
+            pick, notes = extra.choose(rows)
+            made_all = len(rows) - extra.wanted
+            if made_all < 0:
+                extra.notes.append(f"{-made_all} of {extra.wanted} tries came out empty and were dropped.")
+            meta = jobs.update(root, job, tries=rows, best=pick, inspector=extra.report,
+                               warnings=jobs.load(root, job)["warnings"] + extra.notes + notes)
+            extra.notes = []
         else:
             pick = meta["want"]
-            shutil.copyfile(d / f"try_{pick}.safetensors", dst / f"try_{pick}.safetensors")
+            extra.report = meta.get("inspector")
+        t = next(t for t in meta["tries"] if t["try"] == pick)
+        shutil.copyfile(d / f"try_{pick}.safetensors", dst / f"try_{pick}.safetensors")
+        used = with_drawn(work, job, t.get("drawn", []))
         step(f"Finishing try {pick + 1}", 0.55)
         for old in dst.glob("model_*.glb"):
             old.unlink()
-        comfy.run(graphs.refine_graph(kind, files, f"{job}/try_{pick}.safetensors", o["seed"], f"{job}/model", o["detail"], o["triangles"],
-                                      o["texture"], o["watertight"], lora, o["adapter_strength"]), check)
+        comfy.run(graphs.refine_graph(kind, files, f"{job}/try_{pick}.safetensors", t.get("seed", o["seed"]), f"{job}/model", o["detail"],
+                                      o["triangles"], o["texture"], o["watertight"], lora, o["adapter_strength"], used), check)
         made = sorted(dst.glob("model_*.glb"))
         if not made:
             raise RuntimeError("ComfyUI finished without a GLB.")
         step("Checking the file", 0.95)
-        t = next(t for t in meta["tries"] if t["try"] == pick)
-        data, facts = glb.finish(made[-1].read_bytes(), t["turn"], o["height_mm"])
+        data, facts = glb.finish(extra.shine(made[-1].read_bytes(), t), t["turn"], o["height_mm"])
+        extra.last_look(data, pick)
         (d / f"model_{pick}.glb.tmp").write_bytes(data)
         (d / f"model_{pick}.glb.tmp").replace(d / f"model_{pick}.glb")
         facts["turned"] = t["turn"]
-        notes = list(meta["warnings"])
+        notes = list(meta["warnings"]) + extra.notes
         if o["watertight"] and not facts["watertight"]:
             notes.append(f"The model of try {pick + 1} is not fully closed ({facts['open_edges']} open and {facts['bad_edges']} bad edges). "
                          "Run Make printable in the studio before printing.")
-        jobs.update(root, job, state="done", step="Done", progress=1.0, want=None, warnings=notes, error=None,
+        jobs.update(root, job, state="done", step="Done", progress=1.0, inspector=extra.report, want=None, warnings=notes, error=None,
                     models={**meta["models"], str(pick): facts}, seconds=before + clock() - began)
         state = "done"
     except Exception as e:
@@ -221,6 +259,199 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
             shutil.rmtree(p, ignore_errors=True)
     commit()
     return state
+
+
+class Extra:
+    """The optional steps of check=full: understand, draw, inspect, glow. Each may fail or be skipped; the model is made anyway."""
+
+    def __init__(self, run, hooks, options, kind, models_dir, step):
+        self.run, self.hooks, self.step, self.o = run, hooks, step, options
+        self.facts, self.notes, self.report, self.wanted = {}, [], None, options["tries"]
+        self.on = hooks is not None and options.get("check", "off") == "full" and kind == "photo" and not models.missing(models_dir, "understand")
+
+    def attempt(self, what, call, reserve):
+        """call(check) with a clock of its own -> (its answer, True), or (None, False) and a warning. A stopped or deleted job still stops."""
+        run, real = self.run, self.run.check
+
+        def check():
+            real()
+            if run.left() < reserve:
+                raise Late()
+        run.check = check
+        try:
+            return call(check), True
+        except (Stop, jobs.JobError):
+            raise
+        except Exception as e:
+            print("STEP SKIPPED:", what, type(e).__name__, str(e)[:1500], flush=True)
+            late = isinstance(e, Late)
+            self.notes.append(f"{what} {'took too long' if late else 'did not work'} this time. The model was made without it.")
+            if late:
+                run.comfy.stop()                            # the GPU work itself, not only our waiting
+            run.comfy.start(real)                           # does nothing when ComfyUI is still up
+            return None, False
+        finally:
+            run.check = real
+
+    def time_for(self, what, name):
+        if self.run.left() >= RESERVE + NEEDS[what]:
+            return True
+        self.notes.append(f"{name} was skipped: too little time was left for this run.")
+        return False
+
+    def prepare(self):
+        """Steps 1 and 2 -> {name: strength} of the drawn views that may be used."""
+        if not self.on or not self.time_for("understand", "Looking at the photo"):
+            return {}
+        self.step("Looking at the photo", 0.12)
+        facts, ok = self.attempt("Looking at the photo", lambda _: self.hooks.understand(self.run), RESERVE)
+        if ok and facts and not isinstance(facts, dict):
+            self.notes.append("Looking at the photo gave no usable answer. The model was made without it.")
+            facts = None
+        if not facts:
+            return {}
+        self.facts, self.report = facts, {"facts": facts, "drawn": [], "rounds": 0, "tries": {}, "finished": {}}
+        if self.o["tries"] < 2 or not self.time_for("draw", "Drawing the hidden sides"):         # one try is made from the photo alone
+            return {}
+        self.step("Drawing the hidden sides", 0.15)
+        drawn, _ = self.attempt("Drawing the hidden sides", self._draw, RESERVE)
+        self.report["drawn"] = sorted(drawn or {})
+        return drawn or {}
+
+    def _draw(self, check):
+        run, job = self.run, self.run.src.name
+        prep.on_grey(Image.open(run.d / "view_front.png")).save(run.src / "grey.png", compress_level=1)
+        run.comfy.run(graphs.views_graph(f"{job}/grey.png", graphs.DRAWN, self.o["seed"], f"{job}/drawn"), check)
+        good = {}
+        for v in graphs.DRAWN:
+            pic = Image.open(sorted(run.dst.glob(f"drawn_{v}_0*.png"))[-1]).convert("RGBA")
+            m = Image.open(sorted(run.dst.glob(f"drawn_mask_{v}_0*.png"))[-1]).convert("L").resize(pic.size)
+            try:
+                done, _ = prep.prepare("photo", {"front": pic}, {"front": np.asarray(m, np.float32) / 255})
+            except prep.PictureError:                       # nothing was drawn
+                continue
+            if self.hooks.check_view(run, self.facts, v, done["front"]):
+                done["front"].save(run.d / f"drawn_{v}.png", compress_level=1)
+                good[v] = graphs.DRAWN_STRENGTH
+        if not good:
+            self.notes.append("None of the drawn hidden sides fitted the photo, so none was used.")
+        return good
+
+    def inspect(self, rows, places):
+        """Step 4: the best-scoring try first, until one is clean (every look costs GPU time) -> was at least one not rejected?"""
+        if not self.facts:
+            return True
+        self.report["rounds"] += 1
+
+        def look(_):
+            for t in sorted(rows, key=lambda t: (-t["score"], t["try"])):
+                v = self.hooks.inspect(self.run, self.facts, {"try": t, **places[t["try"]]})
+                if v is not None:
+                    self.report["tries"][str(t["try"])] = {**v, "ok": bool(v["ok"]), "problems": [str(p) for p in v.get("problems", [])]}
+                    if v["ok"] and not v.get("doubts"):
+                        break
+        self.attempt("Inspecting the tries", look, FINISH)
+        return any(self.passed(t) for t in rows)
+
+    def verdict(self, t):
+        return (self.report or {}).get("tries", {}).get(str(t["try"]), {"ok": True})
+
+    def passed(self, t):
+        return self.verdict(t)["ok"]
+
+    def rank(self, t):
+        """0 clean, 1 something could not be found, 2 not looked at, 3 rejected."""
+        if str(t["try"]) not in (self.report or {}).get("tries", {}):
+            return 2
+        return 3 if not self.passed(t) else 1 if self.verdict(t).get("doubts") else 0
+
+    def choose(self, rows):
+        """Sorts rows: clean tries first, rejected ones last, then by score -> (number of the best, warnings)."""
+        rows.sort(key=lambda t: (self.rank(t), -t["score"], t["try"]))
+        best = rows[0]
+        if self.passed(best):
+            doubts = self.verdict(best).get("doubts")
+            return best["try"], ["Look at this model closely: " + "; ".join(doubts) + "."] if doubts else []
+        said = self.report["tries"][str(best["try"])]["problems"]
+        return best["try"], ["No try passed the check. This is the best one, but look at it closely" + (": " + "; ".join(said) if said else ".")]
+
+    def shine(self, data, t):
+        """Lamps that glow in the photo glow on the model."""
+        glows = ((self.report or {}).get("facts") or {}).get("glows")
+        if not glows or not t.get("camera") or self.run.left() < 60:
+            return data
+        from . import photo_match                           # needs PyTorch: only on the GPU machine
+
+        def go(_):
+            return photo_match.match(data, Image.open(self.run.d / "view_front.png"), t["camera"], glow=True)
+        out, ok = self.attempt("Making the lamps glow", go, 30)
+        if ok:
+            self.report["glow"] = out[1]["glow"]
+        return out[0] if ok else data
+
+    def last_look(self, data, pick):
+        """Step 5: the finished model once more."""
+        if not self.report or not self.on or self.run.left() < 30:
+            return
+        v, _ = self.attempt("The last look at the finished model",
+                            lambda _: self.hooks.inspect(self.run, self.report["facts"], {"glb": data}), 10)
+        if isinstance(v, dict) and "ok" in v:
+            self.report["finished"][str(pick)] = v
+            if not v["ok"] and self.passed({"try": pick}):
+                self.notes.append(f"The finished model of try {pick + 1} may have a mistake: " + "; ".join(map(str, v.get("problems", []))))
+
+
+def with_drawn(run, job, names):
+    """The drawn views of a try, put where ComfyUI reads them -> the `drawn` argument of the graphs."""
+    for v in names:
+        shutil.copyfile(run.d / f"drawn_{v}.png", run.src / f"drawn_{v}.png")
+    return {v: (f"{job}/drawn_{v}.png", graphs.DRAWN_STRENGTH) for v in names}
+
+
+def make_tries(run, extra, kind, files, o, job, lora, drawn, step):
+    """Step 3: half of the tries from the photo alone, half with the drawn views; when the inspector rejects all of them, one more
+    round with other seeds, if there is time -> the rows of scores, with files try_<number> in the job's folder."""
+    rows, group, first = [], 0, 0
+    names = sorted(drawn)
+    for turn in (0, 1):
+        halves = [(o["tries"] - o["tries"] // 2, []), (o["tries"] // 2, names)] if names else [(o["tries"], [])]
+        step(f"Making {o['tries']} {'more ' if turn else ''}tries", 0.20 + 0.15 * turn)
+        began, new, places, trouble = run.left(), [], {}, None
+        for n, use in halves:
+            seed = (o["seed"] + 1000 * group) % graphs.SEED_MAX
+            place = job if group == 0 else f"{job}/group_{group}"
+            out = run.dst if group == 0 else run.dst / f"group_{group}"
+
+            def go(check, n=n, use=use, seed=seed, place=place):
+                run.comfy.run(graphs.tries_graph(kind, files, n, seed, place, lora, o["adapter_strength"], with_drawn(run, job, use)), check)
+            if turn or use:                                 # the first tries from the photo are the job itself; the others are extra
+                _, ok = extra.attempt("Making tries " + ("with the drawn sides" if use else "a second time"), go, FINISH)
+            else:
+                ok = True
+                try:
+                    go(run.check)
+                except RuntimeError as e:
+                    if not names or "SYOK_NO_SHAPE" not in str(e):
+                        raise
+                    trouble, ok = e, False
+            for t in json.loads((out / "scores.json").read_text())["tries"] if ok else []:
+                number = first + t["try"]
+                for ext in ("png", "safetensors"):
+                    shutil.copyfile(out / f"try_{t['try']}.{ext}", run.d / f"try_{number}.{ext}")
+                places[number] = {"folder": out, "number": t["try"]}
+                new.append({**t, "try": number, "seed": seed, "drawn": use})
+            group, first = group + 1, first + n
+        if not rows and not new:
+            raise trouble or RuntimeError("SYOK_NO_SHAPE: none of the tries found a shape in this picture.")
+        rows += new
+        if turn:
+            extra.wanted += o["tries"]
+        if not new or extra.inspect(new, places) or turn:
+            break
+        if run.left() < 1.2 * (began - run.left()) + FINISH:
+            extra.notes.append("All tries were rejected and too little time was left for a second round.")
+            break
+    return rows
 
 
 def clean(d, job, views, kind, comfy, check, warned):

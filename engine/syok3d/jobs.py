@@ -3,6 +3,7 @@
     job.json        the request, the state and the results the page shows
     in_<view>.png   the pictures (re-encoded: no metadata, no file names)
     view_<view>.png the cleaned pictures the model saw
+    drawn_<name>.png the hidden sides drawn by the engine and accepted (check=full)
     try_<n>.png / try_<n>.safetensors    preview and state of every try
     model_<n>.glb   the finished model made from try n
 """
@@ -53,14 +54,16 @@ def _yes(value, name):
 
 
 def settings(tries=None, detail=None, triangles=None, texture=None, seed=None, height_mm=None, watertight=None, adapter=None,
-             adapter_strength=None):
+             adapter_strength=None, check=None):
     """Form fields (text) -> checked settings, or JobError with a plain message."""
     d = str(detail or "standard").strip().lower()
     if d not in graphs.DETAIL:
         raise JobError(f"detail must be one of {', '.join(graphs.DETAIL)}.")
     out = {"tries": _whole(tries, "tries", *TRIES), "detail": d, "triangles": _whole(triangles, "triangles", *TRIANGLES),
            "seed": _whole(seed, "seed", 0, graphs.SEED_MAX, None), "watertight": _yes(watertight, "watertight"), "height_mm": None,
-           "adapter": None, "adapter_strength": 1.0}
+           "adapter": None, "adapter_strength": 1.0, "check": str(check or "full").strip().lower()}
+    if out["check"] not in ("full", "off"):
+        raise JobError("check must be full or off.")
     out["texture"] = _whole(texture, "texture", TEXTURES[0], TEXTURES[-1], 2048)
     if out["texture"] not in TEXTURES:
         raise JobError(f"texture must be one of {', '.join(map(str, TEXTURES))}.")
@@ -149,7 +152,7 @@ def create(root, pictures, options, limit=600):
         now = time.time()
         meta = {"job": job, "created": now, "updated": now, "kind": kind, "views": sorted(images, key=graphs.VIEWS.index),
                 "options": options, "state": "queued", "step": "Waiting for a GPU", "progress": 0.0, "warnings": [], "tries": [],
-                "best": None, "models": {}, "want": None, "seconds": 0.0, "error": None}
+                "best": None, "models": {}, "inspector": None, "want": None, "seconds": 0.0, "error": None}
         (d / "job.json").write_text(json.dumps(meta))
     except Exception:
         shutil.rmtree(d, ignore_errors=True)
@@ -185,7 +188,7 @@ def public(root, job, usd, limit=600):
     tries = [{k: t[k] for k in ("try", "score", "outline", "picture", "health", "checks")} |
              {"preview": f"/jobs/{job}/preview/{t['try']}.png", "model": str(t["try"]) in m["models"]} for t in m["tries"]]
     return {"job": job, "kind": m["kind"], "state": m["state"], "step": m["step"], "progress": round(m["progress"], 3),
-            "warnings": m["warnings"], "tries": tries, "best": m["best"], "models": m["models"], "options": m["options"],
+            "warnings": m["warnings"], "tries": tries, "best": m["best"], "models": m["models"], "inspector": m.get("inspector"), "options": m["options"],
             "seconds": round(m["seconds"], 1), "usd_estimate": usd(m["seconds"]), "error": m["error"], "expires": m["created"] + TTL}
 
 

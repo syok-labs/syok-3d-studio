@@ -1,0 +1,252 @@
+"""Lamps and eyes that glow in the photo glow on the model. Works on a GLB, the photo's cut-out and the camera that scoring found.
+
+    data, facts = match(glb_bytes, photo_rgba, camera, glow=True)
+
+TRELLIS.2 has no channel for light, so a lamp comes out as flat paint. Whether something in the photo glows or is only bright cannot
+be told from pixels alone: the caller says so (glow=True, from the vision step). Anything uncertain leaves the model as it was.
+
+Tried and left out: moving the whole model's colour towards the photo. On the first real model the median asked for +25 % red, +18 %
+green, +7 % blue: lighter, but the red armour got redder than in the photo. A photo's own light cannot be told from paint that way."""
+import io
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from PIL import Image
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+from . import glb, raster, scoring
+
+VIEW = 1024                                   # pixels of the photo's square
+FIT = 0.85                                    # the outlines must overlap at least this much, or nothing is done
+
+
+def match(data, photo, camera, glow=False):
+    """photo: RGBA picture (alpha = subject). camera: [azimuth, elevation, fov] as in a try's facts, for the model in this file
+    (before glb.finish turns it). -> (GLB, what was done). The GLB is the same bytes when nothing was done."""
+    if not glow:
+        return data, {"fit": None, "glow": None}
+    js, blob = glb.read(data)
+    scene = _Scene(js, blob, photo, camera)
+    facts = {"fit": round(scene.fit, 4), "glow": None}
+    spots = scene.spots() if scene.fit >= FIT else []
+    light = scene.light(spots) if spots else None
+    if light is None:
+        return data, facts
+    picture, facts["glow"] = light
+    return glb.write(js, _add_glow(js, blob, _png(picture))), facts
+
+
+def _png(im):
+    o = io.BytesIO()
+    im.save(o, "PNG", compress_level=4)
+    return o.getvalue()
+
+
+def _add_glow(js, blob, png):
+    js["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(png)})
+    js["images"].append({"bufferView": len(js["bufferViews"]) - 1, "mimeType": "image/png"})
+    base = js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+    js["textures"].append({**base, "source": len(js["images"]) - 1})
+    js["materials"][0].update(emissiveTexture={"index": len(js["textures"]) - 1, "texCoord": 0}, emissiveFactor=[1.0, 1.0, 1.0])
+    return bytearray(blob) + png + b"\0" * (-len(png) % 4)
+
+
+def _around(values, inside, size):
+    """Mean of `values` in a window, counting only the subject's pixels."""
+    n = ndimage.uniform_filter(inside.astype(np.float32), size)
+    s = ndimage.uniform_filter(np.where(inside, values, 0).astype(np.float32), size)
+    return s / np.maximum(n, 1e-4)
+
+
+def glowing(rgb, inside):
+    """Pixels that look like a light: very bright AND much brighter and more saturated than what is around them. -> labels, count.
+    Shiny edges are bright but not more saturated; painted parts are saturated but not that bright; both are refused."""
+    size = rgb.shape[0]
+    top, low = rgb.max(-1), rgb.min(-1)
+    vivid = top - low
+    wide = max(3, round(0.14 * size))
+    calm = inside & (top < 0.62)                                                # the surroundings without the lights themselves
+    if calm.sum() < 0.3 * inside.sum():                                         # a bright object: nothing stands out
+        return []
+    near = ndimage.uniform_filter(calm.astype(np.float32), wide) > 0.05
+    b, s = (np.where(near, _around(x, calm, wide), np.median(x[calm])) for x in (top, vivid))
+    seed = inside & (top > 0.85) & (vivid > 0.40) & (top > 2.0 * b) & (vivid > 2.0 * s)
+    grow = inside & (top > 0.62) & (top > 1.6 * b) & ((vivid > 1.5 * s) | (low > 0.6))          # the rim, and a white-hot centre
+    grow = ndimage.binary_fill_holes(grow | seed)
+    lab, n = ndimage.label(grow, np.ones((3, 3)))
+    keep = []
+    for i in range(1, n + 1):
+        spot = lab == i
+        area = spot.sum() / inside.sum()
+        if 5e-5 < area < 0.05 and (seed & spot).sum() > 0.25 * spot.sum():
+            keep.append(spot)
+    return keep
+
+
+class _Scene:
+    def __init__(self, js, blob, photo, camera):
+        prim = glb._only(js)
+        att = prim["attributes"]
+        self.dev = dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.p = raster.normalise(torch.tensor(np.array(glb.accessor(js, blob, att["POSITION"])), device=dev).float())
+        self.f = torch.tensor(np.array(glb.accessor(js, blob, prim["indices"])).astype(np.int64), device=dev).reshape(-1, 3)
+        self.uv = torch.tensor(np.array(glb.accessor(js, blob, att["TEXCOORD_0"])), device=dev).float()
+        tex = js["materials"][prim.get("material", 0)]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        self.base_index = js["textures"][tex]["source"]
+        self.base = Image.open(io.BytesIO(glb.picture(js, blob, self.base_index))).convert("RGB")
+        a = torch.tensor(np.asarray(photo.convert("RGBA"), np.float32) / 255, device=dev)
+        self.photo = scoring.Photo(a[..., :3], a[..., 3])
+        self.cam, self.fit = self._closer(camera)
+        rgb, soft = self.photo.square(VIEW)
+        self.rgb, self.inside = rgb.cpu().numpy(), soft.cpu().numpy() > 0.9
+        self.xy, self.z = self._project(self.p)
+        self.fid, self.w = raster.rasterise(self.xy, self.z, self.f, VIEW)
+
+    def _closer(self, camera):
+        """The camera was found on the rough mesh: a few small steps to the best one for this mesh."""
+        views = scoring._Views(self.p, self.f)
+        small, exact = self.photo.square(scoring.FINE)[1] > 0.5, self.photo.square(scoring.FINAL)[1] > 0.5
+        best = torch.tensor([camera], device=self.dev, dtype=torch.float32)
+        for step in (2.5, 1.25, 0.6):
+            d = torch.cartesian_prod(*[torch.tensor([-1.0, 0.0, 1.0], device=self.dev)] * 3) * torch.tensor([step, step, 3 * step], device=self.dev)
+            c = best + d
+            c[:, 2] = c[:, 2].clamp(0, 70)
+            best = c[scoring.overlap(views.masks(c, scoring.FINE, 24000), small).argmax()][None]
+        return best[0], float(scoring.overlap(views.exact(best[0], scoring.FINAL), exact))
+
+    def _project(self, p):
+        """Points -> pixel of the photo's square and depth. The scale and shift come from the whole model, for any points."""
+        cam = self.cam[:, None]
+        if not hasattr(self, "frame"):
+            xy, _ = raster.project(self.p, *cam)
+            lo, hi = xy[0].amin(0), xy[0].amax(0)
+            self.frame = ((lo + hi) / 2, 0.9 * VIEW / (hi - lo).amax())
+        xy, z = raster.project(p, *cam)
+        return (xy[0] - self.frame[0]) * self.frame[1] + VIEW / 2, z[0]
+
+    def _shown(self):
+        """The model's own paint, unlit, from the photo's camera -> (VIEW, VIEW, 3) in 0..1 and where the model is."""
+        hit = self.fid >= 0
+        q = (self.uv[self.f[self.fid[hit]]] * self.w[hit][..., None]).sum(1)
+        pic = torch.tensor(np.asarray(self.base), device=self.dev).float() / 255
+        out = torch.zeros(VIEW, VIEW, 3, device=self.dev)
+        out[hit] = F.grid_sample(pic.permute(2, 0, 1)[None], (q * 2 - 1)[None, None], align_corners=False, padding_mode="border")[0, :, 0].T
+        return out.cpu().numpy(), hit.cpu().numpy()
+
+    # ---------------------------------------------------------------- glow
+
+    def spots(self):
+        """[(spot in the photo, (dy, dx) to the same thing on the model)]. The model's lamp sits a few pixels off: look for the place
+        nearby where the model's paint is most like a lamp (bright and vivid against its surroundings)."""
+        shown, hit = self._shown()
+        like = shown.max(-1) - shown.min(-1) + shown.max(-1)
+        like = np.where(hit, like - _around(like, hit, round(0.08 * VIEW)), -1)
+        out, reach = [], round(0.025 * VIEW)
+        for spot in glowing(self.rgb, self.inside):
+            ys, xs = np.nonzero(spot)
+            score = {}
+            for dy in range(-reach, reach + 1, 2):
+                for dx in range(-reach, reach + 1, 2):
+                    y, x = (ys + dy).clip(0, VIEW - 1), (xs + dx).clip(0, VIEW - 1)
+                    score[dy, dx] = like[y, x].mean() - 0.004 * np.hypot(dy, dx)
+            best = max(score, key=score.get)
+            if score[best] < 0.15:                                                 # nothing lamp-like there: trust the camera
+                best = (0, 0)
+            out.append((spot, best))
+        return out
+
+    def light(self, spots):
+        """The emissive picture and its facts, or None when no spot lands on the model."""
+        n = min(self.base.width, 2048)
+        fid, w = raster.rasterise(self.uv * n, torch.zeros(len(self.uv), device=self.dev), self.f, n)
+        used = fid >= 0
+        tri = self.f[fid[used]]
+        pos = (self.p[tri] * w[used][..., None]).sum(1)
+        normal = F.normalize((raster.vertex_normals(self.p, self.f)[tri] * w[used][..., None]).sum(1), dim=1)
+        paint = torch.tensor(np.asarray(self.base.resize((n, n))), device=self.dev)[used].float() / 255
+        eye = raster.view_axes(self.cam[0:1], self.cam[1:2])[2][0]
+        front = torch.where(self.fid >= 0, (self.z[self.f[self.fid.clamp_min(0)]] * self.w).sum(-1), torch.full_like(self.w[..., 0], -1e9))
+        front = F.max_pool2d(front[None, None], 3, 1, 1)[0, 0]                # the nearest surface, forgiving at edges
+        glows = torch.zeros(len(pos), 3, device=self.dev)
+        mirror, count, twins = None, 0, 0
+        for spot, (dy, dx) in spots:
+            soft = np.clip(ndimage.gaussian_filter(spot.astype(np.float32), 1.5) * 1.5, 0, 1)
+            pic = torch.tensor(np.roll(self.rgb * soft[..., None], (dy, dx), (0, 1)), device=self.dev).float()
+
+            def shine(p, facing, slack=0.02):
+                xy, z = self._project(p)
+                ok = (facing > 0.05) & (z <= self._at(front[None], xy)[:, 0] + slack)
+                return self._at(pic.permute(2, 0, 1), xy) * ok[:, None]
+            add = shine(pos, normal @ eye)
+            lit = add.amax(1) > 0.3
+            if int(lit.sum()) < 12:
+                continue
+            count += 1
+            glows = torch.maximum(glows, add)
+            mirror = mirror or _Mirror(self.p, self.f)
+            if mirror.same(pos[lit], normal[lit]):
+                twin = shine(mirror.of(pos), mirror.turn(normal) @ eye, 0.05)      # the two sides are never exactly alike
+                seen = mirror.of(pos[lit])                                    # a twin the photo shows without light stays dark
+                xy, z = self._project(seen)
+                shows = (mirror.turn(normal[lit]) @ eye > 0.3) & (z <= self._at(front[None], xy)[:, 0] + 0.02)
+                other = twin.amax(1) > 0.3
+                if float(shows.float().mean()) < 0.3 and int(other.sum()) >= 12 and \
+                        float((paint[lit].median(0).values - paint[other].median(0).values).abs().max()) < 0.2:      # painted alike: the same part
+                    twins += 1
+                    glows = torch.maximum(glows, twin)
+        if not count:
+            return None
+        out = np.zeros((n, n, 3), np.float32)
+        on = used.cpu().numpy()
+        out[on] = glows.cpu().numpy()
+        near = ndimage.distance_transform_edt(~on, return_distances=False, return_indices=True)
+        out = out[near[0], near[1]] * (ndimage.distance_transform_cdt(~on) <= 4)[..., None]     # past the edge of each patch: no dark seams
+        return Image.fromarray((out * 255 + 0.5).clip(0, 255).astype(np.uint8)), {"spots": count, "mirrored": twins}
+
+    def _at(self, pic, xy):
+        """Picture (C, VIEW, VIEW) read at pixel places (N, 2) -> (N, C)."""
+        return F.grid_sample(pic[None], (xy / VIEW * 2 - 1)[None, None], align_corners=False, padding_mode="zeros")[0, :, 0].T
+
+
+class _Mirror:
+    """The model's own mirror plane: upright, best of small turns and shifts around the middle."""
+
+    def __init__(self, p, f):
+        pts, normals = raster.sample_surface(p, f, 100000)
+        pts, self.normals = pts.cpu().numpy(), normals.cpu().numpy()
+        self.dev = p.device
+        self.tree = cKDTree(pts)
+        some = pts[:3000]
+        best = (1e9, 0.0, 0.0)
+        for turns, shifts in ((np.arange(-90, 90, 10), np.linspace(-0.08, 0.08, 5)), (np.arange(-6, 7, 3), np.linspace(-0.03, 0.03, 5)),
+                              (np.arange(-1.5, 1.6, 0.75), np.linspace(-0.01, 0.01, 5))):
+            _, t0, s0 = best
+            for t in turns + t0:
+                n = np.array([np.cos(np.radians(t)), 0, np.sin(np.radians(t))])
+                for s in shifts + s0:
+                    q = some - 2 * np.outer(some @ n - s, n)
+                    d = np.median(self.tree.query(q)[0])                       # the median: a raised leg does not matter
+                    if d < best[0]:
+                        best = (d, t, s)
+        self.n = torch.tensor([np.cos(np.radians(best[1])), 0, np.sin(np.radians(best[1]))], dtype=torch.float32, device=self.dev)
+        self.shift = best[2]
+        self.pts = pts
+
+    def of(self, p):
+        return p - 2 * ((p @ self.n) - self.shift)[:, None] * self.n
+
+    def turn(self, n):
+        return n - 2 * (n @ self.n)[:, None] * self.n
+
+    def same(self, p, normal):
+        """Is the surface around these points there on the other side too, within 1 % of the model's radius? Measured
+        to the flat piece of surface at the nearest sample, so the gaps between samples do not count."""
+        size = float(p.amax(0).sub(p.amin(0)).amax())
+        around = self.pts[self.tree.query_ball_point(p.mean(0).cpu().numpy(), max(1.5 * size, 0.06))]
+        q = self.of(torch.tensor(np.concatenate([p[:2000].cpu().numpy(), around]), dtype=torch.float32, device=self.dev)).cpu().numpy()
+        far, i = self.tree.query(q)
+        d = np.where(far < 0.03, np.abs(((q - self.pts[i]) * self.normals[i]).sum(1)), 1.0)
+        away = abs(float(p.mean(0) @ self.n) - self.shift)
+        return bool(np.quantile(d, 0.9) < 0.01 and away > 0.02)
