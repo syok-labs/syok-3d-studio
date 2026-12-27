@@ -1,0 +1,101 @@
+# Syok 3D engine
+
+**Syok 3D engine (based on Microsoft TRELLIS.2)** turns one photo, or four pictures of a character (front, left, back, right), into a textured 3D model. It runs in **your own** [Modal](https://modal.com) account. Your pictures go to your account only, and Modal bills you for the seconds the GPU works.
+
+> **Status: built and tested without a GPU.** No model has been made with it yet. Times and costs marked "estimate" below are not our measurements.
+
+## What it does that a plain copy does not
+
+1. **Several tries, the best one wins.** It makes 4 rough models at once (1 to 8), compares each with your photo and finishes only the best. You see all tries with their scores and can have another one finished.
+2. **Clean input.** It removes the background, crops and centres, and warns you when the photo is blurry, cut off, too small or shows several objects.
+3. **Clean output.** GLB with the number of triangles you ask for, colour, metal and roughness, normal and shadow maps, front to you, standing on the floor, at the height you give in millimetres. A closed ("watertight") version for 3D printing is checked before you get it.
+4. **Room for our own training**: see [training/README.md](training/README.md). To compare engines fairly: `bench/bench.py`.
+
+## Set it up (once, about 30 minutes, mostly waiting)
+
+You need a GitHub account and a Modal account. Modal's Starter plan included US$30 of free credit a month when we checked (27 December 2026).
+
+1. **Copy this repository**: press **Fork** at the top of the GitHub page.
+2. **Get a Modal token**: in Modal open Settings, then API Tokens, then New Token. You get two values, one starting with `ak-` and one with `as-`.
+3. **Store them in your fork**: Settings, then Secrets and variables, then Actions, then New repository secret. Make two: `MODAL_TOKEN_ID` (the `ak-` value) and `MODAL_TOKEN_SECRET` (the `as-` value). Never put them in a file or a chat.
+4. **Install the engine**: open the Actions tab, choose **deploy Syok 3D engine to my Modal**, press Run workflow and tick **fetch_photo**. This builds the engine and downloads 14 GB of model files into your Modal storage. No GPU is used. Tick **fetch_sheet** as well only if you want character sheets (12 GB more; read the note about the EU in [THIRD-PARTY.md](THIRD-PARTY.md) first).
+5. **Make a proxy token**: in Modal open Settings, then Proxy Auth Tokens. Every call to the engine needs it. Without it the address answers 401.
+
+By downloading the files you accept their licences. One of them, Meta's DINOv3 License, forbids military, weapons and espionage use.
+
+## Make a model
+
+From a terminal in this folder (`pip install modal`, then `modal token new` once):
+
+```
+modal run app.py::make --photo chair.jpg --height-mm 120 --out chair.glb
+modal run app.py::refine --job <JOB ID> --number 3 --out chair-3.glb
+```
+
+Or over the web address that the deploy step prints:
+
+```
+curl -H "Modal-Key: $KEY" -H "Modal-Secret: $SECRET" -F photo=@chair.jpg -F height_mm=120 "$URL/jobs"
+```
+
+| Call | What it does |
+|---|---|
+| `GET /health` | are the model files there, limits, choices |
+| `POST /setup?set=photo` or `sheet` | download missing model files |
+| `POST /jobs` | start a job (**paid**) and get its id |
+| `GET /jobs/{id}` | state, step, progress, tries with scores, GPU seconds, estimated US$ |
+| `GET /jobs/{id}/preview/{n}.png` | picture of a try |
+| `GET /jobs/{id}/model.glb` | the model (`?try=n` for another finished try) |
+| `POST /jobs/{id}/refine` with `{"try": n}` | finish another try (**paid**, shorter). Tries count from 0 here |
+| `DELETE /jobs/{id}` | delete it now; a running job is stopped |
+
+| Field of `POST /jobs` | Choices | If you leave it out |
+|---|---|---|
+| `photo`, or `front` + `left` / `back` / `right` | PNG, JPG or WebP, up to 20 MB each | |
+| `tries` | 1 to 8 | 4 |
+| `detail` | `fast` (no normal or shadow map), `standard`, `high` (finer shape, slower) | `standard` |
+| `triangles` | 1,000 to 700,000 | 200,000 |
+| `texture` | 1024, 2048, 4096 | 2048 |
+| `height_mm` | 1 to 5000 | the longest side becomes 100 mm |
+| `watertight` | `yes` / `no` (not with `fast`) | `no` |
+| `seed` | a whole number: the same number on the same photo and settings aims at the same tries | random |
+| `adapter`, `adapter_strength` | one of your own trained adapters, 0 to 2 | none |
+
+Jobs and pictures are deleted after 24 hours.
+
+## What it costs
+
+A run is billed per second: L40S GPU 0.000553 + 4 CPU cores 0.0000524 + 32 GiB memory 0.0000710 = **US$0.000676 a second** (Modal's list prices, 27 December 2026).
+
+| One photo, on a machine that is already warm | Estimate |
+|---|---|
+| `fast`, 4 tries | up to 42 s, US$0.03 |
+| `standard`, 4 tries | up to 75 s, US$0.05, plus scoring, normal and shadow maps (not measured) |
+| one more try, `standard` | up to 48 s, US$0.03 |
+| the first job after a pause | plus starting and loading 14 GB: not measured. 2 minutes would be US$0.08 |
+| waiting 60 s before the machine switches off | US$0.04, once per pause |
+
+Where these come from: Voyager, who made the turbo files, publish 15.46 s for a 1024 model with the fast exporter, 48.02 s for the original with ComfyUI's exporter, and 8.93 s for a whole 512 run, all on a warm L40S. We add 8.93 s for each extra try, which should be too much rather than too little. Character sheets use a model that is not shortened to 4 steps: slower, with no published time that we found.
+
+**Safety stops**: a run ends itself after 600 GPU seconds, Modal ends it 60 s later in any case, one GPU at a time, at most 5 jobs waiting. The dearest one run can be is **US$0.57**. Change the limit with `SYOK_3D_MAX_SECONDS` when you deploy.
+
+## Memory
+
+Voyager's card gives about 18 GB of GPU memory with all models loaded, for their Python package. ComfyUI, eight tries at once, `high` detail and character sheets are not measured. The default L40S has 48 GB. An A10 (24 GB, about half the price) may be enough for one photo at `standard`, but nobody has tried it. For a character sheet ComfyUI keeps about 26 GB of picture features in ordinary memory (4 views, worked out from the code), so the machine may use up to 80 GiB.
+
+## How the best try is chosen
+
+For each try the engine searches for the camera your photo was taken from, then adds up: 60 % overlap of the outlines, 25 % likeness of the shaded shape to the photo (DINOv3 features), 15 % health (crumbs, holes, flat backs). It is measured on random synthetic objects only; see `tests/test_scoring.py`. Four candidates per object, one of them right, so guessing wins 25%. With the simple edge features the tests use, the right one won for **113 of 120** objects that were not used to set the weights. With the DINOv3 features the engine really uses, only 13 of those objects were measured (a CPU is slow): it won **11 of 13**, and the edge features 10 of the same 13. That is too few to say which is better. Real tries of the network differ in subtler ways, so expect less.
+
+It judges form, not colour, and it cannot know what the back of your object looks like: neither can the model, which makes it up.
+
+## For developers
+
+```
+pip install -r requirements-dev.txt
+python -m pytest -q tests                       # CPU only
+SYOK_CASES=100 python -m pytest -s tests/test_scoring.py
+python tests/comfy_check/check.py graphs --comfy /path/ComfyUI     # against the real ComfyUI v0.45.5
+```
+
+`syok3d/` is plain Python (no Modal, no ComfyUI). `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
