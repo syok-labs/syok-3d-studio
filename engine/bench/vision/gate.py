@@ -21,6 +21,8 @@ SHAPES = {"model": ("mech pig", BOAR, False), "one": ("mech pig", BOAR, True), "
           **{f"unicorn{n}": ("unicorn", {"leg": 4, "ear": 2, "horn": 1, "tail": 1}, n == 1) for n in (1, 2)},
           **{f"table{n}": ("table", {"leg": 4, "table top": 1}, n == 4) for n in (4, 5)},
           **{f"teapot{n}": ("teapot", {"spout": 1, "handle": 1, "lid": 1}, n == 1) for n in (1, 2)},
+          **{f"bird{n}": ("bird", {"head": 1, "beak": 1, "wing": 2, "leg": 2}, n == 1) for n in (1, 2)},
+          **{f"plane{n}": ("toy airplane", {"wing": 2, "cockpit": 1}, n == 2) for n in (2, 3)},
           "car4": ("toy car", {"wheel": 4, "cabin": 1}, True), "car5": ("toy car", {"wheel": 4, "cabin": 1}, False)}
 
 

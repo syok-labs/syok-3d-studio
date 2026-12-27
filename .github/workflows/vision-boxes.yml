@@ -19,7 +19,7 @@ jobs:
       matrix:
         ai:
           - {id: qwen3vl-8b, repo: Qwen/Qwen3-VL-8B-Instruct-GGUF, m: "*Q4_K_M.gguf", p: "mmproj*F16.gguf"}
-        what: [dog1, dog2, unicorn1, unicorn2, table4, table5, teapot1, teapot2]
+        what: [bird1, bird2, plane2, plane3, unicorn1, unicorn2, teapot1, teapot2, dog1, dog2, table4, table5, model, one, chair4, chair5, chair3, car4, car5, mug1, mug2]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults: {run: {working-directory: engine/bench/vision}}
