@@ -18,8 +18,8 @@
  * Exposed for tests: refuseImage, settingsProblem, withDefaults, luminance, boxMean, heightMap, normalMap, roughnessMap, aoMap, edgeDiff,
  * makeSeamless, tilePreview, makeAll. Units: pixels. Pictures are RGBA arrays (Uint8ClampedArray / Uint8Array), row 0 = top.
  * Honest limits (also shown in the dialog): big pictures are downsized to 2048 px on the long side; pictures over 30 megapixels and files over
- * 100 MB are refused before they are opened; everything stays on this computer; the viewer of this studio shows only colour pictures on a
- * part, so the maps are download-only (nothing is added to the scene by this tool).
+ * 100 MB are refused before they are opened; everything stays on this computer; "Use on this part" puts the normal,
+ * roughness or shading map on the part that is selected (it must have a UV map) as one step you can undo (mesh3d-maps.js). The height map is download-only.
  */
 (function (root) {
   "use strict";
@@ -241,7 +241,7 @@
       const bpIn = num("texBlend", "Seamless blend width (% of the picture):", DEFAULTS.blendPct, LIMITS.BLEND_MIN, LIMITS.BLEND_MAX, 1);
       const msg = el("div", "margin:6px 0;min-height:18px;white-space:pre-wrap;"); msg.id = "texMsg"; box.appendChild(msg);
       const cards = el("div", "display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin:6px 0;"); cards.id = "texCards"; box.appendChild(cards);
-      const mk = (key, title) => { const c = el("div", "border:1px solid #2b2446;border-radius:8px;padding:6px;display:none;"), t2 = el("div", "font-weight:600;", title), cv = el("canvas", "display:block;margin:4px 0;border-radius:4px;max-width:100%;max-height:150px;"), cap = el("div", "color:#a79fc7;font-size:12px;min-height:30px;"), dl = btn("Download PNG"); cv.id = "texPrev-" + key; cap.id = "texCap-" + key; dl.id = "texDl-" + key; dl.setAttribute("aria-label", "Download " + title + " as PNG"); c.append(t2, cv, cap, dl); cards.appendChild(c); return { c, cv, cap, dl }; };
+      const mk = (key, title) => { const c = el("div", "border:1px solid #2b2446;border-radius:8px;padding:6px;display:none;"), t2 = el("div", "font-weight:600;", title), cv = el("canvas", "display:block;margin:4px 0;border-radius:4px;max-width:100%;max-height:150px;"), cap = el("div", "color:#a79fc7;font-size:12px;min-height:30px;"), dl = btn("Download PNG"), use = key === "height" ? null : btn("Use on this part"); cv.id = "texPrev-" + key; cap.id = "texCap-" + key; dl.id = "texDl-" + key; dl.setAttribute("aria-label", "Download " + title + " as PNG"); c.append(t2, cv, cap, dl); if (use) { use.id = "texUse-" + key; use.style.marginTop = "4px"; use.setAttribute("aria-label", "Use the " + title.toLowerCase() + " on the selected part"); c.appendChild(use); } cards.appendChild(c); return { c, cv, cap, dl, use }; };
       const cardsBy = { height: mk("height", "Height map"), normal: mk("normal", "Normal map"), rough: mk("rough", "Roughness map"), ao: mk("ao", "Shading (AO-like) map") };
       const seam = el("div", "border:1px solid #2b2446;border-radius:8px;padding:8px;margin:6px 0;display:none;"); seam.id = "texSeam";
       seam.appendChild(el("div", "font-weight:600;", "Does it tile?"));
@@ -250,7 +250,7 @@
       for (const [v, t2] of [["pic", "Tiled preview: the picture"], ["height", "Tiled preview: height map"], ["normal", "Tiled preview: normal map"], ["rough", "Tiled preview: roughness map"]]) { const o = document.createElement("option"); o.value = v; o.textContent = t2; tileSel.appendChild(o); }
       const mkSeam = btn("Make seamless", true), undoSeam = btn("Use the original picture"); mkSeam.id = "texMakeSeamless"; undoSeam.id = "texUseOriginal"; undoSeam.style.display = "none"; tileRow.append(tileSel, mkSeam, undoSeam); seam.appendChild(tileRow);
       const tileCv = el("canvas", "display:block;border:1px solid #2b2446;border-radius:4px;max-width:100%;"); tileCv.id = "texTile"; seam.appendChild(tileCv); box.appendChild(seam);
-      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:6px;", "These maps are download-only: this studio's viewer shows only a colour picture on a part, not bump, normal or roughness maps, so nothing is added to your scene. Use the PNG files in your game engine or render program. Make seamless: the picture is shifted by half and cross-faded with itself, so a soft ghost can appear in the blend zone."));
+      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:6px;", "Use on this part puts a map on the part you selected, as one step you can undo; the part needs a UV map, which decides where the picture lands and how big it is. A DirectX normal map is turned to OpenGL green for that. The height map is download-only: the studio does not push the surface out. Every map is also a PNG for your game engine or render program. Make seamless: the picture is shifted by half and cross-faded with itself, so a soft ghost can appear in the blend zone."));
       box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Limits: the picture is used on this computer only, nothing is uploaded. Pictures are downsized to 2048 pixels on the long side; pictures over 30 megapixels are refused (checked before the picture is opened), and so are files over 100 MB. The normal map is made from brightness, so it shows what the picture looks like, not true depth."));
       const btns = el("div", "display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"), close = btn("Close"); close.id = "texClose"; btns.appendChild(close); box.appendChild(btns);
       back.appendChild(box); document.body.appendChild(back);
@@ -274,7 +274,7 @@
         timer = setTimeout(() => {
           if (closed) return;
           try {
-            const r = makeAll(work.rgba, work.w, work.h, s); result = r; const st = r.stats, w = work.w, h = work.h;
+            const r = makeAll(work.rgba, work.w, work.h, s); r.directx = s.directx; result = r; const st = r.stats, w = work.w, h = work.h;
             show(cardsBy.height, r.heightRGBA, w, h, "Brightness " + f2(st.height.min) + " to " + f2(st.height.max) + ", mean " + f2(st.height.mean) + ".");
             show(cardsBy.normal, r.normalRGBA, w, h, "Mean blue " + st.normal.meanBlue.toFixed(1) + " of 255 (flat = 255). Steepest tilt " + st.normal.maxTiltDeg.toFixed(1) + "°. " + (s.directx ? "DirectX" : "OpenGL") + " green.");
             show(cardsBy.rough, r.roughRGBA, w, h, "Roughness " + f2(st.rough.min) + " to " + f2(st.rough.max) + ", mean " + f2(st.rough.mean) + ".");
@@ -317,6 +317,15 @@
         }, "image/png");
       };
       for (const k of Object.keys(cardsBy)) cardsBy[k].dl.addEventListener("click", dlOf(k));
+      const useOf = (key) => async () => {
+        if (!result || !work) return; const a = ctx.needModel && ctx.needModel(); if (!a || !a.S.hist) { err("Open or make a model first, then select the part this map is for."); return; }
+        const parts = a.S.hist.model.parts, name = a.S.selected || (parts.length === 1 ? parts[0].name : ""); if (!name) { err("Select the part this map is for first: close this window, tap the part, and open the Texture lab again."); return; }
+        const M = root.SyokMesh3DMaps; if (!M || !M.useOnPart || !ctx.run) { err("The layer tools are not loaded. Reload the page."); return; }
+        const src = { rgba: key === "normal" ? result.normalRGBA : key === "rough" ? result.roughRGBA : result.aoRGBA, w: work.w, h: work.h }; if (!src.rgba) return;
+        info("Putting the map on “" + name + "”…"); const why = await M.useOnPart(a, ctx.run, name, key === "normal" ? (result.directx ? "normaldx" : "normal") : key, src); if (closed) return;
+        if (why) err(why); else info("On “" + name + "” now. Undo (Ctrl+Z) takes it off; the Look tab lists the part's layers.");
+      };
+      for (const k of Object.keys(cardsBy)) if (cardsBy[k].use) cardsBy[k].use.addEventListener("click", useOf(k));
     }
     window.SyokMesh3DExt.add({ id: "texture-lab", menu: "Tools", label: "🧱 Texture lab (maps from a picture)…", run: openDialog });
   }

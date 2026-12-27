@@ -1257,7 +1257,7 @@
 
   // ------------------------------------------------------------------ operations
   const reg = (name, spec, fn, targeted) => C.registerOp(name, spec, fn, targeted);
-  const copyKeep = (dst, src) => { dst.name = src.name; dst.color = [...src.color]; dst.metal = src.metal; dst.rough = src.rough; dst.opacity = src.opacity; if (src.anim) dst.anim = src.anim; return dst; };
+  const copyKeep = (dst, src) => { dst.name = src.name; dst.color = [...src.color]; [dst.metal, dst.rough] = C.finishOf(src); dst.opacity = src.opacity; if (src.anim) dst.anim = src.anim; if (src.emissive && !(src.maps && src.maps.emissive)) dst.emissive = src.emissive; return dst; }; // (a new surface keeps the plain finish; pictures only through C.copyPictures)
   const partFrom = (src, g) => { const p = C.newPart(src.name, g.pos, g.idx, src.color); return copyKeep(p, src); };
   const SHAPES_CUT = ["cylinder", "box", "sphere"];
   function toolGeom(op, target) {
@@ -1332,7 +1332,7 @@
   };
   reg("preset", { doc: "Give the target a ready-made material: " + Object.keys(PRESETS).join(", ") + ".", args: { name: "string!" } }, (m, op, t) => {
     const pr = PRESETS[String(op.name).toLowerCase()]; if (!pr) throw new Error("preset.name must be one of: " + Object.keys(PRESETS).join(", "));
-    for (const p of t.parts) { p.metal = pr.metal; p.rough = pr.rough; p.opacity = pr.opacity !== undefined ? pr.opacity : 1; if (pr.color) p.color = C.colorOf(pr.color); }
+    for (const p of t.parts) { C.dropLayer(p, "mr"); p.metal = pr.metal; p.rough = pr.rough; p.opacity = pr.opacity !== undefined ? pr.opacity : 1; if (pr.color) p.color = C.colorOf(pr.color); }
     return m;
   }, true);
   /** Connected pieces of a part (triangles that share corner points). */
@@ -1357,7 +1357,9 @@
   function subPart(p, tris, name) {
     const idx = triOf(p), map = new Map(), pos = [], nidx = new Uint32Array(tris.length * 3);
     tris.forEach((t, ti) => { for (let c = 0; c < 3; c++) { const v = idx[t * 3 + c]; let j = map.get(v); if (j === undefined) { j = map.size; map.set(v, j); pos.push(p.pos[v * 3], p.pos[v * 3 + 1], p.pos[v * 3 + 2]); } nidx[ti * 3 + c] = j; } });
-    const q = C.newPart(name, new Float32Array(pos), nidx, p.color); return copyKeep(q, p), q.name = name, q;
+    const q = C.newPart(name, new Float32Array(pos), nidx, p.color); copyKeep(q, p); q.name = name;
+    if (C.hasPictures(p)) { const uv = new Float32Array(map.size * 2); for (const [v, j] of map) { uv[j * 2] = p.uv[v * 2]; uv[j * 2 + 1] = p.uv[v * 2 + 1]; } C.copyPictures(q, p, uv); } // the surface is the same, so its pictures still fit
+    return q;
   }
   reg("split_pieces", { doc: "Split the target part into its separate loose pieces (like a single-mesh file made of several objects), each becoming its own part so it can be selected, coloured and moved.", args: { min_triangles: "number" } }, (m, op, t) => {
     const minT = Math.max(1, Math.round(num(op.min_triangles, 4))); let total = 0;
@@ -1443,7 +1445,7 @@
     const taken = new Set(m.parts.map((q) => q.name)), copies = []; let next = 2;
     for (let k = 1; k < n; k++) {
       const g = place(k); while (taken.has(p.name + " " + next)) next++; const nm = p.name + " " + next; taken.add(nm);
-      const q = copyKeep(C.newPart(nm, g.pos, new Uint32Array(g.idx), p.color), p); q.name = nm; if (p.uv && p.map) { q.uv = p.uv; q.map = p.map; } copies.push(q);
+      const q = copyKeep(C.newPart(nm, g.pos, new Uint32Array(g.idx), p.color), p); q.name = nm; C.copyPictures(q, p); copies.push(q);
     }
     const at = m.parts.indexOf(p);
     if (op.join) m.parts[at] = partFrom(p, joinAll([src, ...copies.map((q) => ({ pos: q.pos, idx: q.idx }))].map(oriented)));
@@ -1473,7 +1475,7 @@
   }
   reg("sculpt", { doc: "Brush strokes on the target part. mode push (raise, +strength mm), pull (dent), smooth (strength 0..1), flatten (0..1), inflate. dabs = list of [x, y, z, radius_mm, strength] points on the surface.", args: { mode: "string" } }, (m, op, t) => {
     const mode = ["push", "pull", "smooth", "flatten", "inflate"].includes(op.mode) ? op.mode : "push";
-    for (const p of t.parts) { p.pos = new Float32Array(p.pos); sculptPart(p, mode === "inflate" ? "push" : mode, op.dabs); delete p.uv; delete p.map; }
+    for (const p of t.parts) { p.pos = new Float32Array(p.pos); sculptPart(p, mode === "inflate" ? "push" : mode, op.dabs); C.dropPictures(p); }
     return m;
   }, true);
   C.EXTRA_CHECK = C.EXTRA_CHECK || {};

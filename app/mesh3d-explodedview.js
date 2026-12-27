@@ -60,7 +60,7 @@
         o.geometry.computeBoundingBox(); o.userData.xvBase = o.userData.base.clone();
         const bx = o.geometry.boundingBox.clone().applyMatrix4(o.userData.xvBase); if (o.parent) { o.parent.updateWorldMatrix(true, false); bx.applyMatrix4(o.parent.matrixWorld); } g.box.union(bx);
         o.material = Array.isArray(o.material) ? o.material.map((m) => m.clone()) : o.material.clone();
-        for (const m of [].concat(o.material)) m.userData.xv = { t: m.transparent, o: m.opacity, w: m.depthWrite, e: m.emissive ? m.emissive.clone() : null, ei: m.emissiveIntensity };
+        for (const m of [].concat(o.material)) m.userData.xv = { t: m.transparent, o: m.opacity, w: m.depthWrite, e: m.emissive ? m.emissive.clone() : null, ei: m.emissiveIntensity, em: m.emissiveMap || null };
       }
       groups = [...byName.values()]; for (const g of groups) total.union(g.box);
       const c = total.getCenter(new THREE.Vector3()); mc = [c.x, c.y, c.z]; diag = total.getSize(new THREE.Vector3()).length() || 1;
@@ -75,7 +75,7 @@
     function select(g) {
       selected = g; if (!groups) return;
       for (const q of groups) { const on = g === q, dim = !!g && !on; if (q.label) { q.label.setAttribute("aria-pressed", on ? "true" : "false"); q.label.classList.toggle("xv-dim", dim); }
-        for (const o of q.meshes) for (const m of [].concat(o.material)) { const s = m.userData.xv; m.transparent = dim ? true : s.t; m.opacity = dim ? Math.min(s.o, 0.15) : s.o; m.depthWrite = dim ? false : s.w; if (m.emissive && s.e) { if (on) { m.emissive.set(0x7c3aed); m.emissiveIntensity = 0.5; } else { m.emissive.copy(s.e); m.emissiveIntensity = s.ei; } } m.needsUpdate = true; } }
+        for (const o of q.meshes) for (const m of [].concat(o.material)) { const s = m.userData.xv; m.transparent = dim ? true : s.t; m.opacity = dim ? Math.min(s.o, 0.15) : s.o; m.depthWrite = dim ? false : s.w; if (m.emissive && s.e) { if (on) { m.emissive.set(0x7c3aed); m.emissiveIntensity = 0.5; m.emissiveMap = null; } else { m.emissiveMap = s.em; m.emissive.copy(s.e); m.emissiveIntensity = s.ei; } } m.needsUpdate = true; } }
       setNote(g ? "Showing “" + g.name + "”. Click it again, or press Esc, to show all." : baseNote);
     }
     function setAmount(v, now) { v = Math.min(1, Math.max(0, Number(v) || 0)); target = v; if (now || reduce) amount = v; if (slider) { slider.value = Math.round(v * 100); sync(); } dirty = true; }

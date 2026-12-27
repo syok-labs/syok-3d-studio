@@ -408,7 +408,7 @@
       let name = String(op.name || p.name + " (restyled)").trim().slice(0, 60) || "Restyled";
       const taken = (n) => m.parts.some((q) => q !== p && q.name === n) || (keep && p.name === n);
       if (taken(name)) { let k = 2; while (taken(name + " " + k)) k++; name += " " + k; }
-      const np = C.newPart(name, pos, Uint32Array.from(r.idx), [...p.color]); np.metal = p.metal; np.rough = p.rough; np.opacity = p.opacity;
+      const np = C.newPart(name, pos, Uint32Array.from(r.idx), [...p.color]); [np.metal, np.rough] = C.finishOf(p); np.opacity = p.opacity;
       if (keep) m.parts.push(np); else m.parts.splice(m.parts.indexOf(p), 1, np);
       return m;
     }, true);

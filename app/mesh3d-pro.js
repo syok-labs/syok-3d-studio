@@ -11,7 +11,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const A = () => window.SyokMesh3D.api();
   const TRIPO_KEY = "syok.tripoKey";
-  const st = { tab: "edit", lib: "gear", libP: {}, tool: null, mpts: [], sculpt: { mode: "push", radius: 0, strength: 5 }, wire: false, grid: true, spin: false, playing: true, t0: performance.now(), clicks: {}, bed: "220,250,220", check: null, flag: [], open: { hole: true }, pickFor: null, stroke: null, hole: { shape: "cylinder", axis: "y" }, pat: { mode: "line", axis: "x", count: "3", spacing: "", angle: "360", x: "", y: "", z: "", join: false }, round: { radius: 2, mode: "round" }, rounding: false, busy: "" };
+  const st = { tab: "edit", lib: "gear", libP: {}, tool: null, mpts: [], sculpt: { mode: "push", radius: 0, strength: 5 }, wire: false, grid: true, spin: false, playing: true, t0: performance.now(), clicks: {}, bed: "220,250,220", check: null, flag: [], open: { hole: true }, pickFor: null, stroke: null, hole: { shape: "cylinder", axis: "y" }, pat: { mode: "line", axis: "x", count: "3", spacing: "", angle: "360", x: "", y: "", z: "", join: false }, round: { radius: 2, mode: "round" }, rounding: false, busy: "", mview: "full" };
 
   // ------------------------------------------------------------------ look & feel
   const CSS = `
@@ -266,7 +266,7 @@
   const num = (id, d) => { const v = parseFloat(($(id) || {}).value); return Number.isFinite(v) ? v : d; };
   const numOrU = (id) => { const e = $(id); if (!e || e.value.trim() === "") return undefined; const v = parseFloat(e.value); return Number.isFinite(v) ? v : undefined; };
   function acc(key, title, inner) { return `<details class="m3p-acc" data-acc="${key}"${st.open[key] ? " open" : ""}><summary>${title}</summary><div class="in">${inner}</div></details>`; }
-  function opText(op) { const t = op.target && op.target.part && op.target.part !== "all" ? ` · ${op.target.part}` : ""; const bits = Object.entries(op).filter(([k, v]) => !["op", "target", "dabs", "v"].includes(k) && (typeof v === "number" || typeof v === "string" || typeof v === "boolean")).slice(0, 4).map(([k, v]) => `${k} ${typeof v === "number" ? +v.toFixed(2) : v}`); return op.op.replace(/_/g, " ") + t + (bits.length ? " — " + bits.join(", ") : "") + (op.dabs ? ` (${op.dabs.length} dabs)` : ""); }
+  function opText(op) { const t = op.target && op.target.part && op.target.part !== "all" ? ` · ${op.target.part}` : ""; const bits = Object.entries(op).filter(([k, v]) => !["op", "target", "dabs", "v"].includes(k) && (typeof v === "number" || (typeof v === "string" && v.length < 200) || typeof v === "boolean")).slice(0, 4).map(([k, v]) => `${k} ${typeof v === "number" ? +v.toFixed(2) : v}`); return op.op.replace(/_/g, " ") + t + (bits.length ? " — " + bits.join(", ") : "") + (op.dabs ? ` (${op.dabs.length} dabs)` : ""); }
   function removeStep(i) {
     const a = needModel(); if (!a) return; if (a.refuseInBefore && a.refuseInBefore()) return; const keep = a.S.hist.ops.filter((_, k) => k !== i); const h = C.makeHistory(a.S.hist.base); let skipped = 0;
     for (const op of keep) { try { h.apply([op]); } catch { skipped++; } }
@@ -288,7 +288,7 @@
     h = T(a, m); side.innerHTML = h; bindTab(side, a, m); return true;
   }
   function partsBox(a, m) {
-    return bx(`Parts <span class="m3-chip">${m.parts.length}</span>`, `<div class="m3p-parts">${m.parts.map((p) => { const b = C.partBox(p); return `<div class="m3p-part${a.S.selected === p.name ? " on" : ""}" data-part="${esc(p.name)}" tabindex="0"><span class="m3p-sw" style="background:${C.rgbToHex(p.color)}"></span><span>${esc(p.name)}</span>${p.map ? "<small>🖼</small>" : ""}${p.anim ? "<small>🎬</small>" : ""}<small>${b ? b.size.map((v) => C.round(v)).join(" × ") : ""}</small></div>`; }).join("")}</div><div class="m3p-row"><button type="button" class="m3p-btn alt sm" data-act="dup">⧉ Duplicate</button><button type="button" class="m3p-btn alt sm" id="m3pRen">✎ Rename</button><button type="button" class="m3p-btn alt sm" data-act="del">🗑 Delete</button><button type="button" class="m3p-btn alt sm" data-act="floor">⤓ On floor</button></div><p class="note">Tap a part here or in the 3D view. Nothing selected = the whole model.</p>`);
+    return bx(`Parts <span class="m3-chip">${m.parts.length}</span>`, `<div class="m3p-parts">${m.parts.map((p) => { const b = C.partBox(p); return `<div class="m3p-part${a.S.selected === p.name ? " on" : ""}" data-part="${esc(p.name)}" tabindex="0"><span class="m3p-sw" style="background:${C.rgbToHex(p.color)}"></span><span>${esc(p.name)}</span>${p.map || p.maps ? "<small>🖼</small>" : ""}${p.anim ? "<small>🎬</small>" : ""}<small>${b ? b.size.map((v) => C.round(v)).join(" × ") : ""}</small></div>`; }).join("")}</div><div class="m3p-row"><button type="button" class="m3p-btn alt sm" data-act="dup">⧉ Duplicate</button><button type="button" class="m3p-btn alt sm" id="m3pRen">✎ Rename</button><button type="button" class="m3p-btn alt sm" data-act="del">🗑 Delete</button><button type="button" class="m3p-btn alt sm" data-act="floor">⤓ On floor</button></div><p class="note">Tap a part here or in the 3D view. Nothing selected = the whole model.</p>`);
   }
   function tabEdit(a, m) {
     const sel = a.S.selected ? m.parts.find((p) => p.name === a.S.selected) : null, b = sel ? C.partBox(sel) : C.modelBox(m);
@@ -299,11 +299,11 @@
   }
   const PRESET_IC = { metal: ["🔩", "#9aa3b2"], chrome: ["🪞", "#e8eaf0"], gold: ["🥇", "#d4af37"], silver: ["🥈", "#c0c0c8"], copper: ["🥉", "#b87333"], glass: ["🔮", "#bfe6ff"], plastic: ["🧸", "#7C3AED"], rubber: ["⚫", "#222"], wood: ["🪵", "#a0703c"], matte: ["☁️", "#aaa"], ceramic: ["🍵", "#f4f1ea"] };
   function tabLook(a, m) {
-    const sel = a.S.selected ? m.parts.find((p) => p.name === a.S.selected) : null, p = sel || m.parts[0], tex = m.parts.filter((q) => q.map).length;
+    const sel = a.S.selected ? m.parts.find((p) => p.name === a.S.selected) : null, p = sel || m.parts[0], tex = m.parts.filter((q) => q.map || q.maps).length;
     return bx(`Ready-made materials <span class="m3-chip">${esc(sel ? sel.name : "whole model")}</span>`, `<div class="m3p-grid">${Object.keys(Pro.PRESETS).map((k) => `<button type="button" class="m3p-tile" data-preset="${k}"><i>${PRESET_IC[k][0]}</i>${k}</button>`).join("")}</div><p class="note">Tap a part first to change only that part.</p>`)
       + bx("Colour", `<div class="m3p-row"><input type="color" id="m3pCol" value="${C.rgbToHex(p.color)}" style="flex:none;width:54px"><button type="button" class="m3p-btn sm" id="m3pColGo">Apply colour</button></div>`)
       + bx("Fine tune", `<label style="font-size:12px">Metal <span id="m3pMetV">${p.metal}</span><input type="range" id="m3pMet" min="0" max="1" step="0.05" value="${p.metal}"></label><label style="font-size:12px">Roughness <span id="m3pRouV">${p.rough}</span><input type="range" id="m3pRou" min="0" max="1" step="0.05" value="${p.rough}"></label><label style="font-size:12px">See-through <span id="m3pOpaV">${p.opacity}</span><input type="range" id="m3pOpa" min="0.05" max="1" step="0.05" value="${p.opacity}"></label><div class="m3p-row"><button type="button" class="m3p-btn sm" id="m3pMatGo">Apply</button></div>`)
-      + bx("Textures", `<p class="note" style="margin-top:0">${tex ? `🖼 ${tex} part${tex === 1 ? "" : "s"} keep their picture texture and it is included in GLB, web page and AR exports.` : "This model has no picture textures. glTF/GLB files with textures keep them here."}</p>${tex && sel && sel.map ? `<div class="m3p-row"><button type="button" class="m3p-btn alt sm" id="m3pTexOff">Remove texture from ${esc(sel.name)}</button></div>` : ""}`);
+      + bx("Textures", `<p class="note" style="margin-top:0">${tex ? `🖼 ${tex} part${tex === 1 ? "" : "s"} ${tex === 1 ? "keeps its" : "keep their"} pictures, and they are included in GLB, USDZ, web page and AR exports.` : "This model has no picture textures. glTF/GLB files with textures keep them here."}</p>`) + (window.SyokMesh3DMaps ? window.SyokMesh3DMaps.lookHtml(p, sel, st.mview, bx) : "");
   }
   function tabTools(a, m) {
     const sel = a.S.selected ? m.parts.find((p) => p.name === a.S.selected) : null, others = m.parts.filter((p) => p !== sel), mb = C.modelBox(m), maxd = mb ? Math.max(...mb.size) : 100;
@@ -379,7 +379,7 @@
   }
   function tabExport(a, m) {
     const row = (items) => `<div class="m3p-grid">${items.map(([act, ic, lab]) => `<button type="button" class="m3p-tile" data-act="x:${act}"><i>${ic}</i>${lab}</button>`).join("")}</div>`;
-    return bx("Download a file", row([["glb", "📦", "GLB"], ["stl", "🖨", "STL"], ["3mf", "🧩", "3MF"], ["obj", "📄", "OBJ"], ["ply", "🔷", "PLY"], ["blender", "🅱️", "Blender"]]) + '<p class="note">STL / 3MF / OBJ are in millimetres for 3D printing. GLB is the web/AR format (keeps colours and textures).</p>')
+    return bx("Download a file", row([["glb", "📦", "GLB"], ["stl", "🖨", "STL"], ["3mf", "🧩", "3MF"], ["obj", "📄", "OBJ"], ["ply", "🔷", "PLY"], ["blender", "🅱️", "Blender"]]) + '<p class="note">STL / 3MF / OBJ are in millimetres for 3D printing. GLB is the web/AR format (keeps colours and all picture layers).</p>')
       + bx("Show it off", row([["embed", "🌐", "Web page"], ["ar", "📱", "AR"], ["shot", "📷", "Screenshot"], ["turn", "🎞", "Turntable"], ["render", "🖼", "Studio render"]]) + '<p class="note">“Web page” is one .html file with your animations. “Studio render” makes a clean picture with soft shadows at high resolution.</p>')
       + bx("More in other tools", `<p class="note" style="margin-top:0"><b>Polish or sculpt:</b> <a href="https://www.blender.org/" target="_blank" rel="noopener">Blender</a> (free) — use “Blender” above, it saves the file and a ready script.<br><b>Interactive 3D websites:</b> <a href="https://spline.design/" target="_blank" rel="noopener">Spline</a>.<br><b>Simple CAD for beginners:</b> <a href="https://www.tinkercad.com/" target="_blank" rel="noopener">Tinkercad</a> (import the STL).<br><b>Film-quality renders:</b> a cloud render farm such as <a href="https://www.foxrenderfarm.com/" target="_blank" rel="noopener">Fox Renderfarm</a> after “Blender”.</p>`)
       + bx("Share", `<div class="m3p-row"><button type="button" class="m3p-btn" data-act="share">${a.S.shared ? "💾 Save new version to team" : "👥 Share with team"}</button></div>`);
@@ -405,7 +405,7 @@
     $("m3pColGo")?.addEventListener("click", () => run([{ op: "color", target: tgt(), hex: $("m3pCol").value }], "Colour applied."));
     for (const [id, vid] of [["m3pMet", "m3pMetV"], ["m3pRou", "m3pRouV"], ["m3pOpa", "m3pOpaV"]]) $(id)?.addEventListener("input", (e) => { $(vid).textContent = e.target.value; });
     $("m3pMatGo")?.addEventListener("click", () => run([{ op: "material", target: tgt(), metal: num("m3pMet", 0), rough: num("m3pRou", 0.6), opacity: num("m3pOpa", 1) }], "Material adjusted."));
-    $("m3pTexOff")?.addEventListener("click", () => { const p = m.parts.find((q) => q.name === a.S.selected); if (p) run([{ op: "color", target: tgt(), hex: C.rgbToHex(p.color) }], "Texture removed."); });
+    if (tab === "look" && Maps) Maps.lookBind(side, a, m.parts.find((q) => q.name === a.S.selected) || m.parts[0], { run, setView(v) { st.mview = v; a.rebuildScene(a.S.hist.model, false); a.paintHud(); a.renderSide(); } });
     // tools
     side.querySelectorAll("details[data-acc]").forEach((d) => d.addEventListener("toggle", () => { st.open[d.dataset.acc] = d.open; }));
     $("m3pHsh")?.addEventListener("change", (e) => { st.hole.shape = e.target.value; }); $("m3pHax")?.addEventListener("change", (e) => { st.hole.axis = e.target.value; });
@@ -472,19 +472,12 @@
   const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
   // ------------------------------------------------------------------ viewer: textures, wireframe, animation, tools
-  const TEX = new Map();
-  Pro.grabMap = function (mat) {
-    try {
-      const im = mat && mat.map && mat.map.image; if (!im) return null; const w = im.width || im.naturalWidth, h = im.height || im.naturalHeight; if (!w || !h) return null;
-      const k = Math.min(1, 2048 / Math.max(w, h)), cv = document.createElement("canvas"); cv.width = Math.round(w * k); cv.height = Math.round(h * k); cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
-      const url = cv.toDataURL("image/png"); return url.length > 6_000_000 ? cv.toDataURL("image/jpeg", 0.85) : url;
-    } catch { return null; }
-  };
-  function texFor(t, url) { let tex = TEX.get(url); if (!tex) { tex = new t.TextureLoader().load(url, () => { A().V.dirty = true; }); tex.colorSpace = t.SRGBColorSpace; tex.flipY = false; TEX.set(url, tex); if (TEX.size > 24) TEX.delete(TEX.keys().next().value); } return tex; }
+  const Maps = window.SyokMesh3DMaps; // reading, showing and writing the picture layers (mesh3d-maps.js, loaded before this file)
+  Pro.viewNote = () => (st.mview === "full" || !Maps ? "" : " · showing " + Maps.VIEWS.find((v) => v[0] === st.mview)[1].toLowerCase());
   Pro.decorate = function (t, mat, mesh, p, a) {
-    if (p.map && p.uv) { mat.map = texFor(t, p.map); mat.color.set(0xffffff); mat.needsUpdate = true; }
     mat.wireframe = st.wire;
     if (st.flag.includes(p.name)) { mat.emissive.set(0xff3355); mat.emissiveIntensity = 0.35; }
+    if (Maps) Maps.dress(t, mat, mesh, p, a, st.mview);
     mesh.userData.anim = p.anim || null; const b = C.partBox(p); mesh.userData.ctr = b ? b.center : [0, 0, 0];
   };
   function ensureHandlers(a) {
@@ -529,11 +522,11 @@
     el.innerHTML = p.length === 2 ? `📏 <b>${C.round(Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1], p[0][2] - p[1][2]), 2)} mm</b> <span style="opacity:.75">(Δx ${C.round(Math.abs(p[0][0] - p[1][0]), 2)} · Δy ${C.round(Math.abs(p[0][1] - p[1][1]), 2)} · Δz ${C.round(Math.abs(p[0][2] - p[1][2]), 2)})</span>` : p.length === 1 ? "📏 Tap a second point…" : "📏 Tap the first point on the model";
   }
   async function ensureEnv(a) {
-    const V = a.V; if (V.env || V.envBusy || !V.scene) return; V.envBusy = true;
-    try { const t = a.T(); const { RoomEnvironment } = await import("three/addons/environments/RoomEnvironment.js"); const pm = new t.PMREMGenerator(V.renderer); V.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; V.scene.environmentIntensity = 0.3; V.env = true; pm.dispose(); } catch { /* shiny metals just look darker */ }
+    const V = a.V; if (!V.scene || V.scene.environment || V.envBusy || !Maps) return; V.envBusy = true;
+    try { const t = a.T(); await Maps.loadRoom(); const tex = Maps.roomTexture(t, V.renderer); if (tex) { V.scene.environment = tex; V.scene.environmentIntensity = 0.3; V.env = true; Maps.reflectAll(V); } } catch { /* shiny metals just look darker */ }
     V.envBusy = false;
   }
-  Pro.afterScene = function (a) { ensureEnv(a); ensureHandlers(a); if (a.V.grid) a.V.grid.visible = st.grid; if (a.V.controls) a.V.controls.autoRotate = st.spin; drawOverlay(); measureReadout(); };
+  Pro.afterScene = function (a) { if (Maps) Maps.sweep(a.V.meshes); ensureEnv(a); ensureHandlers(a); if (a.V.grid) a.V.grid.visible = st.grid; if (a.V.controls) a.V.controls.autoRotate = st.spin; drawOverlay(); measureReadout(); };
   Pro.pick = function (e, a) {
     if (st.pickFor === "hole") { const hit = rayHit(a, e, false); if (hit) { for (const [k, id] of [["x", "m3pHx"], ["y", "m3pHy"], ["z", "m3pHz"]]) { const i = $(id); if (i) i.value = +hit.point[k].toFixed(2); } a.setNote("Spot picked — press “Cut it”.", "ok"); st.pickFor = null; $("m3pHpick")?.classList.remove("on"); syncChrome(); } return true; }
     if (st.tool === "measure") { const hit = rayHit(a, e, false); if (hit) { if (st.mpts.length >= 2) st.mpts = []; st.mpts.push([hit.point.x, hit.point.y, hit.point.z]); drawOverlay(); measureReadout(); } return true; }
@@ -557,16 +550,16 @@
   const saveBlob = (blob, name) => { const u = URL.createObjectURL(blob), el = document.createElement("a"); el.href = u; el.download = name; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); };
   const safeName = (a) => (a.S.name || "model").replace(/[^\w.-]+/g, "_");
   async function glbBuffer(a, model) {
-    const t = await a.three(), scene = new t.Scene();
-    for (const p of model.parts) {
+    const t = await a.three(), scene = new t.Scene(), pics = new Map(); let pi = -1;
+    for (const p of model.parts) { pi++;
       const g = new t.BufferGeometry(), pos = new Float32Array(p.pos.length); for (let i = 0; i < pos.length; i++) pos[i] = p.pos[i] / 1000;
-      g.setAttribute("position", new t.BufferAttribute(pos, 3)); if (p.idx) g.setIndex(new t.BufferAttribute(p.idx, 1)); if (p.uv && p.uv.length === pos.length / 3 * 2) g.setAttribute("uv", new t.BufferAttribute(p.uv, 2)); g.computeVertexNormals();
+      g.setAttribute("position", new t.BufferAttribute(pos, 3)); if (p.idx) g.setIndex(new t.BufferAttribute(p.idx, 1)); if (p.uv && p.uv.length === pos.length / 3 * 2) g.setAttribute("uv", new t.BufferAttribute(p.uv, 2)); if (p.maps && p.maps.normal && Maps) g.setAttribute("normal", new t.BufferAttribute(Maps.seamNormals(p.pos, p.idx), 3)); else g.computeVertexNormals();
       const mat = new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity });
-      if (p.map && p.uv) { const tex = await new Promise((res) => { const l = new t.TextureLoader().load(p.map, (x) => res(x), undefined, () => res(null)); }); if (tex) { tex.colorSpace = t.SRGBColorSpace; tex.flipY = false; mat.map = tex; mat.color.set(0xffffff); } }
+      if (Maps && (Maps.layersOf(p, pics) || Maps.glowOf(p))) mat.name = Maps.MAT_NAME + pi; // its pictures go in below, byte for byte (the exporter would redraw them)
       const mesh = new t.Mesh(g, mat); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // exact name in the file's "extras" (three.js changes spaces in `name` to underscores on loading)
     }
     const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
-    return out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer;
+    return out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer;
   }
   const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   async function exportAs(kind) {

@@ -9,7 +9,7 @@
  *                                                    -> contact shadows / ambient occlusion by accumulation
  * and the passes are added up in a floating-point buffer; the picture on screen is the running average, so it sharpens as passes
  * arrive. At the end ACES tone mapping and the chosen exposure are applied and the picture can be saved as a PNG.
- * There is no light bouncing between objects, no reflections of the room and no glass refraction.
+ * There is no light bouncing between objects and no glass refraction. Metal parts reflect a plain studio room (three.js RoomEnvironment), not one another.
  *
  * Pure helpers (seeded random numbers, samplers, presets, accumulation maths) work in Node; the browser part is below.
  * Clean-room: written from general rendering textbooks; no code from any other renderer.
@@ -171,6 +171,8 @@
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = t.PCFShadowMap;
     const accType = ext.has("EXT_color_buffer_float") && ext.has("EXT_float_blend") ? t.FloatType : t.HalfFloatType;
     const mkRT = (type) => new t.WebGLRenderTarget(W, H, { type, format: t.RGBAFormat, depthBuffer: true, minFilter: t.NearestFilter, magFilter: t.NearestFilter });
+    const Maps = root.SyokMesh3DMaps; let room; // what metal parts reflect: a plain studio room, made for this renderer only when a part needs it
+    const roomTex = () => (room === undefined ? (room = Maps && Maps.roomTexture ? Maps.roomTexture(t, renderer) : null) : room);
     const passRT = mkRT(t.HalfFloatType), accRT = mkRT(accType);
 
     // the model, copied into a private scene (geometry is shared, materials are copies)
@@ -179,7 +181,11 @@
       src.updateWorldMatrix(true, false);
       let mat;
       if (st.material === "clay") mat = new t.MeshStandardMaterial({ color: 0xb8b8c0, roughness: 0.85, metalness: 0, side: t.DoubleSide });
-      else { mat = src.material.clone(); if (mat.emissive) { mat.emissive.setRGB(0, 0, 0); mat.emissiveIntensity = 0; } }
+      else {
+        const real = src.userData.real || src.material, glow = real.userData.glow; mat = real.clone(); // (the full material, also when the 3D view shows only one layer; the selection light is left out, a real glow stays)
+        if (mat.emissive) { if (glow) { mat.emissive.setRGB(glow[0], glow[1], glow[2]); mat.emissiveIntensity = 1; } else { mat.emissive.setRGB(0, 0, 0); mat.emissiveIntensity = 0; mat.emissiveMap = null; } }
+        if (mat.isMeshStandardMaterial) { mat.envMap = null; if ((mat.metalnessMap || mat.metalness >= 0.5) && roomTex()) { mat.envMap = roomTex(); mat.envMapIntensity = 1.2 * env.hemiI; } }
+      }
       const m = new t.Mesh(src.geometry, mat); m.matrixAutoUpdate = false; m.matrix.copy(src.matrixWorld); m.castShadow = true; m.receiveShadow = true; scene.add(m); copies.push(m);
       if (!src.geometry.boundingBox) src.geometry.computeBoundingBox(); tmp.copy(src.geometry.boundingBox).applyMatrix4(src.matrixWorld); box.union(tmp);
     }
@@ -243,7 +249,7 @@
     S.dispose = function () {
       if (S.disposed) return; S.disposed = true;
       copies.forEach((m) => { if (m.material) m.material.dispose(); }); if (ground) { ground.geometry.dispose(); ground.material.dispose(); }
-      if (scene.background && scene.background.dispose) scene.background.dispose(); quadGeo.dispose(); addMat.dispose(); showMat.dispose(); passRT.dispose(); accRT.dispose();
+      if (scene.background && scene.background.dispose) scene.background.dispose(); quadGeo.dispose(); addMat.dispose(); showMat.dispose(); passRT.dispose(); accRT.dispose(); if (room) room.dispose();
       renderer.dispose(); renderer.forceContextLoss();
     };
     return S;
@@ -294,7 +300,7 @@
     const prev = el("div", { class: "m3hq-prev" });
     const dlg = el("div", { class: "m3hq", role: "dialog", "aria-modal": "true", "aria-label": "High-quality render" }, [
       el("h3", { text: "✨ High-quality render" }),
-      el("p", { text: "Draws your model many times and averages the passes, so edges are smooth and shadows are soft. The picture sharpens while it works. This is a fast approximation, not a physically exact path tracer: there are no mirror reflections, glass or light bouncing between objects." }),
+      el("p", { text: "Draws your model many times and averages the passes, so edges are smooth and shadows are soft. The picture sharpens while it works. This is a fast approximation, not a physically exact path tracer: metal reflects a plain studio room, but there are no mirror images of other objects, no glass and no light bouncing between objects." }),
       el("div", { class: "m3hq-grid" }, [lQ, lZ, lE, lM, lS, lT, lX, lA]), el("div", { class: "m3hq-grid" }, [lG, lO, lTr]),
       el("div", { class: "m3hq-row" }, [go, cancel, save, close]), el("div", { class: "m3hq-row" }, [barW, status]), prev,
     ]);
@@ -312,7 +318,7 @@
       if (running) return; running = true; go.disabled = true; cancel.disabled = false; save.disabled = true; [qS, zS, eS, mS, sS, tS, exp, ang, gC, trC, oC].forEach((c) => { c.disabled = true; });
       if (session) { session.dispose(); session = null; } prev.innerHTML = ""; prev.style.display = "none"; bar.style.width = "0"; cancelObj = { cancelled: false };
       try {
-        const T = await A.three(); const V = A.V; if (!V || !V.camera || !V.meshes || !V.meshes.length) throw new Error("Open a model first.");
+        const T = await A.three(); if (root.SyokMesh3DMaps && root.SyokMesh3DMaps.loadRoom) await root.SyokMesh3DMaps.loadRoom(); const V = A.V; if (!V || !V.camera || !V.meshes || !V.meshes.length) throw new Error("Open a model first.");
         const settings = Object.assign({}, base, { quality: qS.value, size: zS.value === "custom" ? base.size : zS.value, env: eS.value, material: mS.value, softness: sS.value, tone: tS.value, exposure: +exp.value, lightAngle: +ang.value, ground: gC.checked, transparent: trC.checked, ao: oC.checked });
         if (settings.passes == null || !(base.passes > 0)) delete settings.passes;
         session = createSession(T, V.meshes, V.camera, settings); prev.appendChild(session.canvas); prev.style.display = "block";

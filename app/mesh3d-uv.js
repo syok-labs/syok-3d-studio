@@ -361,7 +361,7 @@
     C.registerOp(OP_UNWRAP, { doc: "Automatic UV unwrap of the target part: cuts it into flat charts packed into one square picture (seams copy vertices). margin = space between charts as a fraction of the picture (default 0.02), size = texture pixels 256/512/1024/2048, test = true shows a checker test picture.", args: { margin: "number", size: "number", test: "boolean" } }, (m, op, t) => {
       for (const p of t.parts) {
         const size = pickSize(op.size), r = unwrap(p.pos, p.idx, { margin: op.margin === undefined ? 0.02 : op.margin, size });
-        p.pos = r.pos; p.idx = r.idx; p.uv = r.uv; delete p.map;
+        p.pos = r.pos; p.idx = r.idx; C.dropPictures(p); p.uv = r.uv;
         const { chartOf, ...info } = r.report; p.uvInfo = info;
         p.paint = { size, base: op.test ? { kind: "checker" } : { kind: "color", hex: rgbHex(p.color) }, chunks: [] };
         if (op.test) bake(p, p.paint);

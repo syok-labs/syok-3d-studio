@@ -46,6 +46,28 @@
   const colorOf = (v) => hexToRgb(v) || hexToRgb(NAMED[String(v || "").toLowerCase().trim()]) || null;
 
   function clonePart(p) { return { ...p, pos: new Float32Array(p.pos), idx: p.idx ? new Uint32Array(p.idx) : null, color: [...p.color] }; }
+  // ---- picture layers of a part (all optional, only valid together with uv; the browser side is mesh3d-maps.js):
+  //   maps { normal, mr, emissive, ao } data URLs (never changed in place: copies of a part share the object), normalScale, aoStrength,
+  //   emissive [r,g,b], mrMean [metal, rough] = the average of the mr picture, so a part that loses it keeps a sensible finish.
+  /** The plain metal and roughness of a part: with an mr picture, metal and rough are multipliers, so its average is worked in. */
+  function finishOf(p) { if (!(p.maps && p.maps.mr)) return [p.metal, p.rough]; const m = p.mrMean || [0, 0.6]; return [clampN(p.metal * m[0], 0, 1), clampN(p.rough * m[1], 0, 1)]; }
+  /** Takes one layer off a part (normal, mr, emissive, ao), and the settings that only make sense with it. */
+  function dropLayer(p, kind) {
+    if (!p.maps || !p.maps[kind]) return;
+    if (kind === "mr") { [p.metal, p.rough] = finishOf(p); delete p.mrMean; } else if (kind === "normal") delete p.normalScale; else if (kind === "ao") delete p.aoStrength; else delete p.emissive;
+    const left = { ...p.maps }; delete left[kind]; if (Object.keys(left).length) p.maps = left; else delete p.maps;
+  }
+  const dropMaps = (p) => { for (const k of ["normal", "mr", "emissive", "ao"]) dropLayer(p, k); delete p.maps; };
+  /** The surface changed: the colour picture, every layer and the texture coordinates no longer fit. */
+  function dropPictures(p) { dropMaps(p); delete p.map; delete p.uv; }
+  const hasPictures = (p) => !!(p.uv && (p.map || p.maps));
+  /** Gives dst (same points, or a subset with `uv` already picked out) every picture of src. */
+  function copyPictures(dst, src, uv) {
+    if (!hasPictures(src) || src.uv.length !== (src.pos.length / 3) * 2) return dst;
+    dst.uv = uv || src.uv; if (src.map) dst.map = src.map;
+    if (src.maps) { dst.maps = src.maps; dst.metal = src.metal; dst.rough = src.rough; for (const k of ["normalScale", "aoStrength", "mrMean", "emissive"]) if (src[k] !== undefined) dst[k] = src[k]; }
+    return dst;
+  }
   function cloneModel(m) { return { parts: m.parts.map(clonePart) }; }
   function newPart(name, pos, idx, color) { return { name, pos, idx, color: color || [0.75, 0.75, 0.78], metal: 0.1, rough: 0.6, opacity: 1 }; }
 
@@ -282,7 +304,7 @@
         eachVertex(t, (pos, i) => { const r = tot * ((pos[i + a] - lo) / L); const v = rotateVec([pos[i] - c[0], pos[i + 1] - c[1], pos[i + 2] - c[2]], a, r); pos[i] = v[0] + c[0]; pos[i + 1] = v[1] + c[1]; pos[i + 2] = v[2] + c[2]; });
         break;
       }
-      case "color": { const c = colorOf(op.hex); if (t.pick) splitRegion(m, t, (p) => { p.color = c; }); else for (const p of t.parts) { p.color = c; delete p.map; delete p.uv; } break; }
+      case "color": { const c = colorOf(op.hex); if (t.pick) splitRegion(m, t, (p) => { p.color = c; dropPictures(p); }); else for (const p of t.parts) { p.color = c; dropPictures(p); } break; }
       case "material": { for (const p of t.parts) { if (op.metal !== undefined) p.metal = clampN(op.metal, 0, 1); if (op.rough !== undefined) p.rough = clampN(op.rough, 0, 1); if (op.opacity !== undefined) p.opacity = clampN(op.opacity, 0.05, 1); } break; }
       case "rename_part": { const nm = String(op.name).trim().slice(0, 40) || "part"; t.parts.forEach((p, i) => { p.name = t.parts.length > 1 ? `${nm} ${i + 1}` : nm; }); break; }
       case "delete_part": { if (t.parts.length >= m.parts.length) throw new Error("That would delete the whole model — use Reset instead."); m.parts = m.parts.filter((p) => !t.parts.includes(p)); break; }
@@ -336,7 +358,7 @@
       const triIn = [], triOut = [];
       for (let k = 0; k < idx.length; k += 3) { const a = idx[k], b = idx[k + 1], c = idx[k + 2]; ((inside[a] + inside[b] + inside[c]) >= 2 ? triIn : triOut).push(a, b, c); }
       if (!triIn.length) continue;
-      const sub = (tris, name) => { const map = new Map(); const pos = []; const nidx = new Uint32Array(tris.length); tris.forEach((v, i) => { let j = map.get(v); if (j === undefined) { j = map.size; map.set(v, j); pos.push(p.pos[v * 3], p.pos[v * 3 + 1], p.pos[v * 3 + 2]); } nidx[i] = j; }); return { ...p, name, pos: new Float32Array(pos), idx: nidx, color: [...p.color] }; };
+      const sub = (tris, name) => { const map = new Map(); const pos = []; const nidx = new Uint32Array(tris.length); tris.forEach((v, i) => { let j = map.get(v); if (j === undefined) { j = map.size; map.set(v, j); pos.push(p.pos[v * 3], p.pos[v * 3 + 1], p.pos[v * 3 + 2]); } nidx[i] = j; }); const q = { ...p, name, pos: new Float32Array(pos), idx: nidx, color: [...p.color] }; if (p.uv) { if (p.uv.length === n * 2) { q.uv = new Float32Array(map.size * 2); for (const [v, j] of map) { q.uv[j * 2] = p.uv[v * 2]; q.uv[j * 2 + 1] = p.uv[v * 2 + 1]; } } else dropPictures(q); } return q; };
       const inPart = sub(triIn, p.name + " (coloured)"), outPart = sub(triOut, p.name);
       apply(inPart);
       const at = m.parts.indexOf(p); m.parts.splice(at, 1, outPart, inPart);
@@ -964,7 +986,7 @@ Current model: ${JSON.stringify(describe(model))}`;
     return { front, side, top };
   }
 
-  const api = { OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, hullField, fitSection, taubin, simplify, splitSheet, guessViews, hullViews, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
+  const api = { finishOf, dropLayer, dropMaps, dropPictures, hasPictures, copyPictures, OPS, AXES, findParts, sameName, stampNew, sxText, sxCheck, SHAPE_VERSION, ROUND_VERSION, validateOp, validateOps, normalizeOp, normalizeOps, applyOp, applyOps, describe, sizeLine, systemPrompt, parseReply, resolveTarget, modelBox, partBox, bboxOf, parseOBJ, toOBJ, toSTL, parseSTL, weld, visualHull, hullField, fitSection, taubin, simplify, splitSheet, guessViews, hullViews, maskBox, marchingCubes, makeHistory, newPart, cloneModel, hexToRgb, rgbToHex, colorOf, boxGeom, cylinderGeom, sphereGeom, round, registerOp, EXTRA_CHECK, TARGETED, eachVertex, anchorPoint, clonePart };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.SyokMesh3DCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

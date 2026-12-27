@@ -116,7 +116,7 @@
   let outSig = "";
   function updateOutliner(a) {
     const box = $("blOutliner"); if (!box) return; const S = a.S, m = S.hist && S.hist.model, C = a.C;
-    const sig = m ? JSON.stringify([S.name, S.selected, m.parts.map((p) => [p.name, p.color, !!p.map, !!p.anim])]) : "";
+    const sig = m ? JSON.stringify([S.name, S.selected, m.parts.map((p) => [p.name, p.color, !!(p.map || p.maps), !!p.anim])]) : "";
     $("blPartCount").textContent = m ? m.parts.length : 0;
     if (sig === outSig && box.dataset.ready) return; outSig = sig; box.dataset.ready = "1";
     if (!m) { box.innerHTML = `<p class="bl-empty">No model yet. Use File ▸ Open 3D file, drop a file on the viewport, or start a New project.</p>`; return; }

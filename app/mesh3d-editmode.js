@@ -65,7 +65,7 @@
     const pos = new Float32Array(m * 3);
     for (let i = 0; i < total; i++) { if (remap[i] < 0) continue; const o = remap[i] * 3; if (i < tp.n) { pos[o] = tp.pos[i * 3]; pos[o + 1] = tp.pos[i * 3 + 1]; pos[o + 2] = tp.pos[i * 3 + 2]; } else { const e = (i - tp.n) * 3; pos[o] = extra[e]; pos[o + 1] = extra[e + 1]; pos[o + 2] = extra[e + 2]; } }
     const idx = new Uint32Array(tris.length); for (let i = 0; i < tris.length; i++) idx[i] = remap[tris[i]];
-    part.pos = pos; part.idx = idx; delete part.uv; delete part.map;
+    part.pos = pos; part.idx = idx; C.dropPictures(part);
   }
   const newVert = (tp, extra, p) => { extra.push(p[0], p[1], p[2]); return tp.n + extra.length / 3 - 1; };
   const posOf = (tp, extra, id) => (id < tp.n ? P(tp, id) : [extra[(id - tp.n) * 3], extra[(id - tp.n) * 3 + 1], extra[(id - tp.n) * 3 + 2]]);

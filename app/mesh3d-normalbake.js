@@ -29,8 +29,8 @@
  * dilate, encodeNormal, decodeNormal, bake (async).
  * Units: millimetres. Same input and settings → the same bytes (nothing random anywhere).
  * Honest limits (also shown in the dialog): high up to 500,000 triangles, low up to 100,000; texture 256–2048; a time budget with a Cancel
- * button (checked between rows of pixels); xatlas (when the low part has no UV) takes up to 65,535 points; this studio's viewer shows only
- * colour pictures on a part, so the map is download-only; nothing is uploaded.
+ * button (checked between rows of pixels); xatlas (when the low part has no UV) takes up to 65,535 points; nothing is uploaded.
+ * “Use on this part” puts the map on the reduced part as one undoable step (mesh3d-maps.js); Download PNG saves it.
  */
 (function (root) {
   "use strict";
@@ -395,15 +395,15 @@
       const bar = el("div", "display:none;height:6px;background:#14101F;border-radius:3px;margin:6px 0;overflow:hidden;"), fill = el("div", "height:6px;width:0;background:#7C3AED;"); fill.id = "nbkFill"; bar.appendChild(fill); box.appendChild(bar);
       const msg = el("div", "margin:6px 0;min-height:18px;white-space:pre-wrap;"); msg.id = "nbkMsg"; box.appendChild(msg);
       box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Limits: detailed part up to " + fmt(LIMITS.MAX_HIGH_TRIS) + " triangles, reduced part up to " + fmt(LIMITS.MAX_LOW_TRIS) + "; texture 256 to 2048. Checked before any work starts. Everything stays on this computer, nothing is uploaded."));
-      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Download only: this studio's viewer shows only colour pictures on a part, not normal maps, so there is no “show on the part” button. The scene changes only when the reduced part has no UV map: then it is unwrapped with xatlas first, as one step you can undo."));
-      const row = el("div", "display:flex;gap:8px;margin-top:10px;justify-content:flex-end;flex-wrap:wrap;"), go = btn("Bake", true), dl = btn("Download PNG"), close = btn("Close");
-      go.id = "nbkGo"; dl.id = "nbkDownload"; close.id = "nbkClose"; dl.style.display = "none"; row.append(dl, go, close); box.appendChild(row); back.appendChild(box); document.body.appendChild(back);
-      let busy = false, cancel = false, closed = false, result = null, lowName = "";
+      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "“Use on this part” puts the map on the reduced part so you see it here and it goes into your downloads; it is one step you can undo. Baking itself changes the scene only when the reduced part has no UV map: then it is unwrapped with xatlas first, as one step you can undo."));
+      const row = el("div", "display:flex;gap:8px;margin-top:10px;justify-content:flex-end;flex-wrap:wrap;"), go = btn("Bake", true), dl = btn("Download PNG"), use = btn("Use on this part", true), close = btn("Close"); use.id = "nbkUse"; use.style.display = "none";
+      go.id = "nbkGo"; dl.id = "nbkDownload"; close.id = "nbkClose"; dl.style.display = "none"; row.append(use, dl, go, close); box.appendChild(row); back.appendChild(box); document.body.appendChild(back);
+      let busy = false, cancel = false, closed = false, result = null, lowName = "", bakedUv = null;
       const setMsg = (t2, bad) => { msg.textContent = t2; msg.style.color = bad ? "#fca5a5" : "#E5E1F5"; };
       const shut = () => { if (busy) { cancel = true; closed = true; } closed = true; document.removeEventListener("keydown", onKey, true); back.remove(); };
       const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } };
       document.addEventListener("keydown", onKey, true); close.addEventListener("click", shut); back.addEventListener("mousedown", (e) => { if (e.target === back) shut(); });
-      for (const i of [hiSel, loSel, szSel, cageIn, distIn, padIn, timeIn, grSel]) i.addEventListener("input", () => { if (busy) return; result = null; dl.style.display = "none"; });
+      for (const i of [hiSel, loSel, szSel, cageIn, distIn, padIn, timeIn, grSel]) i.addEventListener("input", () => { if (busy) return; result = null; dl.style.display = use.style.display = "none"; });
       const read = () => ({ size: +szSel.value, cagePct: +cageIn.value, distPct: +distIn.value, dilate: +padIn.value, timeBudgetS: +timeIn.value, directx: grSel.value === "dx" });
       const describe = (s) => {
         const L2 = ["Hit " + s.hitPct.toFixed(1) + " % of the " + fmt(s.coveredTexels) + " pixels on the UV map (" + fmt(s.hits) + " found the detailed surface, " + fmt(s.misses) + " got flat (128, 128, 255)).",
@@ -424,7 +424,7 @@
         const Xa = window.SyokMesh3DXatlas;
         if (!lp.uv && (!Xa || !Xa.runXatlas)) { setMsg("The reduced part has no UV map and the unwrapper is not available here.", true); return; }
         if (!lp.uv && lp.pos.length / 3 > LIMITS.XATLAS_MAX_POINTS) { setMsg("The reduced part has no UV map and has more than " + fmt(LIMITS.XATLAS_MAX_POINTS) + " points, which is more than the unwrapper takes. Reduce it more first.", true); return; }
-        busy = true; cancel = false; result = null; dl.style.display = "none"; go.textContent = "Cancel"; close.disabled = true; bar.style.display = "block"; fill.style.width = "0"; setMsg("Starting…");
+        busy = true; cancel = false; result = null; dl.style.display = use.style.display = "none"; go.textContent = "Cancel"; close.disabled = true; bar.style.display = "block"; fill.style.width = "0"; setMsg("Starting…");
         let msgDone = null;
         try {
           let low = lp;
@@ -438,10 +438,16 @@
           const hi = partNow(hn2); lowName = ln2;
           const r = await bake(hi, low, Object.assign({}, s, { shouldCancel: () => cancel || closed, onProgress: (f, ph) => { fill.style.width = Math.round(f * 100) + "%"; if (!closed) msg.textContent = ph + "…"; } }));
           if (closed) return;
-          result = r; drawPreview(r); msgDone = describe(r.stats); setMsg(msgDone); dl.style.display = "";
+          result = r; bakedUv = low.uv; drawPreview(r); msgDone = describe(r.stats); setMsg(msgDone); dl.style.display = use.style.display = "";
           if (!lp.uv) msg.textContent += "\nThe reduced part was unwrapped first; Undo (Ctrl+Z) removes that unwrap again.";
         } catch (e) { if (!closed) setMsg(e.message === "Cancelled" ? "Cancelled. Nothing was made." : "Could not bake: " + e.message, e.message !== "Cancelled"); }
         busy = false; if (!closed) { go.textContent = "Bake"; close.disabled = false; bar.style.display = "none"; }
+      });
+      use.addEventListener("click", async () => {
+        if (!result || busy) return; const M = root.SyokMesh3DMaps, p = partNow(lowName); if (!M || !M.useOnPart) { setMsg("The layer tools are not loaded. Reload the page.", true); return; }
+        if (!p || p.uv !== bakedUv) { setMsg("“" + lowName + "” was changed after this map was baked, so it no longer fits. Bake again.", true); return; }
+        const why = await M.useOnPart(a, ctx.run, lowName, result.stats.directx ? "normaldx" : "normal", { rgba: result.rgba, w: result.size, h: result.size }); if (closed) return;
+        setMsg(why || "On “" + lowName + "” now. Undo (Ctrl+Z) takes it off; its strength is in the Look tab. Hide or move the detailed part to see it.", !!why);
       });
       dl.addEventListener("click", () => {
         if (!result) return;
