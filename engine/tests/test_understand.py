@@ -141,6 +141,27 @@ def test_five_wheels_and_three_wheels():
     assert r["ok"] and r["doubts"] == ["only 3 of 4 x wheel could be seen"]
 
 
+def test_one_thing_is_only_one_part():
+    ears, horn, horn2 = [((-.5, .9, .5), .2), ((.5, .9, .5), .2)], ((0, 1.0, .6), .15), ((0, .6, 1.0), .15)
+
+    def look(*knobs):
+        s, k = body(*knobs)
+
+        class Both(Eyes):                                   # pointed ears are called ears AND horns
+            def __call__(self, questions, length=0):
+                self.calls.append(len(questions))
+                out = []
+                for im, text in questions:
+                    self.knobs = k[:2] if "every ear" in text else k
+                    out.append(self.one(*self.keep[id(im)][1:]))
+                return out
+        f = {"name": "unicorn", "parts": [{"name": "ear", "count": 2}, {"name": "horn", "count": 1}], "unusual": [], "glows": []}
+        return u.inspect(s, f, Both(s, k))
+    assert look(*ears, horn)["problems"] == []
+    r = look(*ears, horn, horn2)
+    assert not r["ok"] and "horn" in r["problems"][0] and r["counts"]["ear"] == 2
+
+
 def test_uncountable_parts_and_no_parts_are_left_alone():
     s, k = body(TAIL)
     e = Eyes(s, k)
