@@ -17,7 +17,7 @@ def links_ok(g):
 
 def test_every_example_is_joined_up_and_allowed():
     ex = graphs.examples()
-    assert len(ex) == 17
+    assert len(ex) == 18
     for name, g in ex.items():
         links_ok(g)
         assert guard.check_graph(g) == [], name
@@ -84,7 +84,7 @@ def test_wrong_requests_are_refused(call):
 
 
 def test_catalogue():
-    assert len({m["sha256"] for m in models.FILES}) == len({m["file"] for m in models.FILES}) == len(models.FILES) == 12
+    assert len({m["sha256"] for m in models.FILES}) == len({m["file"] for m in models.FILES}) == len(models.FILES) == 13
     for m in models.FILES:
         assert m["licence"] in models.LICENCES and len(m["revision"]) == 40 and len(m["sha256"]) == 64
     used = {g[n]["inputs"][k] for g in graphs.examples().values() for n in g for k in (*guard.MODEL_INPUTS, "lora_name") if k in g[n]["inputs"]}

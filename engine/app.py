@@ -114,7 +114,7 @@ _comfy = None
 def gpu_run(job: str):
     """The PAID step. ComfyUI stays up between jobs on a warm machine, so the models are loaded once."""
     global _comfy
-    from syok3d import runner
+    from syok3d import runner, understand
     if _comfy is None:
         models_volume.reload()
         _comfy = runner.Comfy(COMFY, MODELS)
@@ -127,7 +127,7 @@ def gpu_run(job: str):
             print("jobs volume not reloaded:", e)
 
     return runner.run(JOBS, job, _comfy, MODELS, MAX_SECONDS, jobs_volume.commit, reload,
-                      call=modal.current_function_call_id())
+                      call=modal.current_function_call_id(), hooks=understand.Gatekeeper())
 
 
 @app.function(image=light, volumes={MODELS: models_volume}, cpu=4, memory=4096, timeout=FETCH_LIMIT, max_containers=1)

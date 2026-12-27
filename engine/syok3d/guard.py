@@ -31,7 +31,7 @@ NODES = {
     "DecimateMesh", "MeshSmoothNormals", "UnwrapMesh", "BakeTextureFromVoxel", "BakeNormalMapFromMesh", "BakeAmbientOcclusion",
     "ApplyTextureToMesh", "SaveGLB", "VoyagerFastExport", "SyokKeepTries", "SyokScoreTries", "SyokLoadTry",
     "ConditioningSetAreaStrength", "ConditioningCombine", "ModelSamplingAuraFlow", "CFGNorm", "CLIPLoader", "EmptySD3LatentImage",
-    "TextEncodeQwenImageEditPlus", "VAEDecode",
+    "TextEncodeQwenImageEditPlus", "VAEDecode", "TextGenerateV2", "PreviewAny",
 }
 MODEL_INPUTS = ("unet_name", "vae_name", "clip_name", "bg_removal_name")
 

@@ -94,7 +94,7 @@ It judges form, not colour, and it cannot know what the back of your object look
 ## What `check=full` adds
 
 1. **It looks at the photo first** and notes what is there and how many of each part.
-2. **It draws the sides you did not photograph** (back, left, right, back left) with Qwen-Image-Edit-2511 and keeps only drawings that fit those notes. Half of the tries get them next to your photo. ComfyUI averages the network's answer over the pictures at every step: your photo counts 1, each drawing 0.5. That is proven on ComfyUI's own code with a tiny network (`tests/comfy_check/averaging.py`), not yet with the real one.
+2. **It draws the sides you did not photograph** (back, left, right, back left) with Qwen-Image-Edit-2511 and keeps only drawings that fit those notes. Half of the tries get them next to your photo. ComfyUI averages the network's answer over the pictures at every step: your photo counts 1, each drawing 0.25, so all four together never outweigh it. That is proven on ComfyUI's own code with a tiny network (`tests/comfy_check/averaging.py`), not yet with the real one.
 3. **It inspects every try.** Rejected tries cannot win. If all are rejected there is one more round when time allows; if none passes you get the best one with a clear warning.
 4. **Lamps glow**: what shines in the photo gets a glow map, also on the far side when the model is the same there.
 

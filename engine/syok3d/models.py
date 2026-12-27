@@ -11,6 +11,7 @@ COMFY_T2 = "430a9d09b2416687018c8fe8edced2ad4858a439"
 COMFY_P3 = "18e1dedea2294d98e81a74897e6e760fb268ac07"
 COMFY_BR = "884af709e9b795d89dafbf97f29c8d6a2386f5c6"
 COMFY_QE = "f68ace85e60b4a02a323e394253731947657b7d2"
+COMFY_Q3 = "6676014092425d9eb192d4f2974b5f04d5d6ca02"
 COMFY_QI = "1f12b17be14c89b026c51a91d67c32f84bb047bc"
 ANGLES = "e3066224ab74263f4a5b6179cd1a3b0a15577e44"
 LIGHTNING = "107d238d68b8387e32843d0b4a2e24ceb0d3ad86"
@@ -50,7 +51,9 @@ FILES = [
        295140688, "42426ded4e25fd22879d9e198b857556445ef4ca56e8da3246d0345155bb6765", "Apache-2.0", ("understand",)),
     _m("loras", "lightx2v/Qwen-Image-Edit-2511-Lightning", LIGHTNING, "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
        849608296, "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f", "Apache-2.0", ("understand",)),
-    # >>> VISION MODEL FILE of the same set goes here (the model that names and counts the parts; used by understand.py) <<<
+    # Names and counts the parts (understand.py), measured against three other models in engine/bench/vision.
+    _m("text_encoders", "Comfy-Org/Qwen3-VL", COMFY_Q3, "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+       9350798360, "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f", "Apache-2.0", ("understand",)),
 ]
 # photo = one picture; sheet = front/left/back/right pictures of a character; understand = extra files for check=full (with photo)
 SETS = ("photo", "sheet", "understand")

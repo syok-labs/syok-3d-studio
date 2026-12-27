@@ -28,7 +28,7 @@ DRAW = {"unet": "qwen_image_edit_2511_int8_convrot.safetensors", "text": "qwen_2
         "fast": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"}
 DRAWN = {"back": "<sks> back view eye-level shot medium shot", "left": "<sks> left side view eye-level shot medium shot",
          "right": "<sks> right side view eye-level shot medium shot", "back_left": "<sks> back-left quarter view eye-level shot medium shot"}
-DRAWN_STRENGTH = 0.5                          # against 1.0 for the photo. Four drawn views together outweigh it 2 to 1.
+DRAWN_STRENGTH = 0.25                         # against 1.0 for the photo: four drawn views together weigh as much as it, never more
 
 
 class Graph(dict):
@@ -138,6 +138,22 @@ def _check(kind, files, drawn=None):
         raise ValueError("A character sheet needs a front picture and at least one of left, back and right.")
 
 
+def ask_graph(vision, questions, length):
+    """questions: [(file in ComfyUI's input folder, text)] -> answers in the history as answer_<number>. The vision model always
+    takes the most likely word (no chance involved), so the same picture gets the same answer."""
+    if not questions:
+        raise ValueError("No question.")
+    g, seen = Graph(), {}
+    g.add("eyes", "CLIPLoader", clip_name=vision, type="stable_diffusion", device="default")
+    for i, (name, text) in enumerate(questions):
+        if name not in seen:
+            seen[name] = g.add(f"look_{len(seen)}", "LoadImage", image=name)
+        g.add(f"ask_{i}", "TextGenerateV2", clip=["eyes", 0], prompt=text, max_length=int(length), sampling_mode="off", thinking=False,
+              **{"images.image1": seen[name]})
+        g.add(f"answer_{i}", "PreviewAny", source=[f"ask_{i}", 0])
+    return g
+
+
 def tries_graph(kind, files, tries, seed, prefix, adapter=None, strength=1.0, drawn=None):
     """files: {view: prepared picture (RGB on black, alpha = subject)}; results go to <output>/<prefix>/. drawn: see _loaders.
     The scoring always compares with the photo only."""
@@ -220,6 +236,7 @@ def examples():
             out[f"refine_{kind}_{detail}"] = refine_graph(kind, files, "job/try_0.safetensors", 7, "job/model", detail)
         out[f"refine_{kind}_watertight"] = refine_graph(kind, files, "job/try_0.safetensors", 7, "job/model", watertight=True)
     drawn = {v: (f"{v}.png", DRAWN_STRENGTH) for v in DRAWN}
+    out["ask"] = ask_graph("qwen3vl_8b_int8_convrot.safetensors", [("front.png", "What is this?"), ("front.png", "Where?"), ("back.png", "Where?")], 50)
     out["views"] = views_graph("front.png", DRAWN, 7, "job/drawn")
     out["tries_photo_drawn"] = tries_graph("photo", one, 2, 7, "job", drawn=drawn)
     for detail in DETAIL:

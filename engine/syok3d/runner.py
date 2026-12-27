@@ -338,28 +338,40 @@ class Extra:
         return good
 
     def inspect(self, rows, places):
-        """Step 4: a verdict for every new try -> is there at least one that was not rejected?"""
+        """Step 4: the best-scoring try first, until one is clean (every look costs GPU time) -> was at least one not rejected?"""
         if not self.facts:
             return True
         self.report["rounds"] += 1
 
         def look(_):
-            for t in rows:
+            for t in sorted(rows, key=lambda t: (-t["score"], t["try"])):
                 v = self.hooks.inspect(self.run, self.facts, {"try": t, **places[t["try"]]})
                 if v is not None:
                     self.report["tries"][str(t["try"])] = {**v, "ok": bool(v["ok"]), "problems": [str(p) for p in v.get("problems", [])]}
+                    if v["ok"] and not v.get("doubts"):
+                        break
         self.attempt("Inspecting the tries", look, FINISH)
         return any(self.passed(t) for t in rows)
 
+    def verdict(self, t):
+        return (self.report or {}).get("tries", {}).get(str(t["try"]), {"ok": True})
+
     def passed(self, t):
-        return (self.report or {}).get("tries", {}).get(str(t["try"]), {"ok": True})["ok"]
+        return self.verdict(t)["ok"]
+
+    def rank(self, t):
+        """0 clean, 1 something could not be found, 2 not looked at, 3 rejected."""
+        if str(t["try"]) not in (self.report or {}).get("tries", {}):
+            return 2
+        return 3 if not self.passed(t) else 1 if self.verdict(t).get("doubts") else 0
 
     def choose(self, rows):
-        """Sorts rows: accepted tries first, then by score -> (number of the best, warnings)."""
-        rows.sort(key=lambda t: (not self.passed(t), -t["score"], t["try"]))
+        """Sorts rows: clean tries first, rejected ones last, then by score -> (number of the best, warnings)."""
+        rows.sort(key=lambda t: (self.rank(t), -t["score"], t["try"]))
         best = rows[0]
         if self.passed(best):
-            return best["try"], []
+            doubts = self.verdict(best).get("doubts")
+            return best["try"], ["Look at this model closely: " + "; ".join(doubts) + "."] if doubts else []
         said = self.report["tries"][str(best["try"])]["problems"]
         return best["try"], ["No try passed the check. This is the best one, but look at it closely" + (": " + "; ".join(said) if said else ".")]
 
