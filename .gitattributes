@@ -1,1 +1,2 @@
 app/gnm/data/*.bin binary
+app/motions/*.bin binary

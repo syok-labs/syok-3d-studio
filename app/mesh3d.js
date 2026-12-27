@@ -22,7 +22,7 @@
   const HF_OFF = "Free Spaces are turned off (Settings → Advanced settings). Turn them on there, or add your own Space, to use this.";
   const SHEET = "sheet-mesh";
   // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
-  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
@@ -61,6 +61,7 @@
         // AI models can arrive with millions of triangles: a File marked with .syokSimplify is lightened on load (the picture-less ones only)
         if (file.syokSimplify) for (const p of model.parts) if (p.idx && !p.uv && p.idx.length / 3 > file.syokSimplify) { const g = C.simplify({ pos: p.pos, idx: p.idx }, file.syokSimplify); p.pos = g.pos; p.idx = g.idx; }
         for (const p of model.parts) for (let i = 0; i < p.pos.length; i++) p.pos[i] *= 1000; // glTF is in metres → mm
+        if (window.SyokMesh3DMotion) window.SyokMesh3DMotion.readBack(buf, model); // our own files: skeleton, pose and movements come back
       }
     }
     if (!model.parts.length || !model.parts.some((p) => p.pos.length)) throw new Error("No 3D shape was found in that file.");
@@ -463,7 +464,7 @@ ${aiCheckHtml(ai)}</div>`;
       const mesh = new t.Mesh(g, new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity })); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // the exact name travels in the file (GLB "extras"): three.js changes spaces in `name` to underscores on loading
     }
     const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
-    return out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer;
+    const glb = out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer; return window.SyokMesh3DMotion ? window.SyokMesh3DMotion.keepRig(glb, model) : glb; // a character keeps its skeleton, pose and movements (mesh3d-motion.js)
   }
   async function download(kind) {
     if (refuseInBefore()) return;

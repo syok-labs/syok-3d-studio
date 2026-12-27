@@ -92,7 +92,9 @@ The table below is generated from the live tool list and compared with it by `te
 | `op_reduce_mesh` | change | Reduce the number of triangles of the target part to about `triangles` (a heavy AI mesh becomes light), keeping its shape. clean (default true): weld points and | triangles*, keepBorder, sharpAngle, clean, target |
 | `op_uv_unwrap` | change | Automatic UV unwrap of the target part: cuts it into flat charts packed into one square picture (seams copy vertices). margin = space between charts as a fracti | margin, size, test, target |
 | `op_uv_paint` | change | Paint on the unwrapped target part. dabs = list of [u, v, radiusUV, r, g, b, a, softness?, erase?] (all 0..1, at most 2000). fill = colour (whole picture, remov | fill, checker, clear, target |
+| `op_motion_add` | change | Give a rigged character (rig_auto first) a ready-made movement; it plays in GLB files and web pages. name = one of: stand, talk, fold-arms, phone, yes, no, lean | name*, spot, speed, loop, target |
+| `op_motion_remove` | change | Take a movement off the character again (name as in motion_add; without a name: all of them). Use target all. Use `target` to pick the part (default: every part | name, target |
 
-48 tools: 4 read, 43 change, 1 export.
+50 tools: 4 read, 45 change, 1 export.
 
 <!-- tools:end -->
