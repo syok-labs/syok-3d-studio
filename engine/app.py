@@ -3,6 +3,7 @@
     modal deploy app.py                                # from this folder (engine/); builds the image, free of GPU time
     modal run app.py::fetch                            # once: the single-photo model files, about 14 GB (CPU only)
     modal run app.py::fetch --sets photo,sheet         # + the character-sheet files, about 26 GB in all
+    modal run app.py::fetch --sets understand          # + the files for check=full, about 31 GB more
     modal run app.py::health                           # free: which files are there
     modal run app.py::make --photo chair.png --out chair.glb       # PAID: one model (add --tries 1 for the cheapest)
 
@@ -248,11 +249,12 @@ def _save(job, out):
 
 @app.local_entrypoint()
 def make(photo: str = "", front: str = "", left: str = "", back: str = "", right: str = "", out: str = "model.glb", tries: int = 4,
-         detail: str = "standard", triangles: int = 200000, texture: int = 2048, seed: int = -1, height_mm: float = 0.0, watertight: bool = False):
+         detail: str = "standard", triangles: int = 200000, texture: int = 2048, seed: int = -1, height_mm: float = 0.0, watertight: bool = False,
+         check: str = "full"):
     """PAID. One picture (--photo) or a character sheet (--front --left --back --right) -> a GLB and a picture of every try."""
     sent = {k: Path(p).read_bytes() for k, p in (("photo", photo), ("front", front), ("left", left), ("back", back), ("right", right)) if p}
     options = {"tries": str(tries), "detail": detail, "triangles": str(triangles), "texture": str(texture), "seed": str(seed) if seed >= 0 else "",
-               "height_mm": f"{height_mm:.3f}" if height_mm else "", "watertight": "yes" if watertight else ""}
+               "height_mm": f"{height_mm:.3f}" if height_mm else "", "watertight": "yes" if watertight else "", "check": check}
     job = new_job.remote(sent, options)
     print("JOB ID:", job)
     began = time.time()
