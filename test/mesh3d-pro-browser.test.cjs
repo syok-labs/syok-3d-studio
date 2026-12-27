@@ -1006,7 +1006,7 @@ window.SyokMesh3D.onOpen();
       const Sv = window.SyokMesh3DSave, A = window.SyokMesh3D.api().App, C = window.__cloud = { files: [], n: 0, puts: [], during: null };
       const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
       const add = (name, at, size) => { const f = { id: "f" + (++C.n), name, folder: "3D Studio", kind: "file", size, createdAt: at, url: "blob:none" }; C.files.push(f); return f; };
-      add("Old 3__pold3.glb", 5000, 5); add("Old 4__pold4.glb", 500, 5);
+      add("Old 3__pold3.glb", 5000, (await Sv.list()).find((r) => r.id === "pold3").size); add("Old 5__pold5.glb", 5000, 5); /* (5: from the same minutes but not the same file: the clocks differ, so it must not count) */ add("Old 4__pold4.glb", 500, 5);
       A.apiRaw = async (path, opts = {}) => {
         const u = new URL(path, "https://x.example"), d = /files\/(\w+)$/.exec(u.pathname);
         if (opts.method === "PUT") { const name = u.searchParams.get("name"); C.puts.push(name); if (/__pold7\./.test(name)) return J({ error: "too_big", message: "too big" }, 413); const f = add(name, Date.now() + C.n, opts.body.byteLength); if (C.during) { const x = C.during; C.during = null; await x(name); } return J({ file: f }, 201); }
@@ -1018,12 +1018,25 @@ window.SyokMesh3D.onOpen();
       C.during = async (name) => { C.twin = add(name, Date.now() + 90000, 7).id; };
       let last = 0; for (let i = 0; i < 400; i++) { await Sv.cloudCatchUp(); const l = await Sv.list(); last = l.filter((r) => r.cloudFor === r.savedAt).length; if (last === 30) break; await new Promise((r) => setTimeout(r, 50)); }
       const ids = C.files.map((f) => /__(p\w+)\.glb/.exec(f.name)[1]);
-      return { last, ids: new Set(ids).size, files: ids.length, twin: C.files.some((f) => f.id === C.twin), put3: C.puts.filter((n) => /__pold3\./.test(n)).length, put4: C.puts.filter((n) => /__pold4\./.test(n)).length, big: C.puts.filter((n) => /__pold7\./.test(n)).length, local: (await Sv.list()).length };
+      return { last, ids: new Set(ids).size, files: ids.length, twin: C.files.some((f) => f.id === C.twin), put3: C.puts.filter((n) => /__pold3\./.test(n)).length, put5: C.puts.filter((n) => /__pold5\./.test(n)).length, put4: C.puts.filter((n) => /__pold4\./.test(n)).length, big: C.puts.filter((n) => /__pold7\./.test(n)).length, local: (await Sv.list()).length };
     });
     // (31 files for 30 projects: the other tab's newer copy and this tab's own both stay until the next change; neither is thrown away on a guess)
-    assert.deepStrictEqual(done, { last: 30, ids: 30, files: 31, twin: true, put3: 0, put4: 1, big: 1, local: 31 });
+    assert.deepStrictEqual(done, { last: 30, ids: 30, files: 31, twin: true, put3: 0, put5: 1, put4: 1, big: 1, local: 31 });
     // deleting one takes its cloud copy too, also when the list was drawn before that copy arrived
     assert.deepStrictEqual(await pg.evaluate(async () => { const Sv = window.SyokMesh3DSave, l = await Sv.list(); await Sv.erase({ id: "pold9", name: "Old 9", local: l.find((r) => r.id === "pold9") }); return [(await Sv.list()).length, window.__cloud.files.some((f) => /__pold9\./.test(f.name))]; }), [30, false]);
+    // deleted while its copy is on its way: that copy removes itself. A delete that did not work leaves the project, and it gets its copy again
+    const del2 = await pg.evaluate(async () => {
+      const Sv = window.SyokMesh3DSave, C = window.__cloud, has = (id) => C.files.filter((f) => f.name.includes("__" + id + ".")).length, row = async (id) => { const l = (await Sv.list()).find((r) => r.id === id); return { id, name: id, local: l }; };
+      const d = await new Promise((ok) => { const q = indexedDB.open("syok-3d-studio"); q.onsuccess = () => ok(q.result); }), base = await Sv.read("pold10");
+      const add = (id) => new Promise((ok) => { const r = { ...base, id, name: id, savedAt: 900 }; delete r.cloudFor; const t = d.transaction("projects", "readwrite"); t.objectStore("projects").put(r); t.oncomplete = ok; });
+      const quiet = async () => { for (let i = 0; i < 40; i++) { await Sv.cloudCatchUp(); await new Promise((r) => setTimeout(r, 25)); } }, settle = async (when) => { for (let i = 0; i < 400 && !when(); i++) { await Sv.cloudCatchUp(); await new Promise((r) => setTimeout(r, 50)); } await quiet(); };
+      await add("pway"); C.during = async () => { await Sv.erase(await row("pway")); }; const A = window.SyokMesh3D.api().App, raw = A.apiRaw; Sv._again(); await settle(() => !C.during && C.puts.some((n) => /__pway\./.test(n))); const way = [C.puts.filter((n) => /__pway\./.test(n)).length, has("pway"), !!(await row("pway")).local];
+      const it = await row("pold11"); A.apiRaw = async (p, o = {}) => { if (o.method !== "DELETE") return raw(p, o); await raw(p, o); return new Response("{}", { status: 500 }); } /* (the file goes, but the answer is an error) */; let failed = false; try { await Sv.erase(it); } catch { failed = true; } A.apiRaw = raw; await settle(() => has("pold11")); const kept = [failed, has("pold11"), !!(await row("pold11")).local];
+      // the project on screen is deleted, then changed again: it is a new project with one cloud copy, sent once
+      const id0 = Sv.currentId(); await Sv.erase(await row(id0)); const n0 = C.puts.length, a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#123456" }]); await Sv.flush();
+      const id1 = Sv.currentId(); window.__mine = id1; await settle(() => has(id1)); d.close(); return { way, kept, fresh: id1 !== id0 && !!id1, old: has(id0), now: has(id1), sent: C.puts.length - n0, n: (await Sv.list()).length };
+    });
+    assert.deepStrictEqual(del2, { way: [1, 0, false], kept: [true, 1, true], fresh: true, old: 0, now: 1, sent: 1, n: 30 });
     // the browser is full (it refuses a save until two projects are gone): only copies that are in the cloud go, oldest first, and it says so
     const full = await pg.evaluate(async () => {
       const Sv = window.SyokMesh3DSave, P = IDBObjectStore.prototype, put = P.put, del = P.delete; let left = 2; window.__cloud.files = window.__cloud.files.filter((f) => !/__pold0\./.test(f.name)); // the oldest one's cloud copy was deleted elsewhere
