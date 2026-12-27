@@ -171,8 +171,13 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
     allowed = limit - (before - began_at)
     jobs.update(root, job, call=call, run_from=began_at)
 
+    times = []
+
     def step(text, progress):
-        jobs.update(root, job, state="running", step=text, progress=progress, seconds=before + clock() - began)
+        times.append((text, clock() - began))
+        print(f"{times[-1][1]:7.1f} s  {text}", flush=True)
+        jobs.update(root, job, state="running", step=text, progress=progress, seconds=before + clock() - began,
+                    times=[[a, round(b, 1)] for a, b in times])
         commit()
 
     def check():
@@ -310,7 +315,7 @@ class Extra:
             facts = None
         if not facts:
             return {}
-        self.facts, self.report = facts, {"facts": facts, "drawn": [], "rounds": 0, "tries": {}, "finished": {}}
+        self.facts, self.report = facts, {"facts": facts, "drawn": [], "refused": [], "rounds": 0, "tries": {}, "finished": {}}
         if self.o["tries"] < 2 or not self.time_for("draw", "Drawing the hidden sides"):         # one try is made from the photo alone
             return {}
         self.step("Drawing the hidden sides", 0.15)
@@ -330,9 +335,12 @@ class Extra:
                 done, _ = prep.prepare("photo", {"front": pic}, {"front": np.asarray(m, np.float32) / 255})
             except prep.PictureError:                       # nothing was drawn
                 continue
-            if self.hooks.check_view(run, self.facts, v, done["front"]):
-                done["front"].save(run.d / f"drawn_{v}.png", compress_level=1)
+            fits = self.hooks.check_view(run, self.facts, v, done["front"])
+            done["front"].save(run.d / f"{'drawn' if fits else 'refused'}_{v}.png", compress_level=1)
+            if fits:
                 good[v] = graphs.DRAWN_STRENGTH
+            else:
+                self.report["refused"].append(v)
         if not good:
             self.notes.append("None of the drawn hidden sides fitted the photo, so none was used.")
         return good
@@ -342,6 +350,7 @@ class Extra:
         if not self.facts:
             return True
         self.report["rounds"] += 1
+        self.step("Checking the tries from all sides", 0.30 + 0.15 * self.report["rounds"])
 
         def look(_):
             for t in sorted(rows, key=lambda t: (-t["score"], t["try"])):
@@ -393,6 +402,7 @@ class Extra:
         """Step 5: the finished model once more."""
         if not self.report or not self.on or self.run.left() < 30:
             return
+        self.step("A last look at the finished model", 0.97)
         v, _ = self.attempt("The last look at the finished model",
                             lambda _: self.hooks.inspect(self.run, self.report["facts"], {"glb": data}), 10)
         if isinstance(v, dict) and "ok" in v:

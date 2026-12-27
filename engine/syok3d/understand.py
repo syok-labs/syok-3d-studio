@@ -92,7 +92,7 @@ class Shape:
     """A model that parts can be taken off; every picture keeps the frame of the whole model."""
 
     def __init__(self, v, f):
-        self.v, self.f = raster.normalise(v.float()), f.long()
+        self.v, self.f, self.shown = raster.normalise(v.float()), f.long(), {}
 
     def place(self, side, turn=0):
         """Every point -> its place (0..1) and depth in the picture from `side`, turned a little when `turn` is set."""
@@ -115,18 +115,35 @@ class Shape:
             out[hit] = (0.82 * (0.30 + 0.62 * (n @ key).clamp_min(0) + 0.12 * (n @ back).abs())).clamp(0, 1)
         return Image.fromarray((out.cpu().numpy() * 255 + 0.5).astype(np.uint8)).convert("RGB")
 
+    def shows(self, side):
+        """Which points the picture from `side` really shows (the others are behind something)."""
+        if side not in self.shown:
+            xy, z, _ = self.place(side)
+            fid, w = raster.rasterise(xy * SIZE, z, self.f, SIZE)
+            hit = fid >= 0
+            front = torch.full((SIZE, SIZE), float("inf"), device=self.v.device)
+            front[hit] = (z[self.f[fid[hit]]] * w[hit]).sum(1)
+            front = -torch.nn.functional.max_pool2d(-front.clamp_max(1e9)[None, None], 3, 1, 1)[0, 0]      # nearest surface around it
+            far = torch.nn.functional.max_pool2d(torch.where(hit, front, torch.zeros_like(front))[None, None], 3, 1, 1)[0, 0]
+            x, y = (xy * SIZE).long().clamp(0, SIZE - 1).unbind(1)
+            self.shown[side] = z <= far[y, x] + 0.03
+        return self.shown[side]
+
     def inside(self, seen, gone=None):
-        """The points of the part that the boxes {side: box} show: inside nearly all of them (one in four may be wrong)."""
-        votes = torch.zeros(len(self.v), device=self.v.device)
+        """The points of the part that the boxes {side: box} show. A side only has a say about the points it shows: a pot may hide the
+        lower half of its spout. Three of four such sides must agree; points hardly any side shows need nearly all boxes."""
+        votes, say, right = (torch.zeros(len(self.v), device=self.v.device) for _ in range(3))
         for side, b in seen.items():
             xy = self.place(side)[0]
-            votes += ((xy[:, 0] > b[0] - .01) & (xy[:, 0] < b[2] + .01) & (xy[:, 1] > b[1] - .01) & (xy[:, 1] < b[3] + .01)).float()
-        hit = votes >= max(2, len(seen) - max(1, len(seen) // 4))
+            hit = ((xy[:, 0] > b[0] - .01) & (xy[:, 0] < b[2] + .01) & (xy[:, 1] > b[1] - .01) & (xy[:, 1] < b[3] + .01)).float()
+            shown = self.shows(side).float()
+            votes, say, right = votes + hit, say + shown, right + hit * shown
+        hit = torch.where(say >= 2, right >= 0.75 * say, votes >= max(2, len(seen) - max(1, len(seen) // 4)))
         return hit if gone is None else hit & ~gone
 
-    def around(self, points, side):
+    def around(self, points, side, turn=0):
         """The box of these points in the picture from `side`."""
-        xy = self.place(side)[0][points]
+        xy = self.place(side, turn)[0][points]
         return [*xy.amin(0).tolist(), *xy.amax(0).tolist()]
 
 
@@ -160,15 +177,26 @@ def inspect(shape, facts, ask, thorough=True):
     counts = {p: max(len(b) for b in found[p].values()) for p in names}
     problems, doubts = [], []
 
-    def extra(p, boxes, n):
+    # Where each part that is there once sits on the model: known from the sides that named it, and so in every picture.
+    spot = {}
+    for p, n in parts:
+        seen = {s: b[0] for s, b in found[p].items() if len(b) == 1}
+        gone = shape.inside(seen) if n == 1 and len(seen) >= 2 else None
+        if gone is not None and gone.any():
+            spot[p] = gone
+
+    def others(p, boxes, side, turn=0):
+        return [o for q in names if q != p for o in boxes[q] + ([shape.around(spot[q], side, turn)] if q in spot else [])]
+
+    def extra(p, boxes, n, side, turn=0):
         """How many of p are in these boxes ({part: boxes}, one picture) when one thing can only be one part: past the right number, a
         pointed ear that also got a box as an ear is no horn."""
-        sure = [b for b in boxes[p] if not any(_same(b, o) for q in names if q != p for o in boxes[q])]
+        sure = [b for b in boxes[p] if not any(_same(b, o) for o in others(p, boxes, side, turn))]
         return len(sure) if len(sure) > n else min(n, len(boxes[p]))
 
     # Too many in one view: look again from the same side, turned a little and larger. Only what is seen twice counts.
     seen_in = {s: {q: found[q][s] for q in names} for s in raster.SIDES}
-    many = {p: {s: extra(p, seen_in[s], n) for s in raster.SIDES} for p, n in parts}
+    many = {p: {s: extra(p, seen_in[s], n, s) for s in raster.SIDES} for p, n in parts}
     again = {p: [s for s in sorted(many[p], key=lambda s: -many[p][s])[:3] if many[p][s] > n] for p, n in parts}
     sides = sorted({s for v in again.values() for s in v})
     closer = {s: shape.picture(s, turn=10, size=768) for s in sides}
@@ -176,7 +204,7 @@ def inspect(shape, facts, ask, thorough=True):
     second = {s: {q: read_boxes(next(answers)) for q in names} for s in sides}
     twice = {}
     for p, n in parts:
-        both = max([min(many[p][s], extra(p, second[s], n)) for s in again[p]], default=0)
+        both = max([min(many[p][s], extra(p, second[s], n, s, 10)) for s in again[p]], default=0)
         if both > n:
             twice[p] = both
     for p, n in parts:
@@ -192,11 +220,8 @@ def inspect(shape, facts, ask, thorough=True):
     if thorough:
         off = {}
         for p, n in parts:
-            seen = {s: b[0] for s, b in found[p].items() if len(b) == 1}
-            if n == 1 and p not in twice and len(seen) >= 2:
-                gone = shape.inside(seen)
-                if gone.any() and np.median([_longest(shape.around(gone, s)) for s in raster.SIDES]) < SMALL:
-                    off[p] = gone
+            if p in spot and p not in twice and np.median([_longest(shape.around(spot[p], s)) for s in raster.SIDES]) < SMALL:
+                off[p] = spot[p]
         answers = iter(ask([(shape.picture(s, off[p]), say[p]) for p in off for s in raster.SIDES]) if off else [])
         for p, gone in off.items():
             new = {}
@@ -204,7 +229,7 @@ def inspect(shape, facts, ask, thorough=True):
                 old = shape.around(gone, s)
                 first = found[p][s][0] if len(found[p][s]) == 1 else [0, 0, 0, 0]
                 for b in read_boxes(next(answers)):
-                    other = any(_same(b, o) for q in names if q != p for o in found[q][s])
+                    other = any(_same(b, o) for o in others(p, seen_in[s], s))
                     if not other and _shared(b, old) < 0.4 * _area(b) and _shared(b, first) > 0.7 * _area(b):
                         new[s] = b
                         break
