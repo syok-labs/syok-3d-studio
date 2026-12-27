@@ -162,6 +162,39 @@ def test_one_thing_is_only_one_part():
     assert not r["ok"] and "horn" in r["problems"][0] and r["counts"]["ear"] == 2
 
 
+def test_a_second_horn_is_not_excused_as_a_piece_of_the_head():
+    s, k = body(((0, .9, .5), .45), ((-.12, 1.4, .6), .09), ((.14, 1.35, .7), .09))
+
+    class Head(Eyes):
+        def __call__(self, questions, length=0):
+            self.calls.append(len(questions))
+            out = []
+            for im, text in questions:
+                self.knobs, self.lump = ([np.concatenate(k)], True) if "every head" in text else (k[1:], False)
+                out.append(self.one(*self.keep[id(im)][1:]))
+            return out
+    f = {"name": "unicorn", "parts": [{"name": "head", "count": 1}, {"name": "horn", "count": 1}], "unusual": [], "glows": []}
+    r = u.inspect(s, f, Head(s, k))
+    assert not r["ok"] and "2 x horn" in r["problems"][0]
+
+
+def test_a_spout_the_model_forgot_to_name_is_still_no_handle():
+    s, k = body(((1.0, 0, 0), .2), ((-1.0, .1, 0), .2))
+
+    class Forgets(Eyes):                                    # calls both a handle, and from below names no spout
+        def __call__(self, questions, length=0):
+            self.calls.append(len(questions))
+            out = []
+            for im, text in questions:
+                _, side, gone, turn = self.keep[id(im)]
+                spout = "every spout" in text
+                self.knobs = k[1:] if spout else k
+                out.append("[]" if spout and "below" in side else self.one(side, gone, turn))
+            return out
+    f = {"name": "teapot", "parts": [{"name": "spout", "count": 1}, {"name": "handle", "count": 1}], "unusual": [], "glows": []}
+    assert u.inspect(s, f, Forgets(s, k))["problems"] == []
+
+
 def test_uncountable_parts_and_no_parts_are_left_alone():
     s, k = body(TAIL)
     e = Eyes(s, k)
