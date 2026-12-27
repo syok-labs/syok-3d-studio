@@ -3,13 +3,16 @@
  * after a reload, a closed tab or a power cut. It saves the MODEL as it is now (a GLB), not the undo list.
  * When the person is signed in it also keeps a copy in their OWN Cloudflare R2 bucket (folder "3D Studio", through the personal Worker's
  * /v1/store route), so a project survives clearing the browser or changing computer. Cloud files are open by their random link only.
+ * Every project is kept, here and in the cloud: nothing is removed because there are many. A project whose cloud copy is missing or older
+ * (saved while signed out, or the tab closed too soon) is copied there later, one at a time. Only when the browser itself has no space left
+ * does a browser copy go, and only one that is safely in the person's cloud.
  * Honest limit: browser storage stays on this computer and browser; clearing site data removes it. Export is the real backup.
  * Loaded by mesh3d.js after the Pro files; nothing here is needed for the Studio to work. */
 (function () {
   "use strict";
-  const DB = "syok-3d-studio", STORE = "projects", KEEP = 10, EVERY = 2000, FOLDER = "3D Studio", CLOUD_KEEP = 20, CLOUD_EVERY = 10000;
+  const DB = "syok-3d-studio", STORE = "projects", EVERY = 2000, FOLDER = "3D Studio", CLOUD_EVERY = 10000;
   const api = () => (window.SyokMesh3D && window.SyokMesh3D.api ? window.SyokMesh3D.api() : null);
-  let cloudStatus = "off", cloudRec = null, cloudBusy = false, cloudAt = 0, dbp = null, status = "starting", lastPrint = "", pendingPrint = "", busy = false, ids = new WeakMap(), dismissed = false;
+  let cloudStatus = "off", cloudRec = null, cloudBusy = false, cloudAt = 0, dbp = null, status = "starting", lastPrint = "", pendingPrint = "", busy = false, ids = new WeakMap(), dismissed = false, backAt = 0, backDone = false, backTurn = 0, backSkip = new Set(), gone = new Set();
 
   function db() {
     if (dbp) return dbp;
@@ -27,10 +30,28 @@
     dbp.catch(() => { status = "off"; });
     return dbp;
   }
-  const tx = (mode, fn) => db().then((d) => new Promise((res, rej) => { const t = d.transaction(STORE, mode); const r = fn(t.objectStore(STORE)); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }));
+  const tx = (mode, fn) => db().then((d) => new Promise((res, rej) => { const t = d.transaction(STORE, mode); const r = fn(t.objectStore(STORE)); t.oncomplete = () => res(r && r.result); t.onerror = (e) => rej((e.target && e.target.error) || t.error); t.onabort = () => rej(t.error || new Error("the save was stopped")); }));
   const put = (rec) => tx("readwrite", (s) => s.put(rec));
-  const getAll = () => tx("readonly", (s) => s.getAll()).then((x) => x || []);
+  /** Every saved project without its model (the list can be long, and a model many megabytes): read one at a time. The model: read(id). */
+  const getAll = () => { const out = []; return tx("readonly", (s) => { s.openCursor().onsuccess = (e) => { const c = e.target.result; if (!c) return; const r = Object.assign({}, c.value); delete r.glb; out.push(r); c.continue(); }; }).then(() => out); };
+  const read = (id) => tx("readonly", (s) => s.get(id));
   const del = (id) => tx("readwrite", (s) => s.delete(id));
+  /** Notes on a saved project that this very version of it is in the cloud. */
+  const markCloud = (id, savedAt) => tx("readwrite", (s) => { s.get(id).onsuccess = (e) => { const r = e.target.result; if (r && r.savedAt === savedAt) { r.cloudFor = savedAt; s.put(r); } }; });
+  const unmark = (id) => tx("readwrite", (s) => { s.get(id).onsuccess = (e) => { const r = e.target.result; if (r) { delete r.cloudFor; s.put(r); } }; });
+  /** Save in this browser. When the browser says it is full, browser copies that are safely in the cloud make room, oldest first; nothing else ever does. */
+  async function putRoom(rec) {
+    try { return await put(rec); } catch (e) {
+      if (!e || e.name !== "QuotaExceededError") throw e;
+      let inCloud = []; try { if (cloudOn()) inCloud = await cloudList(); } catch { /* not reachable: nothing can be given up */ }
+      for (const old of (await getAll()).sort((x, y) => x.savedAt - y.savedAt)) {
+        if (old.id === rec.id || old.cloudFor !== old.savedAt || !inCloud.some((c) => c.id === old.id)) continue;
+        await del(old.id); const a = api(); if (a) a.setNote("This browser is full. “" + old.name + "” is now kept only in your cloud; it stays in My projects.", "ok");
+        try { return await put(rec); } catch (e2) { if (!e2 || e2.name !== "QuotaExceededError") throw e2; }
+      }
+      throw new Error("this browser has no space left. Delete a project you no longer need in My projects, or export this one");
+    }
+  }
 
   /** A cheap fingerprint of the model: changes whenever a part, a size, a colour or the edit list changes. */
   function printOf(S) {
@@ -58,22 +79,51 @@
   const cloudDel = async (fid) => { const r = await appObj().apiRaw("/v1/store/files/" + fid, { method: "DELETE" }); if (!r.ok && r.status !== 404) throw new Error("cloud delete failed (" + r.status + ")"); };
   /** Tells the page that the saved projects (or how saving went) changed, so a list on screen can be read again. */
   const changed = (what) => { try { window.dispatchEvent(new CustomEvent("syok3d:saved", { detail: what })); } catch { /* no window events: nothing to tell */ } };
+  /** Puts one project in the cloud and removes its older files there (one file for each project: the newest). Two tabs can do this at the same time, so only an OLDER file is ever removed. */
+  async function upload(rec) {
+    const safe = String(rec.name || "Untitled").replace(/[^\w .-]+/g, "_").trim().slice(0, 40) || "Untitled";
+    const r = await appObj().apiRaw("/v1/store/files?folder=" + encodeURIComponent(FOLDER) + "&name=" + encodeURIComponent(safe + "__" + rec.id + ".glb"), { method: "PUT", headers: { "Content-Type": "model/gltf-binary" }, body: rec.glb });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.message || j.error || "HTTP " + r.status), { status: r.status }); }
+    const up = (await r.json()).file; if (!up || !up.id) throw new Error("the cloud did not confirm the file");
+    if (gone.has(rec.id)) { await cloudDel(up.id); return; } // the person deleted it while it was on its way
+    await markCloud(rec.id, rec.savedAt);
+    const all = await cloudList(), me = all.find((f) => f.fid === up.id);
+    if (me) for (const f of all) if (f.id === rec.id && f.fid !== up.id && f.savedAt < me.savedAt) await cloudDel(f.fid);
+  }
   async function cloudSaveNow() {
     const rec = cloudRec; if (!rec || cloudBusy || !cloudOn()) return false;
     cloudBusy = true;
     try {
-      const safe = String(rec.name || "Untitled").replace(/[^\w .-]+/g, "_").trim().slice(0, 40) || "Untitled";
-      const r = await appObj().apiRaw("/v1/store/files?folder=" + encodeURIComponent(FOLDER) + "&name=" + encodeURIComponent(safe + "__" + rec.id + ".glb"), { method: "PUT", headers: { "Content-Type": "model/gltf-binary" }, body: rec.glb });
-      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || j.error || "HTTP " + r.status); }
-      const up = (await r.json()).file; if (cloudRec === rec) cloudRec = null; cloudAt = Date.now();
-      const all = await cloudList();
-      for (const f of all) if (f.id === rec.id && f.fid !== (up && up.id)) await cloudDel(f.fid); // one file per project: the newest
-      const seen = []; for (const f of all) if (!seen.includes(f.id)) seen.push(f.id);
-      for (const id of seen.slice(CLOUD_KEEP)) for (const f of all) if (f.id === id) await cloudDel(f.fid).catch(() => undefined);
+      await upload(rec); if (cloudRec === rec) cloudRec = null; cloudAt = Date.now();
       cloudStatus = "saved"; changed("cloud"); return true;
-    } catch (e) { cloudStatus = "error: " + (e && e.message || e); return false; } finally { cloudBusy = false; }
+    } catch (e) { if (e && e.status === 413) { backSkip.add(rec.id); if (cloudRec === rec) cloudRec = null; } /* too big for the cloud: trying again cannot help, and the others must still go */ cloudStatus = "error: " + (e && e.message || e); return false; } finally { cloudBusy = false; }
   }
-  function cloudTick() { if (cloudRec && !cloudBusy && cloudOn() && Date.now() - cloudAt >= CLOUD_EVERY) cloudSaveNow(); }
+  function backAgain() { backTurn++; backDone = false; }
+  /** Is this very version in the cloud already? The cloud's clock and this computer's can differ, so a file from around the same time counts only when it is also exactly as big. */
+  const sameInCloud = (c, m) => c.id === m.id && (c.savedAt >= m.savedAt + 600000 || (c.savedAt >= m.savedAt - 600000 && c.size === m.size));
+  /** Saved projects whose cloud copy is missing or older: the newest one of them is copied now. Stops for this visit when all are there, or when the cloud refuses. */
+  async function cloudCatchUp() {
+    if (cloudRec || cloudBusy || backDone || !cloudOn()) return false;
+    cloudBusy = true; backAt = Date.now(); const turn = backTurn; // (work that comes in while this runs makes it a new turn: then this run may not say that all is done)
+    const run = async () => {
+      const wait = (await getAll()).filter((r) => r.cloudFor !== r.savedAt && !backSkip.has(r.id)).sort((x, y) => y.savedAt - x.savedAt);
+      if (!wait.length) { if (turn === backTurn) backDone = true; return false; }
+      const inCloud = await cloudList();
+      for (const m of wait) {
+        if (inCloud.some((c) => sameInCloud(c, m))) { await markCloud(m.id, m.savedAt); continue; }
+        const rec = await read(m.id); if (!rec || !rec.glb) continue;
+        try { await upload(rec); } catch (e) { if (e && e.status === 413) { backSkip.add(m.id); continue; } /* this one is too big for the cloud: the others still go */ throw e; }
+        changed("cloud"); return true;
+      }
+      return false;
+    };
+    try { return navigator.locks ? await navigator.locks.request("syok-3d-cloud", { ifAvailable: true }, (l) => (l ? run() : false)) : await run(); }
+    catch (e) { backDone = true; cloudStatus = "error: " + (e && e.message || e); return false; } finally { cloudBusy = false; }
+  }
+  function cloudTick() {
+    if (cloudBusy || !cloudOn()) return;
+    if (cloudRec) { if (Date.now() - cloudAt >= CLOUD_EVERY) cloudSaveNow(); } else if (Date.now() - backAt >= 5000) cloudCatchUp();
+  }
 
   async function saveNow() {
     const a = api(); if (!a || !a.S.hist || busy) return false;
@@ -82,8 +132,7 @@
       const S = a.S, hist = S.hist, print = printOf(S); if (!print) return false;
       const glb = await a.toGlb(hist.model); if (S.hist !== hist) return false; // another file was opened while exporting
       const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb };
-      await put(rec); lastPrint = print; status = "saved"; cloudRec = rec;
-      const all = (await getAll()).sort((x, y) => y.savedAt - x.savedAt); for (const old of all.slice(KEEP)) await del(old.id);
+      await putRoom(rec); lastPrint = print; status = "saved"; cloudRec = rec;
       changed("local");
       return true;
     } catch (e) { status = "error: " + (e && e.message || e); changed("error"); return false; } finally { busy = false; }
@@ -99,6 +148,7 @@
 
   async function restore(rec) {
     const a = api(); if (!a) return;
+    if (!rec.glb && !rec.url) { const full = await read(rec.id); if (!full || !full.glb) throw new Error("it is no longer saved in this browser"); rec = full; }
     if (!rec.glb && rec.url) { const r = await fetch(rec.url); if (!r.ok) throw new Error("could not download it from your cloud (" + r.status + ")"); rec = Object.assign({}, rec, { glb: await r.arrayBuffer(), fileName: (rec.name || "project") + ".glb" }); }
     await a.openFile(new File([rec.glb], rec.fileName || "project.glb", { type: "model/gltf-binary" }), { open: false });
     a.S.name = rec.name; a.S.view = "edit"; idOf(a.S.hist); ids.set(a.S.hist, rec.id); lastPrint = printOf(a.S); a.render();
@@ -155,9 +205,20 @@
       if (!window.confirm("Open “" + it.name + "”? What is on screen now is already saved and stays in My projects.")) return false;
       if (!(await flush()) && !window.confirm("What is on screen could not be saved just now. Open “" + it.name + "” anyway and lose the unsaved changes?")) return false;
     }
-    const src = it.local && (!it.cloud || it.local.savedAt >= it.cloud.savedAt) ? it.local : Object.assign({ name: it.name, id: it.id }, it.cloud);
+    const here = it.local && (!it.cloud || it.local.savedAt >= it.cloud.savedAt) && (!it.cloud || (await read(it.id)));
+    const src = here ? it.local : Object.assign({ name: it.name, id: it.id }, it.cloud);
     await restore(src); const offerBox = document.getElementById("m3Restore"); if (offerBox) { dismissed = true; offerBox.remove(); }
     changed("open"); return true;
+  }
+  /** Deletes a project everywhere. The cloud is asked again first: a copy may have arrived after the list was drawn. */
+  async function erase(it) {
+    let inCloud = it.cloud ? [it.cloud] : [];
+    if (cloudOn()) { try { inCloud = (await cloudList()).filter((c) => c.id === it.id); } catch (e) { if (it.cloud || (it.local && it.local.cloudFor)) throw e; } }
+    gone.add(it.id); // from here a copy that is still on its way removes itself
+    try { for (const c of inCloud) await cloudDel(c.fid); if (it.local) await del(it.id); }
+    catch (e) { gone.delete(it.id); if (it.local) await unmark(it.id).catch(() => undefined); backAgain(); throw e; } // it was not deleted after all: it gets its cloud copy (again)
+    if (cloudRec && cloudRec.id === it.id) cloudRec = null;
+    const a = api(); if (a && a.S.hist && ids.get(a.S.hist) === it.id) { lastPrint = printOf(a.S); ids.delete(a.S.hist); } // still on screen: when it is changed again it is a new project
   }
   async function openList() {
     document.getElementById("m3Projects") && document.getElementById("m3Projects").remove();
@@ -177,10 +238,10 @@
         const row = document.createElement("div"); row.className = "m3-proj"; row.style.cssText = "display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #333";
         const name = document.createElement("div"); name.style.cssText = "flex:1;min-width:0"; const nm = document.createElement("div"); nm.textContent = it.name; nm.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap"; const sub = document.createElement("div"); sub.style.cssText = "color:#999;font-size:12px"; sub.textContent = ago(it.savedAt) + " · " + [it.local ? "this browser" : "", it.cloud ? "your cloud" : ""].filter(Boolean).join(" + "); name.append(nm, sub);
         row.append(name, btn("Open", async () => { try { if (await openItem(it)) o.remove(); } catch (e) { note.textContent = "Could not open it: " + e.message; } }, true),
-          btn("Delete", async () => { if (!window.confirm("Delete “" + it.name + "” from " + [it.local ? "this browser" : "", it.cloud ? "your cloud" : ""].filter(Boolean).join(" and ") + "? This cannot be undone.")) return; try { if (it.local) await del(it.id); if (it.cloud) await cloudDel(it.cloud.fid); const a = api(); if (a && a.S.hist && ids.get(a.S.hist) === it.id) { lastPrint = printOf(a.S); cloudRec = null; } changed("delete"); await paint(); } catch (e) { note.textContent = "Could not delete: " + e.message; } }));
+          btn("Delete", async () => { if (!window.confirm("Delete “" + it.name + "” from " + [it.local ? "this browser" : "", it.cloud ? "your cloud" : ""].filter(Boolean).join(" and ") + "? This cannot be undone.")) return; try { await erase(it); changed("delete"); await paint(); } catch (e) { note.textContent = "Could not delete: " + e.message; } }));
         box.appendChild(row);
       }
-      const foot = document.createElement("div"); foot.style.cssText = "color:#999;font-size:12px;margin-top:10px"; foot.textContent = (cloudMsg ? cloudMsg + " " : "") + "This browser keeps the last " + KEEP + "; your cloud (your own Cloudflare R2, folder “" + FOLDER + "”) keeps the last " + CLOUD_KEEP + ". Export is still the safest backup."; box.appendChild(foot);
+      const foot = document.createElement("div"); foot.style.cssText = "color:#999;font-size:12px;margin-top:10px"; foot.textContent = (cloudMsg ? cloudMsg + " " : /^error/.test(cloudStatus) ? "The last copy to your cloud did not work (" + cloudStatus.slice(7) + "); it is tried again on your next visit or change. " : "") + (rows.length ? rows.length + (rows.length === 1 ? " project. " : " projects. ") : "") + "All of them are kept until you delete them, in this browser and, when you are signed in, in your own cloud (Cloudflare R2, folder “" + FOLDER + "”). Export is still the safest backup."; box.appendChild(foot);
     }
     await paint();
   }
@@ -195,6 +256,6 @@
     window.addEventListener("pagehide", () => { const a = api(); if (a && printOf(a.S) !== lastPrint) saveNow(); }); // best effort
   }
 
-  window.SyokMesh3DSave = { status: () => status, cloudStatus: () => cloudStatus, cloudOn, cloudList, cloudSaveNow, openList, openItem, merge, dirty, flush, currentId, saveNow, list: () => getAll().then((x) => x.sort((p, q) => q.savedAt - p.savedAt)), restore, remove: del, offer, _printOf: printOf };
+  window.SyokMesh3DSave = { status: () => status, cloudStatus: () => cloudStatus, cloudOn, cloudList, cloudSaveNow, openList, openItem, erase, merge, dirty, flush, currentId, saveNow, list: () => getAll().then((x) => x.sort((p, q) => q.savedAt - p.savedAt)), restore, remove: del, read, cloudCatchUp, offer, _printOf: printOf, _again: backAgain };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();
