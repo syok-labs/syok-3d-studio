@@ -191,7 +191,7 @@
       if (t.parts.length !== 1) throw new Error("remesh_apply needs exactly one target part.");
       const p = t.parts[0], r = applyData(p, op), q = Object.assign({}, p, { pos: r.pos, idx: r.idx });
       for (const k of R.uncarried(p)) delete q[k];
-      delete q.uvInfo; delete q.paint; if (r.uv) q.uv = r.uv; else { delete q.uv; delete q.map; }
+      delete q.uvInfo; delete q.paint; if (r.uv) q.uv = r.uv; else C.dropPictures(q);
       m.parts[m.parts.indexOf(p)] = q; return m;
     }, true);
   }

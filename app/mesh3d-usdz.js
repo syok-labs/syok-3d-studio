@@ -17,10 +17,13 @@
  * (counter-clockwise from outside, which is also USD's default "rightHanded" orientation).
  * Per part: UsdGeomMesh (points, faceVertexCounts = all 3, faceVertexIndices, normals with "vertex" interpolation computed here as
  * area-weighted point normals, optional "st" texture coordinates, v flipped because USD's picture origin is bottom-left) and a UsdPreviewSurface material
- * (diffuseColor, opacity, metallic, roughness; a picture texture multiplies the part colour). Float precision: points are written with 9 decimals (nanometres).
+ * (diffuseColor, opacity, metallic, roughness; a picture texture multiplies the part colour; bump, roughness + metal, glow and shade layers are
+ * connected to normal, roughness / metallic, emissiveColor and occlusion, the data ones with sourceColorSpace "raw"). Float precision: points are written with 9 decimals (nanometres).
  */
 (function (root) {
   "use strict";
+  const Maps = root.SyokMesh3DMaps || (typeof require !== "undefined" ? (function () { try { return require("./mesh3d-maps.js"); } catch (e) { return null; } })() : null);
+  const LAYER_NAMES = { normal: "bump", mr: "roughness + metal", emissive: "glow", ao: "shade" };
   const LIMITS = { MAX_TRIS: 1000000, MAX_PARTS: 4096, MAX_TEX_FILE: 48e6, MAX_TEX_TOTAL: 160e6 };
   const isNum = (v) => typeof v === "number" && Number.isFinite(v);
   const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -90,13 +93,18 @@
       k++; const id = "Part_" + k + "_" + ident(p.name), D = partData(p); used.push(p);
       const col = p.color && p.color.length >= 3 ? [clamp01(p.color[0]), clamp01(p.color[1]), clamp01(p.color[2])] : (notes.push("“" + p.name + "” has no colour; grey was used."), [0.75, 0.75, 0.78]);
       const op = isNum(p.opacity) ? clamp01(p.opacity) : 1, me = isNum(p.metal) ? clamp01(p.metal) : 0.1, ro = isNum(p.rough) ? clamp01(p.rough) : 0.6;
-      let tex = null;
+      let tex = null; const lay = {};
+      const pack = (url) => { let t = texByUrl.get(url); if (!t) { const pic = readDataPicture(url); if (pic && texTotal + pic.bytes.length <= LIMITS.MAX_TEX_TOTAL) { t = { path: "textures/tex_" + (textures.length + 1) + "." + pic.ext, bytes: pic.bytes }; textures.push(t); texByUrl.set(url, t); texTotal += pic.bytes.length; } } return t || null; };
+      if (p.maps) {
+        const uvOk = p.uv && p.uv.length === D.nv * 2 && Array.prototype.every.call(p.uv, Number.isFinite);
+        for (const k of Object.keys(LAYER_NAMES)) if (p.maps[k]) { const t = uvOk ? pack(p.maps[k]) : null; if (t) lay[k] = t; else notes.push("The " + LAYER_NAMES[k] + " layer of “" + p.name + "” could not be stored (" + (uvOk ? "it is not a PNG / JPEG data picture that fits" : "the part has no usable texture coordinates") + "), so it was left out."); }
+      }
+      const layered = Object.keys(lay).length > 0;
       if (p.map) {
         const uvOk = p.uv && p.uv.length === D.nv * 2 && Array.prototype.every.call(p.uv, Number.isFinite);
         if (!uvOk) notes.push("“" + p.name + "” has a picture but no usable texture coordinates, so its flat colour was used.");
         else {
-          let t = texByUrl.get(p.map);
-          if (!t) { const pic = readDataPicture(p.map); if (pic && texTotal + pic.bytes.length <= LIMITS.MAX_TEX_TOTAL) { t = { path: "textures/tex_" + (textures.length + 1) + "." + pic.ext, bytes: pic.bytes }; textures.push(t); texByUrl.set(p.map, t); texTotal += pic.bytes.length; } }
+          const t = pack(p.map);
           if (t) tex = t; else notes.push("The picture of “" + p.name + "” is not a PNG / JPEG data picture that fits, so its flat colour was used.");
         }
       }
@@ -108,7 +116,7 @@
       }
       for (let a = 0; a < 3; a++) { if (mn[a] < lo[a]) lo[a] = mn[a]; if (mx[a] > hi[a]) hi[a] = mx[a]; }
       const nrm = new Array(D.nv); for (let v = 0; v < D.nv; v++) nrm[v] = "(" + n6(D.nrm[v * 3]) + ", " + n6(D.nrm[v * 3 + 1]) + ", " + n6(D.nrm[v * 3 + 2]) + ")";
-      let st = null; if (tex) { st = new Array(D.nv); for (let v = 0; v < D.nv; v++) st[v] = "(" + n6(p.uv[v * 2]) + ", " + n6(1 - p.uv[v * 2 + 1]) + ")"; } // studio pictures have their origin at the top; USD's at the bottom
+      let st = null; if (tex || layered) { st = new Array(D.nv); for (let v = 0; v < D.nv; v++) st[v] = "(" + n6(p.uv[v * 2]) + ", " + n6(1 - p.uv[v * 2 + 1]) + ")"; } // studio pictures have their origin at the top; USD's at the bottom
       const counts = new Array(D.nt).fill(3);
       let m = "    def Mesh " + q(id) + " (\n        prepend apiSchemas = [\"MaterialBindingAPI\"]\n        displayName = " + q(p.name) + "\n    )\n    {\n";
       m += "        float3[] extent = [(" + mn.map(num).join(", ") + "), (" + mx.map(num).join(", ") + ")]\n";
@@ -120,12 +128,23 @@
       const mp = "/Root/Materials/Mat_" + k;
       let s = "        def Material \"Mat_" + k + "\"\n        {\n            token outputs:surface.connect = <" + mp + "/Surface.outputs:surface>\n            def Shader \"Surface\"\n            {\n                uniform token info:id = \"UsdPreviewSurface\"\n";
       s += "                color3f inputs:diffuseColor" + (tex ? ".connect = <" + mp + "/Picture.outputs:rgb>" : " = (" + col.map(n6).join(", ") + ")") + "\n";
-      s += "                float inputs:opacity = " + n6(op) + "\n                float inputs:metallic = " + n6(me) + "\n                float inputs:roughness = " + n6(ro) + "\n                int inputs:useSpecularWorkflow = 0\n                token outputs:surface\n            }\n";
+      const num1 = (name, v, from) => "                float inputs:" + name + (from ? ".connect = <" + mp + "/" + from + ">" : " = " + n6(v)) + "\n";
+      s += num1("opacity", op) + num1("metallic", me, lay.mr && "Finish.outputs:b") + num1("roughness", ro, lay.mr && "Finish.outputs:g");
+      if (lay.normal) s += "                normal3f inputs:normal.connect = <" + mp + "/Bump.outputs:rgb>\n";
+      if (lay.ao) s += num1("occlusion", 1, "Shade.outputs:r");
+      const glow = Maps ? Maps.glowOf(p) : null; if (lay.emissive) s += "                color3f inputs:emissiveColor.connect = <" + mp + "/Glow.outputs:rgb>\n"; else if (glow && !(p.maps && p.maps.emissive)) s += "                color3f inputs:emissiveColor = (" + glow.map(n6).join(", ") + ")\n";
+      s += "                int inputs:useSpecularWorkflow = 0\n                token outputs:surface\n            }\n";
+      if (tex || layered) s += "            def Shader \"StReader\"\n            {\n                uniform token info:id = \"UsdPrimvarReader_float2\"\n                token inputs:varname = \"st\"\n                float2 outputs:result\n            }\n";
       if (tex) {
-        s += "            def Shader \"StReader\"\n            {\n                uniform token info:id = \"UsdPrimvarReader_float2\"\n                token inputs:varname = \"st\"\n                float2 outputs:result\n            }\n";
         s += "            def Shader \"Picture\"\n            {\n                uniform token info:id = \"UsdUVTexture\"\n                asset inputs:file = @" + tex.path + "@\n                float2 inputs:st.connect = <" + mp + "/StReader.outputs:result>\n                token inputs:sourceColorSpace = \"sRGB\"\n                token inputs:wrapS = \"repeat\"\n                token inputs:wrapT = \"repeat\"\n";
         s += "                float4 inputs:scale = (" + col.map(n6).join(", ") + ", 1)\n                float4 inputs:bias = (0, 0, 0, 0)\n                float3 outputs:rgb\n            }\n";
       }
+      // data pictures are read as plain numbers (sourceColorSpace "raw"); the number used is picture × scale + bias
+      const node = (name, t, space, scale, bias, outs) => "            def Shader \"" + name + "\"\n            {\n                uniform token info:id = \"UsdUVTexture\"\n                asset inputs:file = @" + t.path + "@\n                float2 inputs:st.connect = <" + mp + "/StReader.outputs:result>\n                token inputs:sourceColorSpace = \"" + space + "\"\n                token inputs:wrapS = \"repeat\"\n                token inputs:wrapT = \"repeat\"\n                float4 inputs:scale = (" + scale.map(n6).join(", ") + ")\n                float4 inputs:bias = (" + bias.map(n6).join(", ") + ")\n" + outs.map((o) => "                " + (o === "rgb" ? "float3" : "float") + " outputs:" + o + "\n").join("") + "            }\n";
+      if (lay.mr) s += node("Finish", lay.mr, "raw", [1, ro, me, 1], [0, 0, 0, 0], ["g", "b"]);
+      if (lay.normal) { const k = isNum(p.normalScale) ? p.normalScale : 1; s += node("Bump", lay.normal, "raw", [2 * k, 2 * k, 2, 1], [-k, -k, -1, 0], ["rgb"]); }
+      if (lay.ao) { const k = isNum(p.aoStrength) ? clamp01(p.aoStrength) : 1; s += node("Shade", lay.ao, "raw", [k, k, k, 1], [1 - k, 1 - k, 1 - k, 0], ["r"]); }
+      if (lay.emissive) { const g = glow || [0, 0, 0]; s += node("Glow", lay.emissive, "sRGB", [g[0], g[1], g[2], 1], [0, 0, 0, 0], ["rgb"]); }
       s += "        }\n"; mats.push(s);
       tris += D.nt; points += D.nv;
     }
@@ -233,7 +252,7 @@
       box.appendChild(el("div", "color:#a79fc7;margin-bottom:8px;", "Writes a .usdz file you can open in Apple's AR Quick Look (iPhone, iPad, Mac). Sizes are written in metres (the studio keeps millimetres, so 1000 mm becomes 1 m). Nothing in the scene changes; the file is only downloaded when you press the button."));
       const msg = el("div", "margin:6px 0;min-height:18px;white-space:pre-wrap;"); msg.id = "usdzMsg"; const stats = el("div", "margin:6px 0;white-space:pre-wrap;"); stats.id = "usdzStats"; const ver = el("div", "margin:6px 0;white-space:pre-wrap;"); ver.id = "usdzVerify";
       box.append(msg, stats, ver);
-      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Honest note: Apple's Quick Look and Reality Converter were not available to test this. The file was checked only against the published USDZ / USD rules, and the VERIFY list above is run on every file before it can be downloaded. Pictures are copied unchanged (PNG / JPEG). FBX is not offered because it is a closed format."));
+      box.appendChild(el("div", "color:#a79fc7;font-size:12px;margin-top:4px;", "Honest note: Apple's Quick Look and Reality Converter were not available to test this. The file was checked only against the published USDZ / USD rules, and the VERIFY list above is run on every file before it can be downloaded. Pictures are copied unchanged (PNG / JPEG). For Unity, Unreal or Maya use Export → FBX."));
       const btns = el("div", "display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"), dl = btn("Download .usdz", true), close = btn("Close"); dl.id = "usdzDownload"; close.id = "usdzClose"; dl.style.display = "none"; btns.append(close, dl); box.appendChild(btns);
       back.appendChild(box); document.body.appendChild(back);
       let closed = false, file = null;

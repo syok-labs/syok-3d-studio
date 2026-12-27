@@ -22,7 +22,7 @@
   const HF_OFF = "Free Spaces are turned off (Settings → Advanced settings). Turn them on there, or add your own Space, to use this.";
   const SHEET = "sheet-mesh";
   // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
-  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-engine.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
@@ -56,11 +56,14 @@
       else {
         const gltf = await new Promise((res, rej) => new t.GLTFLoader().parse(buf, "", res, rej));
         const list = []; gltf.scene.updateMatrixWorld(true);
-        gltf.scene.traverse((o) => { if (o.isMesh && o.geometry) { const g = o.geometry.clone().applyMatrix4(o.matrixWorld); const mat = Array.isArray(o.material) ? o.material[0] : o.material; list.push({ geom: g, name: trueName(o) || o.name || (mat && mat.name) || "", color: mat && mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null, metal: mat && typeof mat.metalness === "number" ? mat.metalness : 0.1, rough: mat && typeof mat.roughness === "number" ? mat.roughness : 0.6, opacity: mat && mat.transparent ? mat.opacity : 1, map: window.SyokMesh3DPro && window.SyokMesh3DPro.grabMap ? window.SyokMesh3DPro.grabMap(mat) : null }); } });
-        model = fromGeometries(list);
+        gltf.scene.traverse((o) => { if (o.isMesh && o.geometry) { const g = o.geometry.clone().applyMatrix4(o.matrixWorld); const mat = Array.isArray(o.material) ? o.material[0] : o.material; list.push({ geom: g, name: trueName(o) || o.name || (mat && mat.name) || "", color: mat && mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null, metal: mat && typeof mat.metalness === "number" ? mat.metalness : 0.1, rough: mat && typeof mat.roughness === "number" ? mat.roughness : 0.6, opacity: mat && mat.transparent ? mat.opacity : 1, mat }); } });
+        const Maps = window.SyokMesh3DMaps, reader = Maps && Maps.fromGltf ? Maps.fromGltf(gltf) : null; // the pictures: colour, bump, roughness + metal, glow, shade (mesh3d-maps.js)
+        if (reader) { for (const it of list) it.pics = await reader.read(it.mat, it.geom, it.name); reader.done(); }
+        model = fromGeometries(list); if (reader && reader.notes.length) model.notes = reader.notes;
         // AI models can arrive with millions of triangles: a File marked with .syokSimplify is lightened on load (the picture-less ones only)
         if (file.syokSimplify) for (const p of model.parts) if (p.idx && !p.uv && p.idx.length / 3 > file.syokSimplify) { const g = C.simplify({ pos: p.pos, idx: p.idx }, file.syokSimplify); p.pos = g.pos; p.idx = g.idx; }
         for (const p of model.parts) for (let i = 0; i < p.pos.length; i++) p.pos[i] *= 1000; // glTF is in metres → mm
+        if (window.SyokMesh3DMotion) window.SyokMesh3DMotion.readBack(buf, model); // our own files: skeleton, pose and movements come back
       }
     }
     if (!model.parts.length || !model.parts.some((p) => p.pos.length)) throw new Error("No 3D shape was found in that file.");
@@ -82,7 +85,7 @@
       let color = it.color;
       if (!color) { const ca = g.getAttribute("color"); if (ca && ca.count) { let r = 0, gg = 0, b = 0; const n = Math.min(ca.count, 2000); for (let i = 0; i < n; i++) { r += ca.getX(i); gg += ca.getY(i); b += ca.getZ(i); } color = [r / n, gg / n, b / n]; } }
       const p = C.newPart(it.name, pos, idx, color || undefined); if (it.metal !== undefined) { p.metal = it.metal; p.rough = it.rough; p.opacity = it.opacity; }
-      { const uvA = g.getAttribute("uv"); if (uvA && uvA.count === pos.length / 3 && it.map) { p.uv = new Float32Array(uvA.count * 2); for (let i = 0; i < uvA.count; i++) { p.uv[i * 2] = uvA.getX(i); p.uv[i * 2 + 1] = uvA.getY(i); } p.map = it.map; } }
+      if (it.pics) Object.assign(p, it.pics);
       parts.push(p);
     }
     return { parts };
@@ -111,7 +114,7 @@
     renderer.domElement.addEventListener("pointerup", (e) => { if (!V.down || Math.hypot(e.clientX - V.down[0], e.clientY - V.down[1]) > 6) return; pickAt(e); });
     // Nothing is drawn while 3D Studio is closed or hidden (it used to redraw about 50 times a second for ever, draining the battery).
     const shown = () => { const h = V.host; return !!(h && h.isConnected && h.clientWidth > 0 && getComputedStyle(h).visibility !== "hidden"); };
-    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); renderer.render(scene, camera); };
+    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); renderer.render(scene, camera); if (V.spent && V.spent.length) { V.spent.forEach((m) => m.dispose()); V.spent = null; } };
     if (!V.raf) loop();
   }
   function sizeViewer() { if (!V.renderer || !V.host) return; const w = V.host.clientWidth || 300, h = V.host.clientHeight || 300; V.renderer.setSize(w, h, false); V.camera.aspect = w / h; V.camera.updateProjectionMatrix(); }
@@ -119,7 +122,10 @@
     if (!V.group) return;
     if (showingBefore()) model = S.ai.before; // Before is shown: the scene is drawn from the earlier model, whoever asks for a redraw
     const t = T;
-    for (const m of V.meshes) { V.group.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    // The old materials go only after the new ones have been drawn once: three.js throws a graphics program away with its last material, and
+    // building it again for every edit cost a stutter each time (many seconds on a slow graphics card).
+    const old = []; for (const m of V.meshes) { V.group.remove(m); m.geometry.dispose(); old.push(m.material); if (m.userData.real && m.userData.real !== m.material) old.push(m.userData.real); }
+    if (V.spent && V.spent.length) old.forEach((m) => m.dispose()); else V.spent = old; // (not drawn since the last edit: these never had a program)
     V.meshes = [];
     if (V.grid) { V.scene.remove(V.grid); V.grid = null; }
     const box = C.modelBox(model);
@@ -127,7 +133,7 @@
       const g = new t.BufferGeometry();
       g.setAttribute("position", new t.BufferAttribute(p.pos, 3));
       if (p.idx) g.setIndex(new t.BufferAttribute(p.idx, 1));
-      g.computeVertexNormals();
+      const Maps = window.SyokMesh3DMaps; if (p.maps && p.maps.normal && Maps) g.setAttribute("normal", new t.BufferAttribute(Maps.seamNormals(p.pos, p.idx), 3)); else g.computeVertexNormals();
       const sel = !showingBefore() && S.selected === p.name;
       const mat = new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity, side: t.DoubleSide, emissive: new t.Color(sel ? 0x2a4bff : 0x000000), emissiveIntensity: sel ? 0.35 : 0 });
       if (p.uv && p.uv.length === p.pos.length / 3 * 2) g.setAttribute("uv", new t.BufferAttribute(p.uv, 2));
@@ -159,7 +165,7 @@
     rebuildScene(S.hist.model, false); renderSide(); paintHud();
   }
   // the line on the 3D view ("size · selected: X"): one place builds it, and everything that changes the selection without a full render() repaints it
-  function hudText() { if (showingBefore()) return "Showing before the AI change · " + C.sizeLine(S.ai.before); return C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it"); }
+  function hudText() { if (showingBefore()) return "Showing before the AI change · " + C.sizeLine(S.ai.before); return C.sizeLine(S.hist.model) + (S.selected ? ` · selected: ${S.selected}` : " · tap a part to select it") + (window.SyokMesh3DPro && window.SyokMesh3DPro.viewNote ? window.SyokMesh3DPro.viewNote() : ""); }
   function paintHud() { const hud = S.hist && $("m3View") && $("m3View").querySelector(".m3-hud"); if (hud) hud.textContent = hudText(); }
 
   // ---------------------------------------------------------------- the sheet UI
@@ -388,7 +394,7 @@ ${aiCheckHtml(ai)}</div>`;
     if (!opts.sheet) { S.alt = null; S.sheetId = null; }
     S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; paintAlt();
     V.framed = false;
-    setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}`, "ok");
+    setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}${model.notes ? " Note: " + model.notes.slice(0, 3).join(" ") + (model.notes.length > 3 ? ` (and ${model.notes.length - 3} more)` : "") : ""}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
     S.replay = null;
     if (opts.ops && opts.ops.length) {
@@ -455,7 +461,8 @@ ${aiCheckHtml(ai)}</div>`;
   }
 
   // ---------------------------------------------------------------- download
-  async function toGlb(model) {
+  async function toGlb(model, forSave) {
+    if (window.SyokMesh3DPro && window.SyokMesh3DPro.glb) return window.SyokMesh3DPro.glb(api(), model, forSave); // the Pro packer keeps the pictures (the autosave uses this too)
     const t = await three(); const scene = new t.Scene();
     for (const p of model.parts) {
       const g = new t.BufferGeometry(); const pos = new Float32Array(p.pos.length); for (let i = 0; i < pos.length; i++) pos[i] = p.pos[i] / 1000; // mm → metres (glTF)
@@ -463,7 +470,7 @@ ${aiCheckHtml(ai)}</div>`;
       const mesh = new t.Mesh(g, new t.MeshStandardMaterial({ color: new t.Color(p.color[0], p.color[1], p.color[2]), metalness: p.metal, roughness: p.rough, transparent: p.opacity < 1, opacity: p.opacity })); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // the exact name travels in the file (GLB "extras"): three.js changes spaces in `name` to underscores on loading
     }
     const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
-    return out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer;
+    const glb = out instanceof ArrayBuffer ? out : new TextEncoder().encode(JSON.stringify(out)).buffer; return window.SyokMesh3DMotion ? window.SyokMesh3DMotion.keepRig(glb, model) : glb; // a character keeps its skeleton, pose and movements (mesh3d-motion.js)
   }
   async function download(kind) {
     if (refuseInBefore()) return;

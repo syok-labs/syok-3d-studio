@@ -54,12 +54,15 @@
   }
 
   /** A cheap fingerprint of the model: changes whenever a part, a size, a colour or the edit list changes. */
+  function mixText(mix, s) { mix(s.length); const step = Math.max(1, Math.floor(s.length / 64)); for (let i = 0; i < s.length; i += step) mix(s.charCodeAt(i)); for (let i = Math.max(0, s.length - 64); i < s.length; i++) mix(s.charCodeAt(i)); } // (a picture: spread samples and its end, where a PNG keeps its checksum)
   function printOf(S) {
     const m = S && S.hist && S.hist.model; if (!m || !m.parts || !m.parts.length) return "";
     let h = 0; const mix = (v) => { h = (h * 31 + ((v * 1000) | 0)) | 0; };
     for (const p of m.parts) {
       mix(p.pos.length); const step = Math.max(1, Math.floor(p.pos.length / 1500)); for (let i = 0; i < p.pos.length; i += step) mix(p.pos[i]);
-      if (p.color) { mix(p.color[0]); mix(p.color[1]); mix(p.color[2]); } mix(p.opacity || 1);
+      if (p.color) { mix(p.color[0]); mix(p.color[1]); mix(p.color[2]); } mix(p.opacity || 1); mix(p.metal || 0); mix(p.rough || 0);
+      if (p.map) mixText(mix, p.map); if (p.maps) for (const k of ["normal", "mr", "emissive", "ao"]) { mix(p.maps[k] ? 1 : 2); if (p.maps[k]) mixText(mix, p.maps[k]); }
+      for (const v of [p.normalScale, p.aoStrength, ...(p.emissive || [])]) mix(v === undefined ? -1 : v);
     }
     return m.parts.length + ":" + (S.hist.ops ? S.hist.ops.length : 0) + ":" + h + ":" + (S.name || "");
   }
@@ -130,7 +133,7 @@
     busy = true;
     try {
       const S = a.S, hist = S.hist, print = printOf(S); if (!print) return false;
-      const glb = await a.toGlb(hist.model); if (S.hist !== hist) return false; // another file was opened while exporting
+      const glb = await a.toGlb(hist.model, true); if (S.hist !== hist) return false; // another file was opened while exporting
       const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb };
       await putRoom(rec); lastPrint = print; status = "saved"; cloudRec = rec;
       changed("local");

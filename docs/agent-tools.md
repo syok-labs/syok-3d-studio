@@ -79,6 +79,8 @@ The table below is generated from the live tool list and compared with it by `te
 | `op_sculpt` | change | Brush strokes on the target part. mode push (raise, +strength mm), pull (dent), smooth (strength 0..1), flatten (0..1), inflate. dabs = list of [x, y, z, radius | mode, target |
 | `op_animate` | change | Animate the target part: prop move\|rotate\|scale along axis x\|y\|z (scale: axis omitted = all axes) from `from` to `to` (move: mm, rotate: degrees, scale: fac | prop*, axis, to*, from, start, duration, loop, pingpong, ease, trigger, target |
 | `op_clear_animation` | change | Remove all animation from the target part. Use `target` to pick the part (default: every part). Changes the model as one undo step. | target |
+| `op_layer_remove` | change | Take one picture layer off the target part. layer = color (the colour picture), normal (bump), mr (roughness + metal), emissive (glow), ao (shade in corners). T | layer*, target |
+| `op_layer_strength` | change | How strong a picture layer of the target part shows: layer normal (bump), strength 0 to 4 (1 = as made), or layer ao (shade in corners), 0 to 1. Use `target` to | layer*, strength*, target |
 | `op_make_printable` | change | Get the whole model ready for a 3D printer in one go: clean (remove empty triangles, join duplicate points), scale down to fit the print bed (bed_x, bed_y, bed_ | bed_x, bed_y, bed_z, min_wall, margin, scale_up, clean, scale, place, thicken |
 | `op_mesh_move` | change | Move chosen points of one part by d = [dx, dy, dz] mm. verts = vertex numbers. Used by Edit mode (Tools menu): the numbers are the point / triangle numbers of t | target |
 | `op_mesh_extrude` | change | Pull chosen triangles (faces) out along their average direction by dist mm (negative = push in). New side walls keep the solid closed. Used by Edit mode (Tools  | dist*, target |
@@ -92,7 +94,9 @@ The table below is generated from the live tool list and compared with it by `te
 | `op_reduce_mesh` | change | Reduce the number of triangles of the target part to about `triangles` (a heavy AI mesh becomes light), keeping its shape. clean (default true): weld points and | triangles*, keepBorder, sharpAngle, clean, target |
 | `op_uv_unwrap` | change | Automatic UV unwrap of the target part: cuts it into flat charts packed into one square picture (seams copy vertices). margin = space between charts as a fracti | margin, size, test, target |
 | `op_uv_paint` | change | Paint on the unwrapped target part. dabs = list of [u, v, radiusUV, r, g, b, a, softness?, erase?] (all 0..1, at most 2000). fill = colour (whole picture, remov | fill, checker, clear, target |
+| `op_motion_add` | change | Give a rigged character (rig_auto first) a ready-made movement; it plays in GLB and FBX files and web pages. name = one of: stand, talk, fold-arms, phone, yes,  | name*, spot, speed, loop, target |
+| `op_motion_remove` | change | Take a movement off the character again (name as in motion_add; without a name: all of them). Use target all. Use `target` to pick the part (default: every part | name, target |
 
-48 tools: 4 read, 43 change, 1 export.
+52 tools: 4 read, 47 change, 1 export.
 
 <!-- tools:end -->

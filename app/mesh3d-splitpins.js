@@ -259,7 +259,7 @@
     for (let i = 0; i < idx.length; i++) if (!(idx[i] < nv)) throw new Error("splitpins_apply: a triangle uses a point that does not exist (" + label + ").");
     return { pos, idx };
   }
-  const keep = (dst, src) => { dst.color = [...src.color]; dst.metal = src.metal; dst.rough = src.rough; dst.opacity = src.opacity; if (src.anim) dst.anim = src.anim; return dst; };
+  const keep = (dst, src) => { dst.color = [...src.color]; [dst.metal, dst.rough] = C.finishOf(src); dst.opacity = src.opacity; if (src.anim) dst.anim = src.anim; return dst; };
   if (C && C.registerOp) {
     C.registerOp(OP, { doc: "INTERNAL (written by the Split for printing tool, not for AI use): replaces the target part by two precomputed halves (half A with pegs, half B with sockets).", args: { aPos: "string!", aIdx: "string!", bPos: "string!", bIdx: "string!", nameA: "string!", nameB: "string!", vertsIn: "number!", trisIn: "number!" } }, (m, op, t) => {
       if (t.parts.length !== 1) throw new Error("splitpins_apply needs exactly one target part.");

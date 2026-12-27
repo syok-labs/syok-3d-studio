@@ -1,0 +1,87 @@
+name: deploy Syok 3D engine to my Modal
+# Run this in YOUR OWN copy (fork) of this repo: it puts the engine (engine/app.py) in YOUR Modal account, so Modal bills you.
+# Needs two repository secrets: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET. It never starts by itself and it never starts a GPU
+# unless you tick "paid test". See engine/README.md, and engine/THIRD-PARTY.md for the licences of the models.
+on:
+  workflow_dispatch:
+    inputs:
+      fetch_photo:
+        description: "Download the model files for one photo (about 14 GB, CPU only; files already there are kept)"
+        type: boolean
+        default: false
+      fetch_sheet:
+        description: "Also download the model files for character sheets (about 12 GB more)"
+        type: boolean
+        default: false
+      paid_test:
+        description: "PAID: make one model from a drawn test picture (it stops at the limit below)"
+        type: boolean
+        default: false
+      max_gpu_seconds:
+        description: "Hard limit of GPU seconds for one run. At most about US$0.71 at 600 on an L40S, US$0.47 at 300, US$0.94 at 900 (starting the machine included)"
+        type: choice
+        options: ["300", "600", "900"]
+        default: "600"
+permissions:
+  contents: read
+concurrency: deploy-engine
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      SYOK_3D_MAX_SECONDS: ${{ inputs.max_gpu_seconds }}
+    defaults:
+      run:
+        shell: bash          # with pipefail: a failing modal command fails the step even through tee
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Check the two secrets exist
+        run: |
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "::error::Add MODAL_TOKEN_ID and MODAL_TOKEN_SECRET under Settings > Secrets and variables > Actions."; exit 1
+          fi
+          # Shape check only (never prints the values): the ID starts with ak-, the secret with as-, no spaces or line breaks.
+          case "$MODAL_TOKEN_ID" in ak-*) ;; *) echo "::error::MODAL_TOKEN_ID does not start with ak- . Paste the Token ID again."; exit 1;; esac
+          case "$MODAL_TOKEN_SECRET" in as-*) ;; *) echo "::error::MODAL_TOKEN_SECRET does not start with as- . Paste the Token Secret again."; exit 1;; esac
+          if printf '%s%s' "$MODAL_TOKEN_ID" "$MODAL_TOKEN_SECRET" | grep -q '[[:space:]]'; then
+            echo "::error::A token contains a space or line break. Paste it again without extra characters."; exit 1
+          fi
+      - run: pip install modal==1.7.1 numpy==2.5.5 scipy==1.18.1 pillow==13.0.0
+      - name: Deploy (the image build stops if a node pack does not load or the licence guard finds something)
+        run: modal deploy app.py 2>&1 | tee deploy.log
+      - name: Download the model files for one photo (size and sha256 checked)
+        if: ${{ inputs.fetch_photo }}
+        run: modal run app.py::fetch --sets photo 2>&1 | tee fetch-photo.log
+      - name: Download the model files for character sheets (size and sha256 checked)
+        if: ${{ inputs.fetch_sheet }}
+        run: modal run app.py::fetch --sets sheet 2>&1 | tee fetch-sheet.log
+      - name: The engine answers (free, CPU only), and the web address refuses a call without the proxy token
+        run: |
+          modal run app.py::health 2>&1 | tee health.log
+          URL=$(grep -o 'https://[A-Za-z0-9.-]*syok-3d-engine-web[A-Za-z0-9.-]*\.modal\.run' deploy.log | head -1)
+          test -n "$URL" || { echo "::error::No web address found in the deploy log."; exit 1; }
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' "$URL/health")
+          echo "GET /health without a proxy token: HTTP $CODE (401 = up and locked)" | tee -a health.log
+          test "$CODE" = "401"
+      - name: Paid test (one model)
+        if: ${{ inputs.paid_test }}
+        run: |
+          pip install torch==2.16.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          python bench/make_set.py --out testset --only 1
+          PIC=$(ls testset/pictures/*.png | head -1)
+          modal run app.py::make --photo "$PIC" --out testset/model.glb --seed 7 2>&1 | tee paid-test.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: engine-deploy
+          path: |
+            engine/*.log
+            engine/testset
+          if-no-files-found: ignore

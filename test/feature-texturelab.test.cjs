@@ -78,11 +78,11 @@ function readPng(buf) {
 
 (async () => {
   // ------------------------------------------------------------------ wiring and static facts
-  await t("wiring: mesh3d.js loads mesh3d-texturelab.js (after mesh3d-printcost.js, before mesh3d-pro.js); header says written for this studio, MIT, clean-room; NO scene op is registered and the file never calls ctx.run (download-only)", () => {
+  await t("wiring: mesh3d.js loads mesh3d-texturelab.js (after mesh3d-printcost.js, before mesh3d-pro.js); header says written for this studio, MIT, clean-room; it registers no op of its own and changes the scene only through SyokMesh3DMaps.useOnPart (one undoable layer_set step)", () => {
     const m = fs.readFileSync(path.join(APP, "mesh3d.js"), "utf8"), a = m.indexOf('"mesh3d-printcost.js"'), b = m.indexOf('"mesh3d-texturelab.js"'), c = m.indexOf('"mesh3d-pro.js"'); assert.ok(a > 0 && b > a && c > b, [a, b, c].join(","));
     assert.ok(m.indexOf('"mesh3d-lithophane.js"') < b, "the size-peeking helper of the lithophane tool is loaded first");
     const src = fs.readFileSync(path.join(APP, "mesh3d-texturelab.js"), "utf8"); assert.ok(/Written for this studio, MIT licence/.test(src) && /Clean-room/.test(src));
-    assert.ok(!/registerOp|ctx\.run|\.run\(/.test(src.replace(/\/\*[\s\S]*?\*\//g, "")), "no scene change code"); assert.ok(!Object.keys(C.OPS).some((k) => /textur/i.test(k)), "no texture op registered");
+    { const code = src.replace(/\/\*[\s\S]*?\*\//g, ""); assert.ok(!/registerOp|\.run\(/.test(code) && (code.match(/useOnPart\(/g) || []).length === 1, "one way into the scene"); } assert.ok(!Object.keys(C.OPS).some((k) => /textur/i.test(k)), "no texture op registered");
   });
   await t("static: no network calls, no keys, no addresses, emails or private folder paths; every UI font size in the file is at most 15px, only one above 13.5px (the heading)", () => {
     const src = fs.readFileSync(path.join(APP, "mesh3d-texturelab.js"), "utf8");
@@ -250,11 +250,11 @@ function readPng(buf) {
     page.on("request", (r) => { if (requests.recording) requests.push(r.url()); });
 
     const SZ = 48, SH = 36, src = smoothNoise(SZ, SH, 31), pngBuf = png(SZ, SH, src), srcRgba = Uint8ClampedArray.from(src);
-    await t("browser: Tools menu lists “🧱 Texture lab (maps from a picture)…”; clicking it opens the dialog with a file input, the settings, the honest limits, the download-only statement; there is NO “Use on selected part” button", async () => {
+    await t("browser: Tools menu lists “🧱 Texture lab (maps from a picture)…”; clicking it opens the dialog with a file input, the settings, the honest limits; “Use on this part” is offered for the normal, roughness and shading maps, not for the height map", async () => {
       const items = await page.evaluate(() => { document.querySelector('.m3p-mb[data-menu="Tools"]').click(); const l = [...document.querySelectorAll('.m3p-it[data-act^="ext:"]')].map((b) => b.textContent); document.querySelector('.m3p-mb[data-menu="Tools"]').click(); return l; }); assert.ok(items.some((x) => /🧱 Texture lab \(maps from a picture\)…/.test(x)), items.join("|"));
       requests.recording = true; requests.length = 0; await openFromMenu(); const text = await dlg();
-      for (const re of [/Height contrast/, /Height blur/, /Invert height/, /Normal strength/, /Normal green channel/, /Roughness minimum/, /Roughness maximum/, /Roughness window radius/, /shading \(AO-like\) map/, /Shading radius/, /wrap the edges/, /Seamless blend width/, /download-only/, /not bump, normal or roughness maps, so nothing is added to your scene/, /nothing is uploaded/, /2048 pixels on the long side/, /over 30 megapixels are refused \(checked before the picture is opened\)/, /files over 100 MB/]) assert.ok(re.test(text), String(re) + " in: " + text);
-      assert.ok(!/Use on selected part/i.test(text) && !(await page.$('#texDlg [id*="Apply"], #texDlg [id*="UseOn"]')), "no scene button"); assert.ok(await page.evaluate(() => { const f = document.getElementById("texFile"); return f && f.type === "file" && /image/.test(f.accept); }), "file input");
+      for (const re of [/Height contrast/, /Height blur/, /Invert height/, /Normal strength/, /Normal green channel/, /Roughness minimum/, /Roughness maximum/, /Roughness window radius/, /shading \(AO-like\) map/, /Shading radius/, /wrap the edges/, /Seamless blend width/, /height map is download-only/, /one step you can undo; the part needs a UV map/, /nothing is uploaded/, /2048 pixels on the long side/, /over 30 megapixels are refused \(checked before the picture is opened\)/, /files over 100 MB/]) assert.ok(re.test(text), String(re) + " in: " + text);
+      assert.deepStrictEqual(await page.evaluate(() => [...document.querySelectorAll('#texDlg [id^="texUse-"]')].map((b) => b.id)), ["texUse-normal", "texUse-rough", "texUse-ao"]); assert.ok(await page.evaluate(() => { const f = document.getElementById("texFile"); return f && f.type === "file" && /image/.test(f.accept); }), "file input");
       await page.evaluate(() => window.SyokMesh3DExt.acts["texture-lab"](window.SyokMesh3D.api(), { needModel: () => window.SyokMesh3D.api() })); assert.strictEqual(await page.evaluate(() => document.querySelectorAll("#texDlg").length), 1, "a second open does not stack dialogs");
     });
     await t("browser: every text in the dialog is at most 13.5px (heading 15px)" + (SHELL_DIR ? ", also with the app's own shell.css (sx-on)" : " (shell.css not found here: checked without it)"), async () => {
