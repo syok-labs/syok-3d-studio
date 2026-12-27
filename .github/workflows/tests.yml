@@ -17,8 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # assimpjs (assimp, BSD) is only an independent FBX reader for test/feature-fbx.test.cjs; ufbx, the other one, is compiled there with the runner's gcc.
       # jsdom and Playwright in ONE command: a second `npm install --no-save` removes what the first one put in.
-      - run: npm install --no-save --no-audit --no-fund jsdom playwright three@0.186.1
+      - run: npm install --no-save --no-audit --no-fund jsdom playwright three@0.186.1 assimpjs@0.0.10
       - run: npx playwright install --with-deps chromium
       # The standalone page (syok-3d-studio/: index.html, studio.css, studio.js, bridge.js) and its two tests are all in THIS
       # repository, so they need nothing from the live site: they run first, before anything is fetched.
