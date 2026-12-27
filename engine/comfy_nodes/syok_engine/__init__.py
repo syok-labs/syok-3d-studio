@@ -44,7 +44,8 @@ class KeepTries:
 
 
 class ScoreTries:
-    """Scores every try, saves its preview (try_<n>.png), its state (try_<n>.safetensors) and scores.json in output/<folder>."""
+    """Scores every try, saves its preview (try_<n>.png), its state (try_<n>.safetensors), its rough mesh for the inspector
+    (mesh_<n>.npz) and scores.json in output/<folder>."""
     CATEGORY, FUNCTION, OUTPUT_NODE = "Syok 3D engine", "run", True
     RETURN_TYPES, RETURN_NAMES = ("STRING",), ("scores",)
 
@@ -82,6 +83,7 @@ class ScoreTries:
             shot, m = raster.render(v, f, *(r["camera"] or (30, 15, 35)), size=512)
             rgba = torch.cat([shot, m[..., None].float()], -1)
             Image.fromarray((rgba.cpu().numpy() * 255 + 0.5).astype(np.uint8), "RGBA").save(os.path.join(out, f"try_{n}.png"))
+            np.savez(os.path.join(out, f"mesh_{n}.npz"), v=v.cpu().numpy(), f=f.cpu().numpy().astype(np.int32))
             save_state(one_latent(shape_latent, j), os.path.join(out, f"try_{n}.safetensors"))
         order = scoring.rank(rows)
         info["tries"] = [rows[i] for i in order]

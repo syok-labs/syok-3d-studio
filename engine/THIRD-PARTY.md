@@ -2,7 +2,7 @@
 
 Name shown to people: **Syok 3D engine (based on Microsoft TRELLIS.2)**. Built with DINOv3. Not made or endorsed by Microsoft, Meta, Tencent, Voyager or Comfy Org.
 
-Nothing below is stored in this repository. The person's own Modal account downloads each part from its publisher, at the fixed revision in `syok3d/models.py` and `app.py`. The licence texts were read at the source on 27 December 2026.
+Nothing below is stored in this repository. The person's own Modal account downloads each part from its publisher, at the fixed revision in `syok3d/models.py` and `app.py`. The licence texts were read at the source on 27 December 2026, those of the set `understand` on 28 December 2026 (as stated on each model page).
 
 ## Model files
 
@@ -14,6 +14,12 @@ Nothing below is stored in this repository. The person's own Modal account downl
 | `birefnet` (0.4 GB) | Comfy-Org/BiRefNet, from ZhengPeng7/BiRefNet | MIT | Keep the notice. |
 | `pixal3d_multiview_bf16` (11.0 GB, character sheets only) | Comfy-Org/Pixal3D, from TencentARC/Pixal3D | MIT (its NOTICE lists TRELLIS.2, Direct3D-S2 and MoGe code as MIT, dinov2 as Apache-2.0) | Keep the notice. **Open question, see below.** |
 | `dino_v3_L_naf_fp32` (1.2 GB, character sheets only) | Comfy-Org/Pixal3D: DINOv3 plus valeoai/NAF | DINOv3 License + Apache-2.0 | Both sets of terms. |
+| `qwen_image_edit_2511_int8_convrot` (20.5 GB, set `understand`) | Comfy-Org/Qwen-Image-Edit, repackaged from Qwen/Qwen-Image-Edit-2511 | Apache-2.0 | Keep the licence and notices. |
+| `qwen_2.5_vl_7b_fp8_scaled` (9.4 GB, set `understand`) | Comfy-Org/Qwen-Image, repackaged from Qwen/Qwen2.5-VL-7B-Instruct | Apache-2.0 | Same. The identical file also sits in a HunyuanVideo repository under Tencent's licence: we do not take it from there. |
+| `qwen3vl_8b_int8_convrot` (9.4 GB, set `understand`) | Comfy-Org/Qwen3-VL, repackaged from Qwen/Qwen3-VL-8B-Instruct | Apache-2.0 | Same. |
+| `qwen_image_vae` (0.25 GB, set `understand`) | Comfy-Org/Qwen-Image | Apache-2.0 | Same. |
+| `qwen-image-edit-2511-multiple-angles-lora` (0.3 GB, set `understand`) | fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA | Apache-2.0 | Same. |
+| `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16` (0.85 GB, set `understand`) | lightx2v/Qwen-Image-Edit-2511-Lightning | Apache-2.0 | Same. |
 
 **DINOv3 License (Meta, 19 August 2025).** Commercial use is allowed. You must pass the licence on with the weights, follow trade-control laws, not reverse engineer the materials, and not use them for military or warfare purposes, nuclear applications, espionage, or guns and illegal weapons. By using the file you accept that agreement. Text: <https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md>.
 

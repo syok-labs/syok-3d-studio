@@ -2,7 +2,7 @@
 Modal's proxy token: a call without the token never reaches this code.
 
     GET    /health                     state of the model files, limits, choices
-    POST   /setup?set=photo|sheet      download the missing model files (CPU only)
+    POST   /setup?set=photo|sheet|understand  download the missing model files (CPU only)
     POST   /jobs                       multipart: photo, or front + left/back/right; tries, detail, triangles, texture, seed,
                                        height_mm, watertight, adapter, adapter_strength -> {"job"}; starts the PAID run
     GET    /jobs/{id}                  state, step, progress, tries with scores, seconds, estimated US$
@@ -95,9 +95,9 @@ def build(root, models_dir, spawn, fetch, state, usd, most, limit=600, gpu="", b
     def make(photo: UploadFile = File(None), front: UploadFile = File(None), left: UploadFile = File(None),
              back: UploadFile = File(None), right: UploadFile = File(None), tries: str = Form(None), detail: str = Form(None),
              triangles: str = Form(None), texture: str = Form(None), seed: str = Form(None), height_mm: str = Form(None),
-             watertight: str = Form(None), adapter: str = Form(None), adapter_strength: str = Form(None)):
+             watertight: str = Form(None), adapter: str = Form(None), adapter_strength: str = Form(None), check: str = Form(None)):
         # everything is checked before anything is stored, and stored before anything is paid for
-        options = jobs.settings(tries, detail, triangles, texture, seed, height_mm, watertight, adapter, adapter_strength)
+        options = jobs.settings(tries, detail, triangles, texture, seed, height_mm, watertight, adapter, adapter_strength, check)
         sent = {k: u for k, u in zip(FIELDS, (photo, front, left, back, right)) if u is not None and (u.filename or u.size)}
         if not sent:
             raise jobs.JobError("Send a picture as photo, or a character sheet as front, left, back and right.")

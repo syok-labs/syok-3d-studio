@@ -91,3 +91,14 @@ def test_pictures_are_read_by_content_upright_and_without_metadata():
 def test_bad_pictures_are_refused(data):
     with pytest.raises(prep.PictureError):
         prep.read_picture(data)
+
+
+def test_the_cut_out_on_grey_keeps_its_colours_and_has_air_around_it():
+    pic, m = scene()
+    done, _ = prep.prepare("photo", {"front": pic}, {"front": m})
+    g = np.asarray(prep.on_grey(done["front"])).astype(int)
+    assert g.shape == (prep.OUT, prep.OUT, 3) and (g[:90] == 211).all() and (g[:, -90:] == 211).all()
+    a = np.asarray(done["front"]).astype(int)
+    c, k = prep.OUT // 2, 100                                                   # the same patch of the subject, at 80 % of its size
+    assert (a[c - k:c + k, c - k:c + k, 3] == 255).all()
+    assert np.abs(g[c - 80:c + 80, c - 80:c + 80].mean((0, 1)) - a[c - k:c + k, c - k:c + k, :3].mean((0, 1))).max() < 2

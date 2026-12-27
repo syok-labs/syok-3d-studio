@@ -167,3 +167,7 @@ def render(v, f, az, el, fov, size=512, uv=None, picture=None, colours=None, bac
         base = (colours[tri][..., :3] * ww).sum(1)
     img[mask] = (base * shade[:, None]).clamp(0, 1)
     return img, mask
+
+
+# What the inspector looks at: all the way round from slightly above, and twice from below. name -> (azimuth, elevation)
+SIDES = {**{f"{a:03d}": (a, 12) for a in range(0, 360, 45)}, "030_below": (30, -35), "210_below": (210, -35)}
