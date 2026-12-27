@@ -488,12 +488,13 @@
       document.addEventListener("keydown", onKey, true); close.addEventListener("click", shut); back.addEventListener("mousedown", (e) => { if (e.target === back) shut(); });
       const say = (t, bad) => { msg.style.color = bad ? "#fca5a5" : "#E5E1F5"; msg.textContent = t; };
       const why = problem(parts); if (why) { opts.style.display = "none"; say(why, true); return; }
-      try { const M = window.SyokMesh3DMotion; scene = M && M.sceneOf ? M.sceneOf(model) : null; } catch (e) { sceneNote = "⚠ The skeleton could not be read, so it was left out: " + e.message; }
-      if (!scene || !(scene.clips || []).length) oMove.parentNode.style.display = "none"; if (!parts.some((p) => p && (p.map || p.maps))) oPics.parentNode.style.display = "none";
+      const has = (input, on) => { input.parentNode.style.display = on ? "" : "none"; }; has(oMove, false); has(oPics, parts.some((p) => p && (p.map || p.maps)));
+      let asked = false; // the skeleton and the movements come a moment later (mesh3d-motion.js loads its data when it is needed)
+      async function skeleton() { if (asked) return; asked = true; try { const M = window.SyokMesh3DMotion; scene = (M && M.sceneOf && (await M.sceneOf(model))) || null; } catch (e) { sceneNote = "⚠ The skeleton could not be read, so it was left out: " + e.message; } has(oMove, !!(scene && (scene.clips || []).length)); }
       async function go() {
         const me = ++run, stop = () => me !== run; file = null; dl.style.display = "none"; stats.textContent = ver.textContent = ""; say("Working…");
         try {
-          await new Promise((r) => setTimeout(r, 20)); if (stop()) return;
+          await new Promise((r) => setTimeout(r, 20)); await skeleton(); if (stop()) return;
           if (oPics.checked && !pictures) { const p = await preparePictures(parts, canvasIo); if (stop()) return; pictures = p; }
           const input = { name, parts, scene, pictures, options: { movements: oMove.checked, pictures: oPics.checked } };
           const out = await buildFbxAsync(input, { stop, onProgress: (f) => { if (!stop()) say("Writing… " + Math.round(f * 100) + "%"); } }); if (!out || stop()) return;
