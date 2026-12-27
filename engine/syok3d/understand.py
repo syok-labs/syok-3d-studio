@@ -5,7 +5,9 @@ first real model, a boar with a second tail:
   * "How many tails?"                      misses the second tail and miscounts legs;
   * "Draw a box around every wheel"        right for all seven chairs, cars and mugs when the best single view counts;
   * two tails close together get ONE box:  so a part that must be there once is taken off the model and asked for again.
-A second find only counts when it is somewhere else: where a snout was cut off, the stump looks like a snout again."""
+A second find only counts when, from two sides, it was already inside the first big box but is not where the part was taken off.
+Without that rule the stump of a snout is a snout again. Big parts are not taken off: they are not lumped together, and a chair
+without its seat is in pieces, one of which the model calls a seat."""
 import json
 import re
 
@@ -19,6 +21,7 @@ from .runner import Hooks
 VISION = "qwen3vl_8b_int8_convrot.safetensors"
 MOST_PARTS, MOST_COUNT = 5, 8                 # parts that are checked; more than 8 of something (rivets, spokes) is not counted
 SIZE = 512
+SMALL = 0.3                                   # of the picture's side: only parts smaller than this are taken off
 
 FACTS = '''Look at this photo of one object that will be rebuilt in 3D. Answer with JSON only:
 {"name": short name, "parts": [{"name": singular part name, "count": how many the WHOLE object has, including ones hidden from this side}], "unusual": [things in the photo that differ from a normal one of its kind], "glows": [parts that give off light]}
@@ -68,6 +71,10 @@ def read_boxes(text):
 
 def _area(b):
     return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+
+def _longest(b):
+    return max(b[2] - b[0], b[3] - b[1])
 
 
 def _shared(a, b):
@@ -163,22 +170,23 @@ def inspect(shape, facts, ask, thorough=True):
         elif counts[p] < n:
             doubts.append(f"only {counts[p]} of {count(n, p)} could be seen" if counts[p] else f"no {p} could be seen")
 
-    # One is right: take it off, and look for another one somewhere else.
+    # One is right: take it off, and look for another one that shared its box.
     if thorough:
         off = {}
         for p, n in parts:
             seen = {s: b[0] for s, b in found[p].items() if len(b) == 1}
             if n == 1 and p not in twice and len(seen) >= 2:
                 gone = shape.inside(seen)
-                if 0 < int(gone.sum()) < 0.35 * len(gone):
+                if gone.any() and np.median([_longest(shape.around(gone, s)) for s in raster.SIDES]) < SMALL:
                     off[p] = gone
         answers = iter(ask([(shape.picture(s, off[p]), say[p]) for p in off for s in raster.SIDES]) if off else [])
         for p, gone in off.items():
             new = {}
             for s in raster.SIDES:
                 old = shape.around(gone, s)
+                first = found[p][s][0] if len(found[p][s]) == 1 else [0, 0, 0, 0]
                 for b in read_boxes(next(answers)):
-                    if _shared(b, old) < 0.4 * _area(b):
+                    if _shared(b, old) < 0.4 * _area(b) and _shared(b, first) > 0.7 * _area(b):
                         new[s] = b
                         break
             if len(new) >= 2 and int(shape.inside(new, gone).sum()) >= 12:
