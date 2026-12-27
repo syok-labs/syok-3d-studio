@@ -1,4 +1,4 @@
-name: which small vision AI can count parts (many small jobs)
+name: find a part, take it off, ask again
 # Free check on public runners, only on its own branch. No secrets, no GPU.
 on: {push: {branches: [vision-ai-comparison]}}
 permissions: {contents: read}
@@ -19,8 +19,7 @@ jobs:
       matrix:
         ai:
           - {id: qwen3vl-8b, repo: Qwen/Qwen3-VL-8B-Instruct-GGUF, m: "*Q4_K_M.gguf", p: "mmproj*F16.gguf"}
-          - {id: qwen35-9b, repo: unsloth/Qwen3.5-9B-GGUF, m: "Qwen3.5-9B-Q4_K_M.gguf", p: "mmproj-F16.gguf"}
-        what: [model grey, one grey, model tex, one tex, chair5 grey, chair4 grey, chair3 grey, car5 grey, car4 grey, mug2 grey, mug1 grey]
+        what: ["model 'boar figure' tail", "one 'boar figure' tail", "mug1 mug handle", "mug2 mug handle", "one 'boar figure' snout", "model 'boar figure' head", "chair4 chair backrest", "car4 'toy car' roof"]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults: {run: {working-directory: engine/bench/vision}}
@@ -28,10 +27,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: server, path: engine/bench/vision}
-      - run: pip install -q huggingface_hub pillow
+      - run: pip install -q huggingface_hub pillow numpy && pip install -q torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -c "from huggingface_hub import snapshot_download as d; d('${{ matrix.ai.repo }}',allow_patterns=['${{ matrix.ai.m }}','${{ matrix.ai.p }}'],local_dir='m')"
       - run: |
           chmod +x llama-server; M=$(ls m/*.gguf | grep -v mmproj | head -1); P=$(ls m/mmproj* | head -1)
           nohup ./llama-server -m "$M" --mmproj "$P" --port 8093 -c 4096 -t 4 --jinja -np 1 > srv.log 2>&1 &
           for i in $(seq 60); do curl -s localhost:8093/health | grep -q ok && break; sleep 3; done
-          python -u boxes.py ${{ matrix.what }} || { tail -30 srv.log; exit 1; }
+          python -u erase.py ${{ matrix.what }} || { tail -30 srv.log; exit 1; }
