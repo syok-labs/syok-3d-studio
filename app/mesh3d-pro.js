@@ -549,7 +549,8 @@
   // ------------------------------------------------------------------ export, render, AR
   const saveBlob = (blob, name) => { const u = URL.createObjectURL(blob), el = document.createElement("a"); el.href = u; el.download = name; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); };
   const safeName = (a) => (a.S.name || "model").replace(/[^\w.-]+/g, "_");
-  async function glbBuffer(a, model) {
+  /** forSave: a project being saved. The file then names its movements instead of holding them, so a save never waits for (or fails on) the movement files. */
+  async function glbBuffer(a, model, forSave) {
     const t = await a.three(), scene = new t.Scene(), pics = new Map(); let pi = -1;
     for (const p of model.parts) { pi++;
       const g = new t.BufferGeometry(), pos = new Float32Array(p.pos.length); for (let i = 0; i < pos.length; i++) pos[i] = p.pos[i] / 1000;
@@ -559,7 +560,7 @@
       const mesh = new t.Mesh(g, mat); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // exact name in the file's "extras" (three.js changes spaces in `name` to underscores on loading)
     }
     const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
-    const glb = out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer; return window.SyokMesh3DMotion ? window.SyokMesh3DMotion.toGlb(glb, model) : glb; // skeleton and movements (mesh3d-motion.js) go in last
+    const glb = out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer; const Mv = window.SyokMesh3DMotion; return Mv ? (forSave ? Mv.keepRig(glb, model) : Mv.toGlb(glb, model)) : glb; // skeleton and movements (mesh3d-motion.js) go in last
   }
   const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   async function exportAs(kind) {

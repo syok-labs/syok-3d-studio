@@ -93,6 +93,17 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "together-")), FBX = path.join
       const r = await page.evaluate(async () => { const a = window.SyokMesh3D.api(), V = a.V, wait = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); await wait(); await wait(); const had = new Set(V.renderer.info.programs), n = V.meshes.length, first = V.meshes[0].material; for (let i = 0; i < 3; i++) { a.rebuildScene(a.S.hist.model); await wait(); } return { fresh: V.renderer.info.programs.filter((p) => !had.has(p)).length, had: had.size, changed: V.meshes[0].material !== first, left: (V.spent || []).length, n }; });
       assert.ok(r.had > 0 && r.changed); assert.strictEqual(r.fresh, 0, "programs built again: " + r.fresh); assert.strictEqual(r.left, 0, "old materials are let go after the next drawing");
     });
+    await t("saving never needs the movement files: with them out of reach an edit is still saved, and everything is back after a reload", async () => {
+      await page.route("**/app/motions/**", (r) => r.fulfill({ status: 503, body: "" })); await page.reload(); await page.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave, null, { timeout: 90000 });
+      const open = () => page.evaluate(async () => { const l = await window.SyokMesh3DSave.list(); await window.SyokMesh3DSave.restore(l[0]); }); await open(); const was = await state(); assert.ok(was.moves.length >= 2);
+      await page.evaluate((torso) => window.SyokMesh3D._state().hist.apply([{ op: "layer_remove", target: { part: torso }, layer: "ao" }]), torso); assert.strictEqual(await page.evaluate(() => window.SyokMesh3DSave.saveNow()), true);
+      await page.reload(); await page.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DSave, null, { timeout: 90000 }); await open(); const now = await state(); assert.deepStrictEqual([now.moves, now.rig, now.layers.ao, now.layers.normal], [was.moves, true, undefined, LAYERS.normal]);
+      await page.unroute("**/app/motions/**");
+    });
+    await t("GLB of a POSED character: no error from the Khronos validator, skeleton and movements inside", async () => {
+      const b = Buffer.from(await page.evaluate(async () => { const a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "rig_pose", target: { part: "all" }, angles: { shoulder_L: [0, 0, 40], knee_R: [30, 0, 0] } }]); const u = new Uint8Array(await window.SyokMesh3DPro.glb(a, a.S.hist.model)); let s = ""; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); }), "base64");
+      const v = await require("gltf-validator").validateBytes(new Uint8Array(b), { maxIssues: 20 }); assert.strictEqual(v.issues.numErrors, 0, JSON.stringify(v.issues.messages.slice(0, 3))); assert.ok(v.info.animationCount >= 2 && v.info.hasSkins);
+    });
     await t("no page error over the whole session", () => assert.deepStrictEqual(errors, []));
   } finally { await br.close(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
   done();

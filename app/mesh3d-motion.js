@@ -298,7 +298,7 @@
     let done = 0; const isPosed = Object.keys(rig.angles || {}).length > 0;
     for (const nd of js.nodes.slice(0, base)) {
       const p = nd.mesh !== undefined && nd.extras && parts.find((q) => q.name === nd.extras.syokName), pr = p && js.meshes[nd.mesh].primitives; if (!p || pr.length !== 1 || nd.children) continue; const at = pr[0].attributes, sk = sc.skins[p.name]; if (js.accessors[at.POSITION].count !== sk.restPos.length / 3) continue;
-      if (isPosed) { const rest = new Float32Array(sk.restPos.length); for (let i = 0; i < rest.length; i++) rest[i] = sk.restPos[i] / 1000; at.POSITION = put(at.POSITION, rest, true); if (at.NORMAL !== undefined) at.NORMAL = put(at.NORMAL, normals(rest, p.idx), false); }
+      if (isPosed) { const rest = new Float32Array(sk.restPos.length); for (let i = 0; i < rest.length; i++) rest[i] = sk.restPos[i] / 1000; at.POSITION = put(at.POSITION, rest, true); if (at.NORMAL !== undefined) at.NORMAL = put(at.NORMAL, normals(rest, p.idx), true); }
       const w16 = weights16(sk.weights); at.JOINTS_0 = acc(sk.joints.map((j, i) => (w16[i] ? j : 0)), "VEC4", 5121, { target: 34962 }); at.WEIGHTS_0 = acc(w16, "VEC4", 5123, { target: 34962, normalized: true }); nd.skin = skin; delete nd.matrix; done++;
     }
     if (!done) return buf;

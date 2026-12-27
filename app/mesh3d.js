@@ -461,8 +461,8 @@ ${aiCheckHtml(ai)}</div>`;
   }
 
   // ---------------------------------------------------------------- download
-  async function toGlb(model) {
-    if (window.SyokMesh3DPro && window.SyokMesh3DPro.glb) return window.SyokMesh3DPro.glb(api(), model); // the Pro packer keeps the pictures (the autosave uses this too)
+  async function toGlb(model, forSave) {
+    if (window.SyokMesh3DPro && window.SyokMesh3DPro.glb) return window.SyokMesh3DPro.glb(api(), model, forSave); // the Pro packer keeps the pictures (the autosave uses this too)
     const t = await three(); const scene = new t.Scene();
     for (const p of model.parts) {
       const g = new t.BufferGeometry(); const pos = new Float32Array(p.pos.length); for (let i = 0; i < pos.length; i++) pos[i] = p.pos[i] / 1000; // mm → metres (glTF)

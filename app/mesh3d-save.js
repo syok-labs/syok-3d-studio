@@ -133,7 +133,7 @@
     busy = true;
     try {
       const S = a.S, hist = S.hist, print = printOf(S); if (!print) return false;
-      const glb = await a.toGlb(hist.model); if (S.hist !== hist) return false; // another file was opened while exporting
+      const glb = await a.toGlb(hist.model, true); if (S.hist !== hist) return false; // another file was opened while exporting
       const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb };
       await putRoom(rec); lastPrint = print; status = "saved"; cloudRec = rec;
       changed("local");
