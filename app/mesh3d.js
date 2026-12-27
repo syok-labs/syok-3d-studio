@@ -22,7 +22,7 @@
   const HF_OFF = "Free Spaces are turned off (Settings → Advanced settings). Turn them on there, or add your own Space, to use this.";
   const SHEET = "sheet-mesh";
   // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
-  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-engine.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
@@ -114,7 +114,7 @@
     renderer.domElement.addEventListener("pointerup", (e) => { if (!V.down || Math.hypot(e.clientX - V.down[0], e.clientY - V.down[1]) > 6) return; pickAt(e); });
     // Nothing is drawn while 3D Studio is closed or hidden (it used to redraw about 50 times a second for ever, draining the battery).
     const shown = () => { const h = V.host; return !!(h && h.isConnected && h.clientWidth > 0 && getComputedStyle(h).visibility !== "hidden"); };
-    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); renderer.render(scene, camera); };
+    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); renderer.render(scene, camera); if (V.spent && V.spent.length) { V.spent.forEach((m) => m.dispose()); V.spent = null; } };
     if (!V.raf) loop();
   }
   function sizeViewer() { if (!V.renderer || !V.host) return; const w = V.host.clientWidth || 300, h = V.host.clientHeight || 300; V.renderer.setSize(w, h, false); V.camera.aspect = w / h; V.camera.updateProjectionMatrix(); }
@@ -122,7 +122,10 @@
     if (!V.group) return;
     if (showingBefore()) model = S.ai.before; // Before is shown: the scene is drawn from the earlier model, whoever asks for a redraw
     const t = T;
-    for (const m of V.meshes) { V.group.remove(m); m.geometry.dispose(); m.material.dispose(); if (m.userData.real && m.userData.real !== m.material) m.userData.real.dispose(); }
+    // The old materials go only after the new ones have been drawn once: three.js throws a graphics program away with its last material, and
+    // building it again for every edit cost a stutter each time (many seconds on a slow graphics card).
+    const old = []; for (const m of V.meshes) { V.group.remove(m); m.geometry.dispose(); old.push(m.material); if (m.userData.real && m.userData.real !== m.material) old.push(m.userData.real); }
+    if (V.spent && V.spent.length) old.forEach((m) => m.dispose()); else V.spent = old; // (not drawn since the last edit: these never had a program)
     V.meshes = [];
     if (V.grid) { V.scene.remove(V.grid); V.grid = null; }
     const box = C.modelBox(model);

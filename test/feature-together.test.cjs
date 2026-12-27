@@ -82,6 +82,17 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "together-")), FBX = path.join
     await t("a layer changed after rigging leaves the skeleton and the movements alone; Undo takes only that step back", async () => {
       await page.evaluate((torso) => window.SyokMesh3D._state().hist.apply([{ op: "layer_remove", target: { part: torso }, layer: "ao" }]), torso); const s = await state(); assert.ok(!s.layers.ao && s.layers.normal && s.rig && s.moves.length === 2); await page.evaluate(() => window.SyokMesh3D._state().hist.undo()); assert.deepStrictEqual(await state(), before);
     });
+    await t("Movements panel: while a movement plays the standing copy stays hidden, also right after the movement is added, and it is back when the panel closes", async () => {
+      await page.evaluate(() => window.SyokMesh3DExt.acts["movements"](window.SyokMesh3D.api(), { needModel: () => window.SyokMesh3D.api(), run: (ops) => { const a = window.SyokMesh3D.api(); a.S.hist.apply(ops); a.rebuildScene(a.S.hist.model); window.__at = a.V.meshes.filter((m) => m.visible).length; a.render(); return true; } }));
+      const look = () => page.evaluate(() => { const a = window.SyokMesh3D.api(), g = a.V.scene.children.filter((x) => x.name === "syok-movement-preview"); return { copies: g.length, bent: g.length ? g[0].children.filter((x) => x.isSkinnedMesh).length : 0, standing: a.V.meshes.filter((m) => m.visible).length }; }), n = parts.length;
+      await page.click('[data-move="jog"]'); await page.waitForFunction(() => /Showing/.test(document.querySelector(".m3mv .st").textContent), null, { timeout: 30000 }); assert.deepStrictEqual(await look(), { copies: 1, bent: n, standing: 0 });
+      await page.click(".m3mv .ctl .go"); assert.strictEqual(await page.evaluate(() => window.__at), 0, "standing copies on screen at the moment of adding"); await page.waitForTimeout(3000); if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); assert.deepStrictEqual(await look(), { copies: 1, bent: n, standing: 0 }, "after adding");
+      await page.keyboard.press("Escape"); assert.deepStrictEqual(await look(), { copies: 0, bent: 0, standing: n });
+    });
+    await t("an edit redraws the model without building its graphics programs again (that was a stutter on every edit)", async () => {
+      const r = await page.evaluate(async () => { const a = window.SyokMesh3D.api(), V = a.V, wait = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); await wait(); await wait(); const had = new Set(V.renderer.info.programs), n = V.meshes.length, first = V.meshes[0].material; for (let i = 0; i < 3; i++) { a.rebuildScene(a.S.hist.model); await wait(); } return { fresh: V.renderer.info.programs.filter((p) => !had.has(p)).length, had: had.size, changed: V.meshes[0].material !== first, left: (V.spent || []).length, n }; });
+      assert.ok(r.had > 0 && r.changed); assert.strictEqual(r.fresh, 0, "programs built again: " + r.fresh); assert.strictEqual(r.left, 0, "old materials are let go after the next drawing");
+    });
     await t("no page error over the whole session", () => assert.deepStrictEqual(errors, []));
   } finally { await br.close(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
   done();

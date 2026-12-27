@@ -526,7 +526,7 @@
     try { const t = a.T(); await Maps.loadRoom(); const tex = Maps.roomTexture(t, V.renderer); if (tex) { V.scene.environment = tex; V.scene.environmentIntensity = 0.3; V.env = true; Maps.reflectAll(V); } } catch { /* shiny metals just look darker */ }
     V.envBusy = false;
   }
-  Pro.afterScene = function (a) { if (Maps) Maps.sweep(a.V.meshes); ensureEnv(a); ensureHandlers(a); if (a.V.grid) a.V.grid.visible = st.grid; if (a.V.controls) a.V.controls.autoRotate = st.spin; drawOverlay(); measureReadout(); };
+  Pro.afterScene = function (a) { if (Maps) Maps.sweep(a.V.meshes); ensureEnv(a); ensureHandlers(a); if (a.V.grid) a.V.grid.visible = st.grid; if (a.V.controls) a.V.controls.autoRotate = st.spin; drawOverlay(); measureReadout(); if (window.SyokMesh3DMotion && window.SyokMesh3DMotion.afterScene) window.SyokMesh3DMotion.afterScene(); };
   Pro.pick = function (e, a) {
     if (st.pickFor === "hole") { const hit = rayHit(a, e, false); if (hit) { for (const [k, id] of [["x", "m3pHx"], ["y", "m3pHy"], ["z", "m3pHz"]]) { const i = $(id); if (i) i.value = +hit.point[k].toFixed(2); } a.setNote("Spot picked — press “Cut it”.", "ok"); st.pickFor = null; $("m3pHpick")?.classList.remove("on"); syncChrome(); } return true; }
     if (st.tool === "measure") { const hit = rayHit(a, e, false); if (hit) { if (st.mpts.length >= 2) st.mpts = []; st.mpts.push([hit.point.x, hit.point.y, hit.point.z]); drawOverlay(); measureReadout(); } return true; }
@@ -616,6 +616,7 @@
 
   // ------------------------------------------------------------------ Generate tab: Tripo (your own Tripo key, called through your own Worker)
   Pro.afterPhotos = function (side, a) {
+    if (window.SyokMesh3DEngine) window.SyokMesh3DEngine.panel(side, a); // our own engine, on the person's own Modal account (mesh3d-engine.js)
     const key = (() => { try { return localStorage.getItem(TRIPO_KEY) || ""; } catch { return ""; } })();
     const box = document.createElement("div"); box.className = "box"; box.id = "m3pTripoBox";
     box.innerHTML = `<h3>✨ Tripo AI (best quality, textured)</h3><p class="note" style="margin:0 0 6px">Makes a textured model from a short description, or from your first photo when the box is empty. Uses the free credits of <b>your own</b> Tripo account (about 300 a month on the free plan). Get a key at <a href="https://platform.tripo3d.ai/" target="_blank" rel="noopener">platform.tripo3d.ai</a> → API Keys (starts with “tsk_”). It stays in this browser only.</p>
