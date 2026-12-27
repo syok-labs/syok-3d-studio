@@ -1,7 +1,16 @@
-"""Mesh health: loose pieces, holes, flat (relief-like) backs, watertight or not. numpy + scipy only."""
+"""Mesh health: loose pieces, holes, flat (relief-like) backs, watertight or not. numpy + scipy only.
+
+The tries are judged on the network's raw mesh, before the exporter makes one clean solid of it. TRELLIS.2 builds that mesh cell by
+cell: 4 to 5 % open edges, 1.2 to 1.5 million doubled edges and specks of dust are NORMAL there and gone in the finished file (first
+real run, tests/test_health.py). So edges are only counted and reported. The score looks at what survives the clean-up: loose chunks
+of a real size, openings wide enough to look inside, and flat backs."""
 import numpy as np
+from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
+
+
+DUST = 0.0002                                 # share of the surface
 
 
 def weld(v, f, tol=1e-6):
@@ -43,25 +52,74 @@ def health(v, f, view=None):
     _, lab = connected_components(links, directed=False)
     by = np.bincount(lab[g[:, 0]], weights=area)
     by = by[by > 0]
-    # Real objects may be built from a few separate big parts. Crumbs are what is wrong: many pieces under 1.5 % each.
-    crumbs = by[by < 0.015 * total]
-    loose = max(float(crumbs.sum() / total) / 0.06, len(crumbs) / 24) if len(by) else 1.0
+    # Real objects may be built from a few separate big parts. Chunks are what is wrong: pieces under 1.5 % of the surface each.
+    # Under 0.02 % it is dust, which the exporter drops.
+    chunks = by[(by < 0.015 * total) & (by >= DUST * total)]
+    loose = max(float(chunks.sum() / total) / 0.06, len(chunks) / 24)
     single, many, edges, turned = edge_counts(g, n)
-    out = {"triangles": int(len(f)), "pieces": int((by > total * 1e-5).sum()), "loose": round(min(loose, 1.0), 4),
-           "holes": single / max(edges, 1), "open_edges": single, "bad_edges": many + turned,
+    out = {"triangles": int(len(f)), "pieces": int((by > total * 1e-5).sum()), "chunks": len(chunks), "loose": round(min(loose, 1.0), 4),
+           "holes": round((openings(t, area, 64) + openings(t, area, 32)) / 2, 4) if single else 0.0, "open_edges": single, "bad_edges": many + turned,
            "watertight": bool(len(g)) and single == 0 and many == 0 and turned == 0, "flat_back": 0.0}
     if view is not None:
         out["flat_back"] = flat_back(t, cross, area, np.asarray(view, np.float64))
-    # Limits: 6 % of the surface in crumbs (or 24 crumbs), 3 % open edges or a full flat relief each cost their whole share.
-    bad = 0.40 * min(loose, 1) + 0.25 * min(out["holes"] / 0.03, 1) + 0.35 * out["flat_back"]
-    out["score"] = float(max(0.0, 1 - bad))
+    # Full marks lost: 6 % of the surface in chunks (or 24 of them), half of the surface open to the inside, a full flat relief.
+    out["score"] = float((1 - 0.6 * min(loose, 1)) * (1 - 0.6 * min(out["holes"] / 0.5, 1)) * (1 - 0.6 * out["flat_back"]))
     return out
 
 
+def openings(t, area, n, points=400_000):
+    """Share of the surface (0..1) that is a thin skin around a space one can look into through an opening: a shell with a hole.
+
+    On a grid of n cells the outside is flooded; cracks narrower than a cell let nothing through (n = 64: 1.6 % of the size,
+    n = 32: 3 %; health() takes both, so an opening between the two counts half). A solid keeps
+    its inside dry. In a shell with a hole the inside gets wet, but it is still hidden: from there the surface is in the way in at
+    least 80 % of the 26 directions. Skin next to such a space, with nothing dry behind it, counts. Which way the triangles face does
+    not matter, because the raw meshes are not consistent in that. A cup with walls thinner than 3 cells is taken for a shell, unless
+    its mesh is closed (then this is not called)."""
+    rng = np.random.default_rng(0)
+    cum = np.cumsum(area)
+    i = np.searchsorted(cum, rng.random(points) * cum[-1]).clip(0, len(t) - 1)
+    a, b = np.sqrt(rng.random((points, 1))), rng.random((points, 1))
+    p = np.concatenate([(1 - a) * t[i, 0] + a * (1 - b) * t[i, 1] + a * b * t[i, 2], t.mean(1)])
+    lo = p.min(0)
+    cell = np.floor((p - lo) / max(float(np.ptp(p, axis=0).max()), 1e-12) * (n - 1e-3)).astype(np.int64) + 1
+    wall = np.zeros((n + 2,) * 3, bool)
+    wall[tuple(cell.T)] = True
+    lab, _ = ndimage.label(~wall)                                           # through faces only, so a diagonal step is closed
+    wet = lab == lab[0, 0, 0]
+    dry = ~wall & ~wet
+    seen = np.zeros(wall.shape, np.int8)
+    for d in np.ndindex(3, 3, 3):
+        d = np.array(d) - 1
+        if d.any():
+            seen += _blocked(wall, d)
+    hidden = wet & (seen >= 21)                                             # 21 of 26 directions
+    near = ndimage.generate_binary_structure(3, 3)
+    skin = wall & ndimage.binary_dilation(hidden, near) & ~ndimage.binary_dilation(dry, near, iterations=2)
+    return float(skin.sum() / max(wall.sum(), 1))
+
+
+def _blocked(wall, d):
+    """For every cell: is there a wall somewhere in direction d?"""
+    ax = int(np.nonzero(d)[0][0])
+    w = np.moveaxis(wall, ax, 0)
+    side = np.delete(d, ax)
+    out = np.zeros_like(w)
+    order = range(len(w) - 2, -1, -1) if d[ax] > 0 else range(1, len(w))
+    for k in order:
+        ahead = w[k + d[ax]] | out[k + d[ax]]
+        for x, s in enumerate(side):
+            if s:
+                ahead = np.roll(ahead, -s, x)
+                ahead[(slice(None),) * x + (-1 if s > 0 else 0,)] = False
+        out[k] = ahead
+    return np.moveaxis(out, 0, ax)
+
+
 def flat_back(t, cross, area, view):
-    """0 = has a real back, 1 = a cut-out: the side away from the camera is one flat plane AND the model is thin."""
-    unit = cross / np.maximum(2 * area, 1e-20)[:, None]
-    facing = unit @ view
+    """0 = has a real back, 1 = a cut-out: the side away from the camera is one flat plane AND the model is thin. The side is told by
+    its depth and not by which way its triangles face, because raw meshes mix that up."""
+    facing = np.abs(cross @ view) / np.maximum(2 * area, 1e-20)
     d = t.mean(1) @ view
     order = np.argsort(d)
     c = np.cumsum(area[order]) / area.sum()
@@ -70,9 +128,9 @@ def flat_back(t, cross, area, view):
     side = pts - np.outer(pts @ view, view)
     width = max(float(np.linalg.norm(side.max(0) - side.min(0))), 1e-9)
     thin = np.clip(1 - (hi - lo) / (0.35 * width), 0, 1)
-    away = facing < -0.9
+    away = (facing > 0.9) & (d < (lo + hi) / 2)
     if not away.any() or thin == 0:
         return 0.0
     bins = np.floor((d[away] - d.min()) / (0.02 * width)).astype(np.int64)
-    share = np.bincount(bins, weights=area[away]).max() / max(area[facing < 0].sum(), 1e-20)
+    share = np.bincount(bins, weights=area[away]).max() / max((area * facing).sum() / 2, 1e-20)      # half of all projected area = the silhouette
     return float(np.clip((share - 0.5) / 0.4, 0, 1) * thin)

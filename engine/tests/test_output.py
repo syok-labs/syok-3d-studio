@@ -117,6 +117,82 @@ def test_default_size_and_maps():
     assert max(facts["size_mm"]) == glb.DEFAULT_MM and facts["maps"] == {"colour": [64, 32]}
 
 
+def noisy(size, seed):
+    """A picture with the grain of a real texture (mostly light and dark, little colour noise): PNG packs it badly."""
+    from PIL import Image
+    r = np.random.default_rng(seed)
+    big = np.asarray(Image.fromarray(r.integers(40, 200, (size // 16, size // 16, 3), np.uint8)).resize((size, size), Image.BICUBIC)).astype(float)
+    return Image.fromarray((big + r.normal(0, 6, (size, size, 1)) + r.normal(0, 1, (size, size, 3))).clip(0, 255).astype(np.uint8))
+
+
+def dressed(size=512):
+    """A GLB with colour, metal/roughness/occlusion (one picture for both) and normal map, as ComfyUI writes it."""
+    import io
+    js, blob = glb.read(plain_glb(*CONE))
+    pics = [noisy(size, k) for k in range(3)]
+    for im in pics[1:]:
+        js["bufferViews"].append({"buffer": 0, "byteOffset": 0, "byteLength": 0})
+        js["images"].append({"bufferView": len(js["bufferViews"]) - 1, "mimeType": "image/png"})
+        js["textures"].append({"source": len(js["images"]) - 1})
+    js["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] = {"index": 1}
+    js["materials"][0].update(occlusionTexture={"index": 1}, normalTexture={"index": 2})
+    new = {}
+    for k, im in enumerate(pics):
+        o = io.BytesIO()
+        im.save(o, "PNG", compress_level=1)
+        new[k] = (o.getvalue(), "image/png")
+    return glb.write(js, glb.with_pictures(js, blob, new)), pics
+
+
+def opened(data, i):
+    import io
+
+    from PIL import Image
+    js, blob = glb.read(data)
+    return Image.open(io.BytesIO(glb.picture(js, blob, i))), js["images"][i]["mimeType"]
+
+
+def test_pictures_get_lighter_and_the_normal_map_stays_exact():
+    data, pics = dressed()
+    out, facts = glb.finish(data)
+    assert len(out) < .6 * len(data) and facts["maps"] == {k: [512, 512] for k in ("colour", "metal_rough", "normal", "occlusion")}
+    for k in (0, 1):
+        im, mime = opened(out, k)
+        assert im.format == "JPEG" and mime == "image/jpeg" and im.layer[0][1:3] == im.layer[1][1:3] == (1, 1)      # 4:4:4
+        e = np.abs(np.asarray(im).astype(int) - np.asarray(pics[k]).astype(int))
+        assert e.mean() < 2 and e.max() < 30
+    im, mime = opened(out, 2)
+    assert im.format == "PNG" and mime == "image/png" and (np.asarray(im) == np.asarray(pics[2])).all()
+    assert glb.finish(out)[0] == glb.finish(glb.finish(out)[0])[0]                     # a second pass does not squeeze again
+
+
+def test_an_oversized_normal_map_is_packed_tighter_then_made_a_jpeg(monkeypatch):
+    data, pics = dressed()
+    tight = len(opened(data, 2)[0].tobytes())
+    import io
+    o = io.BytesIO()
+    pics[2].save(o, "PNG", compress_level=9)
+    monkeypatch.setattr(glb, "PICTURE_LIMIT", o.tell())
+    im, _ = opened(glb.finish(data)[0], 2)
+    assert im.format == "PNG" and (np.asarray(im) == np.asarray(pics[2])).all()
+    monkeypatch.setattr(glb, "PICTURE_LIMIT", o.tell() - 1)
+    assert opened(glb.finish(data)[0], 2)[0].format == "JPEG" and tight > o.tell()
+
+
+def test_a_see_through_colour_picture_stays_png():
+    import io
+
+    from PIL import Image
+    data, pics = dressed(64)
+    js, blob = glb.read(data)
+    im = pics[0].convert("RGBA")
+    im.putalpha(Image.linear_gradient("L").resize(im.size))
+    o = io.BytesIO()
+    im.save(o, "PNG")
+    out = glb.finish(glb.write(js, glb.with_pictures(js, blob, {0: (o.getvalue(), "image/png")})))[0]
+    assert opened(out, 0)[0].mode == "RGBA"
+
+
 def test_broken_files_are_refused():
     good = plain_glb(*CONE)
     js, blob = glb.read(good)
