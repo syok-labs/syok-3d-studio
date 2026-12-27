@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import pytest
 from syok3d import graphs, guard, models
 
@@ -14,7 +17,7 @@ def links_ok(g):
 
 def test_every_example_is_joined_up_and_allowed():
     ex = graphs.examples()
-    assert len(ex) == 12
+    assert len(ex) == 17
     for name, g in ex.items():
         links_ok(g)
         assert guard.check_graph(g) == [], name
@@ -81,10 +84,65 @@ def test_wrong_requests_are_refused(call):
 
 
 def test_catalogue():
-    assert len({m["sha256"] for m in models.FILES}) == len(models.FILES) == 7
+    assert len({m["sha256"] for m in models.FILES}) == len({m["file"] for m in models.FILES}) == len(models.FILES) == 12
     for m in models.FILES:
         assert m["licence"] in models.LICENCES and len(m["revision"]) == 40 and len(m["sha256"]) == 64
-    used = {g[n]["inputs"][k] for g in graphs.examples().values() for n in g for k in guard.MODEL_INPUTS if k in g[n]["inputs"]}
+    used = {g[n]["inputs"][k] for g in graphs.examples().values() for n in g for k in (*guard.MODEL_INPUTS, "lora_name") if k in g[n]["inputs"]}
     assert used == {m["file"] for m in models.FILES}
     assert round(sum(m["size"] for m in models.wanted(["photo"])) / 1e9, 1) == 14.0
     assert round(sum(m["size"] for m in models.wanted(["photo", "sheet"])) / 1e9, 1) == 26.3
+    extra = models.wanted(["understand"])
+    assert round(sum(m["size"] for m in extra) / 1e9, 1) == 31.3 and {m["licence"] for m in extra} == {"Apache-2.0"}
+    assert not {m["file"] for m in extra} & {m["file"] for m in models.wanted(["photo", "sheet"])}     # version 1 needs none of them
+
+
+DRAWN = {"back": ("b.png", 0.5), "left": ("l.png", 0.25)}
+# sha256 (first 16) of every graph version 1 sent: without drawn views they must stay the same, byte for byte
+VERSION_1 = {
+    "mask_photo": "a2ef9cec4e953157", "mask_sheet": "67c9ebf48a4e08ca", "tries_photo": "1703549f0b2323f8", "refine_photo_fast": "67961dfb19b31460",
+    "refine_photo_standard": "786e71204931f489", "refine_photo_high": "a37f7716711c989d", "refine_photo_watertight": "2b72e7ecef25053b",
+    "tries_sheet": "d1483cdf2f1d9fb1", "refine_sheet_fast": "8270ee6790504b80", "refine_sheet_standard": "18ae32c880b86181",
+    "refine_sheet_high": "02eb540d9a932c9a", "refine_sheet_watertight": "727b7e580bdbf6cd"}
+
+
+def test_without_drawn_views_nothing_changed():
+    ex = graphs.examples()
+    assert {n: hashlib.sha256(json.dumps(ex[n], sort_keys=True).encode()).hexdigest()[:16] for n in VERSION_1} == VERSION_1
+    assert graphs.tries_graph("photo", ONE, 4, 1, "p", drawn={}) == graphs.tries_graph("photo", ONE, 4, 1, "p")
+
+
+def test_drawn_views_reach_every_sampler_with_their_strength():
+    t = graphs.tries_graph("photo", ONE, 2, 1, "p", drawn=DRAWN)
+    r = graphs.refine_graph("photo", ONE, "s", 1, "p", drawn=DRAWN)
+    for g in (t, r):
+        links_ok(g)
+        assert g["with_left"]["inputs"] == {"conditioning_1": ["with_back", 0], "conditioning_2": ["weigh_left", 0]}
+        assert g["with_back"]["inputs"]["conditioning_1"] == ["cond", 0]              # the photo itself, at its full strength of 1
+        assert [g[f"weigh_{v}"]["inputs"]["strength"] for v in DRAWN] == [0.5, 0.25]
+        assert g["drawn_back"]["inputs"]["image"] == "b.png" and g["cond_back"]["inputs"]["image"] == ["drawn_back", 0]
+    assert t["structure"]["inputs"]["positive"] == t["stage_512"]["inputs"]["positive"] == r["stage_hr"]["inputs"]["positive"] == ["with_left", 0]
+    assert r["stage_tex"]["inputs"]["positive"] == ["stage_hr", 0] and t["structure"]["inputs"]["negative"] == ["cond", 1]
+    assert "back" not in t["score"]["inputs"] and t["score"]["inputs"]["front"] == ["view_front", 0]       # judged by the photo alone
+
+
+def test_drawing_uses_the_card_settings_and_one_loaded_model():
+    g = graphs.views_graph("grey.png", graphs.DRAWN, 5, "job/drawn")
+    links_ok(g)
+    assert sum(n["class_type"] == "UNETLoader" for n in g.values()) == 1
+    assert (g["draw_angles"]["inputs"]["strength_model"], g["draw_fast"]["inputs"]["strength_model"], g["draw_shift"]["inputs"]["shift"]) == (0.9, 1.0, 3.1)
+    for v, text in graphs.DRAWN.items():
+        k = g[f"draw_{v}"]["inputs"]
+        assert (k["steps"], k["cfg"], k["seed"], k["denoise"]) == (4, 1.0, 5, 1.0) and g[f"say_{v}"]["inputs"]["prompt"] == text
+        assert g[f"out_{v}"]["inputs"]["filename_prefix"] == f"job/drawn_{v}" and g[f"out_mask_{v}"]["inputs"]["filename_prefix"] == f"job/drawn_mask_{v}"
+        assert g[f"cut_{v}"]["inputs"]["image"] == [f"pic_{v}", 0]
+        azimuth, rest = text.removeprefix("<sks> ").split(" eye-level shot ")
+        assert azimuth in ("back view", "left side view", "right side view", "back-left quarter view") and rest == "medium shot"
+
+
+@pytest.mark.parametrize("call", [
+    lambda: graphs.views_graph("a.png", {}, 1, "p"), lambda: graphs.tries_graph("sheet", FOUR, 1, 1, "p", drawn=DRAWN),
+    lambda: graphs.tries_graph("photo", ONE, 1, 1, "p", drawn={"back": ("b.png", 0)}),
+    lambda: graphs.refine_graph("photo", ONE, "s", 1, "p", drawn={"back": ("b.png", -1)})])
+def test_wrong_drawn_views_are_refused(call):
+    with pytest.raises(ValueError):
+        call()

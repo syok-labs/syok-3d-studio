@@ -38,6 +38,14 @@ def test_a_graph_with_moge_or_an_unknown_node_or_model_fails():
         assert guard.check_graph(g), name
 
 
+def test_a_graph_with_an_unknown_lora_fails():
+    g = graphs.examples()["views"]
+    assert guard.check_graph(g) == []
+    for name in ("Some-Other-Lora-V2.safetensors", "../x.safetensors", "hunyuan3d-x.safetensors"):
+        g["draw_fast"]["inputs"]["lora_name"] = name
+        assert guard.check_graph(g), name
+
+
 def test_node_packs(tmp_path):
     (tmp_path / "custom_nodes" / "syok_engine").mkdir(parents=True)
     (tmp_path / "custom_nodes" / "comfyui-voyager-trellis").mkdir()
