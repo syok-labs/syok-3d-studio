@@ -1,12 +1,13 @@
 """The gatekeeper: a vision model (Qwen3-VL-8B, inside the same ComfyUI) says what the photo shows, and every try is checked against it.
 
-How parts are counted was chosen by measurement (engine/bench/vision, 28 Dec 2026), on right and wrong chairs, cars, mugs and the
+How parts are counted was chosen by measurement (branch vision-ai-comparison, engine/bench/vision, 28 Dec 2026), on right and wrong chairs, cars, mugs and the
 first real model, a boar with a second tail:
   * "How many tails?"                      misses the second tail and miscounts legs;
   * "Draw a box around every wheel"        right for all seven chairs, cars and mugs when the best single view counts;
   * two tails close together get ONE box:  so a part that must be there once is taken off the model and asked for again.
-A second find only counts when, from two sides, it was already inside the first box and there is a gap between it and the place
-where the first one was taken off: the stump of a snout looks like a snout again, but it touches the cut. Big parts are not taken
+A second find only counts when there is a gap between it and the place where the first one was taken off (the stump of a snout looks
+like a snout again, but it touches the cut), and when it was already inside the first box from two sides, or three sides agree on
+one place for it. Big parts are not taken
 off: they are not lumped together, and a chair without its seat is in pieces, one of which the model calls a seat.
 And one thing can only be one part: pointed ears also got boxes as horns, a spout as a handle."""
 import json
@@ -231,12 +232,15 @@ def inspect(shape, facts, ask, thorough=True):
                     off[p] = gone
         answers = iter(ask([(shape.picture(s, off[p]), say[p]) for p in off for s in raster.SIDES]) if off else [])
         for p, gone in off.items():
-            new = 0
+            new, shared = {}, 0                             # sides with a find that stands clear of the cut; how many shared a box
             for s in raster.SIDES:
                 old = shape.around(gone, s)
-                new += any(s in first[p] and _shared(b, first[p][s]) > 0.7 * _area(b) and _gap(b, old) > APART
-                           and not is_other(p, b, seen_in[s], s) for b in read_boxes(next(answers)))
-            if new >= 2:
+                clear = [b for b in read_boxes(next(answers)) if _gap(b, old) > APART and not is_other(p, b, seen_in[s], s)]
+                if clear:
+                    new[s] = clear[:1]
+                    shared += s in first[p] and any(_shared(b, first[p][s]) > 0.7 * _area(b) for b in clear)
+            one_place = len(new) >= 3 and int((shape.inside(new) & ~gone).sum()) >= 12
+            if shared >= 2 or one_place:
                 counts[p] = 2
                 problems.append(f"it has a second {p}")
     return {"ok": not problems, "problems": problems, "doubts": doubts, "counts": counts}

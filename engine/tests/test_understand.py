@@ -109,14 +109,18 @@ def test_the_stump_of_a_part_is_not_a_second_part():
     assert u.inspect(s, facts("snout", 1), Eyes(s, k, stump=True))["ok"]
 
 
-def test_a_find_outside_the_first_box_is_no_twin_and_big_parts_stay_on():
+@pytest.mark.parametrize("sides, twin", [(("045", "315"), False), (tuple(raster.SIDES), True)])
+def test_another_one_outside_the_first_box_needs_three_sides_that_agree(sides, twin):
     s, k = body(TAIL, ((0, 0.9, 0.5), 0.15))
 
-    class Late(Eyes):                                       # calls something else a tail once the tail is gone
+    class Late(Eyes):                                       # names only one of them; the other one once the first is gone
         def one(self, side, gone, turn):
-            self.knobs = k[:1] if gone is None else k
+            self.knobs = k[:1] if gone is None or side not in sides else k
             return super().one(side, gone, turn)
-    assert u.inspect(s, facts("tail", 1), Late(s, k))["ok"]
+    assert u.inspect(s, facts("tail", 1), Late(s, k))["ok"] is not twin
+
+
+def test_big_parts_stay_on():
     s, k = body(((0, 0, 1.0), 0.8))
     e = Eyes(s, k)
     assert u.inspect(s, facts("cabin", 1), e)["ok"] and e.calls == [10]

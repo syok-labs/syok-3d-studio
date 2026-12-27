@@ -109,4 +109,4 @@ SYOK_CASES=100 python -m pytest -s tests/test_scoring.py
 python tests/comfy_check/check.py graphs --comfy /path/ComfyUI     # against the real ComfyUI v0.45.5
 ```
 
-`syok3d/` is plain Python (no Modal, no ComfyUI). The gatekeeper is `understand.py`; how its questions were chosen, and its test on shapes with known answers, is in `bench/vision`. `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
+`syok3d/` is plain Python (no Modal, no ComfyUI). The gatekeeper is `understand.py`; how its questions were chosen, and its exam on 21 shapes with known answers (28 December 2026: 10 of 10 right shapes accepted, 8 of 10 wrong ones rejected, a missing chair leg reported), is on the branch `vision-ai-comparison` of this repository (engine/bench/vision). `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).

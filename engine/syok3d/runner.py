@@ -351,15 +351,16 @@ class Extra:
             return True
         self.report["rounds"] += 1
         self.step("Checking the tries from all sides", 0.30 + 0.15 * self.report["rounds"])
-
-        def look(_):
-            for t in sorted(rows, key=lambda t: (-t["score"], t["try"])):
-                v = self.hooks.inspect(self.run, self.facts, {"try": t, **places[t["try"]]})
-                if v is not None:
-                    self.report["tries"][str(t["try"])] = {**v, "ok": bool(v["ok"]), "problems": [str(p) for p in v.get("problems", [])]}
-                    if v["ok"] and not v.get("doubts"):
-                        break
-        self.attempt("Inspecting the tries", look, FINISH)
+        failed = 0
+        for t in sorted(rows, key=lambda t: (-t["score"], t["try"])):
+            if self.run.left() < FINISH or failed == 2:
+                break
+            v, ok = self.attempt(f"Checking try {t['try'] + 1}", lambda _, t=t: tidy(self.hooks.inspect(self.run, self.facts, {"try": t, **places[t["try"]]})), FINISH)
+            failed += not ok
+            if v:
+                self.report["tries"][str(t["try"])] = v
+                if v["ok"] and not v["doubts"]:
+                    break
         return any(self.passed(t) for t in rows)
 
     def verdict(self, t):
@@ -404,11 +405,18 @@ class Extra:
             return
         self.step("A last look at the finished model", 0.97)
         v, _ = self.attempt("The last look at the finished model",
-                            lambda _: self.hooks.inspect(self.run, self.report["facts"], {"glb": data}), 10)
-        if isinstance(v, dict) and "ok" in v:
+                            lambda _: tidy(self.hooks.inspect(self.run, self.report["facts"], {"glb": data})), 10)
+        if v:
             self.report["finished"][str(pick)] = v
             if not v["ok"] and self.passed({"try": pick}):
-                self.notes.append(f"The finished model of try {pick + 1} may have a mistake: " + "; ".join(map(str, v.get("problems", []))))
+                self.notes.append(f"The finished model of try {pick + 1} may have a mistake: " + "; ".join(v["problems"]))
+
+
+def tidy(v):
+    """A verdict in the shape the rest relies on, or None when the inspector had no opinion."""
+    if not isinstance(v, dict) or "ok" not in v:
+        return None
+    return {**v, "ok": bool(v["ok"]), **{k: [str(x) for x in v[k]] if isinstance(v.get(k), (list, tuple)) else [] for k in ("problems", "doubts")}}
 
 
 def with_drawn(run, job, names):
