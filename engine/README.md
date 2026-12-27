@@ -85,7 +85,7 @@ Voyager's card gives about 18 GB of GPU memory with all models loaded, for their
 
 ## How the best try is chosen
 
-For each try the engine searches for the camera your photo was taken from, then adds up: 60 % overlap of the outlines, 25 % likeness of the shaded shape to the photo (DINOv3 features), 15 % health (crumbs, holes, flat backs). It is measured on random synthetic objects only; see `tests/test_scoring.py`. The measurement of the final settings is being finished.
+For each try the engine searches for the camera your photo was taken from, then adds up: 60 % overlap of the outlines, 25 % likeness of the shaded shape to the photo (DINOv3 features), 15 % health (crumbs, holes, flat backs). It is measured on random synthetic objects only; see `tests/test_scoring.py`. Four candidates per object, one of them right, so guessing wins 25%. With the simple edge features the tests use, the right one won for **113 of 120** objects that were not used to set the weights. With the DINOv3 features the engine really uses, only 13 of those objects were measured (a CPU is slow): it won **11 of 13**, and the edge features 10 of the same 13. That is too few to say which is better. Real tries of the network differ in subtler ways, so expect less.
 
 It judges form, not colour, and it cannot know what the back of your object looks like: neither can the model, which makes it up.
 
