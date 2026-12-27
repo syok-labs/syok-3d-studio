@@ -1,4 +1,4 @@
-name: find a part, take it off, ask again
+name: the gatekeeper on shapes with known answers
 # Free check on public runners, only on its own branch. No secrets, no GPU.
 on: {push: {branches: [vision-ai-comparison]}}
 permissions: {contents: read}
@@ -19,18 +19,41 @@ jobs:
       matrix:
         ai:
           - {id: qwen3vl-8b, repo: Qwen/Qwen3-VL-8B-Instruct-GGUF, m: "*Q4_K_M.gguf", p: "mmproj*F16.gguf"}
-        what: ["mug1 mug handle", "mug2 mug handle", "chair4 chair backrest", "car4 'toy car' body", "car4 'toy car' wheel", "chair4 chair leg", "one 'boar figure' mane", "one 'boar figure' leg", "one 'boar figure' ear"]
+        what: [model, one, mug1, mug2, chair4, chair5, chair3, car4, car5]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults: {run: {working-directory: engine/bench/vision}}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: server, path: engine/bench/vision}
-      - run: pip install -q huggingface_hub pillow numpy && pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -q huggingface_hub pillow numpy scipy && pip install -q torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -c "from huggingface_hub import snapshot_download as d; d('${{ matrix.ai.repo }}',allow_patterns=['${{ matrix.ai.m }}','${{ matrix.ai.p }}'],local_dir='m')"
       - run: |
           chmod +x llama-server; M=$(ls m/*.gguf | grep -v mmproj | head -1); P=$(ls m/mmproj* | head -1)
           nohup ./llama-server -m "$M" --mmproj "$P" --port 8093 -c 4096 -t 4 --jinja -np 1 > srv.log 2>&1 &
           for i in $(seq 60); do curl -s localhost:8093/health | grep -q ok && break; sleep 3; done
-          python -u erase.py ${{ matrix.what }} || { tail -30 srv.log; exit 1; }
+          python -u gate.py ${{ matrix.what }} || { tail -30 srv.log; exit 1; }
+  comfy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: |
+          git clone -q --depth 1 -b v0.45.5 https://github.com/Comfy-Org/ComfyUI /tmp/comfy
+          pip install -q torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -r /tmp/comfy/requirements.txt scipy
+          python - <<'P'
+          import sys; sys.path.insert(0, "engine")
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          from syok3d import models
+          m = next(m for m in models.FILES if m["file"].startswith("qwen3vl"))
+          p = Path("/tmp/models") / m["folder"]; p.mkdir(parents=True)
+          f = Path(hf_hub_download(m["repo_id"], m["path"], revision=m["revision"], local_dir="/tmp/dl"))
+          assert f.stat().st_size == m["size"] and models.sha256_of(f) == m["sha256"], "not the pinned file"
+          f.rename(p / m["file"]); print("the pinned file, size and sha256 right")
+          P
+      - run: python -u engine/bench/vision/comfy_ask.py /tmp/comfy /tmp/models
