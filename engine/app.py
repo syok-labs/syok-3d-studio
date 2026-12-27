@@ -61,7 +61,8 @@ def _code(img):
 
 image = _code(
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("git", "libgl1", "libglib2.0-0")
+    # clang: Modal's Python was built with it, so pip calls clang++ for the one package that has no ready-made file (meshoptimizer)
+    .apt_install("git", "libgl1", "libglib2.0-0", "clang")
     .add_local_file(HERE / "requirements-gpu.txt", "/tmp/requirements-gpu.txt", copy=True)
     .run_commands(_clone(COMFYUI, COMFY), _clone(EXPORTER, f"{COMFY}/custom_nodes/comfyui-voyager-trellis"))
     # Exact versions of everything ComfyUI and the exporter ask for: the set the tests ran with.
