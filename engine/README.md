@@ -60,7 +60,7 @@ curl -H "Modal-Key: $KEY" -H "Modal-Secret: $SECRET" -F photo=@chair.jpg -F heig
 | `height_mm` | 1 to 5000 | the longest side becomes 100 mm |
 | `watertight` | `yes` / `no` (not with `fast`) | `no` |
 | `seed` | a whole number: the same number on the same photo and settings aims at the same tries | random |
-| `check` | `full` or `off`. `full` needs the extra files (set `understand`, about 31 GB); without them it is the same as `off` | `full` |
+| `check` | `full` or `off`. `full` needs the extra files (set `understand`, about 41 GB); without them it is the same as `off` | `full` |
 | `adapter`, `adapter_strength` | one of your own trained adapters, 0 to 2 | none |
 
 Jobs and pictures are deleted after 24 hours.
@@ -93,9 +93,9 @@ It judges form, not colour, and it cannot know what the back of your object look
 
 ## What `check=full` adds
 
-1. **It looks at the photo first** and notes what is there and how many of each part.
+1. **It looks at the photo first.** A vision AI (Qwen3-VL-8B, on the same machine, no key needed) notes what is there and how many of each part, for example 4 legs, 2 ears, 1 tail. What the photo shows wins over what is normal: a dragon with two heads keeps both.
 2. **It draws the sides you did not photograph** (back, left, right, back left) with Qwen-Image-Edit-2511 and keeps only drawings that fit those notes. Half of the tries get them next to your photo. ComfyUI averages the network's answer over the pictures at every step: your photo counts 1, each drawing 0.25, so all four together never outweigh it. That is proven on ComfyUI's own code with a tiny network (`tests/comfy_check/averaging.py`), not yet with the real one.
-3. **It inspects every try.** Rejected tries cannot win. If all are rejected there is one more round when time allows; if none passes you get the best one with a clear warning.
+3. **It inspects the tries**, the best-scoring one first, until one is clean. It draws each from ten sides and asks the vision AI for a box around every leg, ear or tail. Too many of something, seen twice, rejects the try. A part that must be there once is then taken off the model and looked for again, because the AI puts one box around two tails that are close together. Rejected tries cannot win. If all are rejected there is one more round when time allows; if none passes you get the best one with a clear warning. Something that cannot be found (it may only be hidden) is a warning, not a rejection.
 4. **Lamps glow**: what shines in the photo gets a glow map, also on the far side when the model is the same there.
 
 Each of these can fail or run out of time without losing the job: the model is then made without it and a warning says so. The limit of GPU seconds for one run stays the same. **None of it has run on a GPU yet.**
@@ -109,4 +109,4 @@ SYOK_CASES=100 python -m pytest -s tests/test_scoring.py
 python tests/comfy_check/check.py graphs --comfy /path/ComfyUI     # against the real ComfyUI v0.45.5
 ```
 
-`syok3d/` is plain Python (no Modal, no ComfyUI). The vision step plugs into `runner.Hooks`. `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
+`syok3d/` is plain Python (no Modal, no ComfyUI). The gatekeeper is `understand.py`; how its questions were chosen, and its test on shapes with known answers, is in `bench/vision`. `comfy_nodes/` holds three small ComfyUI nodes. `app.py` is the Modal side and `api.py` the web side. Licences: [THIRD-PARTY.md](THIRD-PARTY.md).
