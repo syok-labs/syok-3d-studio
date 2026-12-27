@@ -1009,7 +1009,7 @@ window.SyokMesh3D.onOpen();
       add("Old 3__pold3.glb", 5000, (await Sv.list()).find((r) => r.id === "pold3").size); add("Old 5__pold5.glb", 5000, 5); /* (5: from the same minutes but not the same file: the clocks differ, so it must not count) */ add("Old 4__pold4.glb", 500, 5);
       A.apiRaw = async (path, opts = {}) => {
         const u = new URL(path, "https://x.example"), d = /files\/(\w+)$/.exec(u.pathname);
-        if (opts.method === "PUT") { const name = u.searchParams.get("name"); C.puts.push(name); if (/__pold7\./.test(name)) return J({ error: "too_big", message: "too big" }, 413); const f = add(name, Date.now() + C.n, opts.body.byteLength); if (C.during) { const x = C.during; C.during = null; await x(name); } return J({ file: f }, 201); }
+        if (opts.method === "PUT") { const name = u.searchParams.get("name"); C.puts.push(name); if (/__pold7\./.test(name)) return J({ error: "too_big", message: "too big" }, 413); if (C.before) { const x = C.before; C.before = null; await x(); } const f = add(name, Date.now() + C.n, opts.body.byteLength); if (C.during) { const x = C.during; C.during = null; await x(name); } return J({ file: f }, 201); }
         if (opts.method === "DELETE") { C.files = C.files.filter((f) => f.id !== d[1]); return J({ ok: true }); }
         return J({ files: C.files.map((f) => ({ ...f })) });
       };
@@ -1030,7 +1030,7 @@ window.SyokMesh3D.onOpen();
       const d = await new Promise((ok) => { const q = indexedDB.open("syok-3d-studio"); q.onsuccess = () => ok(q.result); }), base = await Sv.read("pold10");
       const add = (id) => new Promise((ok) => { const r = { ...base, id, name: id, savedAt: 900 }; delete r.cloudFor; const t = d.transaction("projects", "readwrite"); t.objectStore("projects").put(r); t.oncomplete = ok; });
       const quiet = async () => { for (let i = 0; i < 40; i++) { await Sv.cloudCatchUp(); await new Promise((r) => setTimeout(r, 25)); } }, settle = async (when) => { for (let i = 0; i < 400 && !when(); i++) { await Sv.cloudCatchUp(); await new Promise((r) => setTimeout(r, 50)); } await quiet(); };
-      await add("pway"); C.during = async () => { await Sv.erase(await row("pway")); }; const A = window.SyokMesh3D.api().App, raw = A.apiRaw; Sv._again(); await settle(() => !C.during && C.puts.some((n) => /__pway\./.test(n))); const way = [C.puts.filter((n) => /__pway\./.test(n)).length, has("pway"), !!(await row("pway")).local];
+      await add("pway"); C.before = async () => { await Sv.erase(await row("pway")); }; /* (before the cloud has the file, so the delete cannot see it) */ const A = window.SyokMesh3D.api().App, raw = A.apiRaw; Sv._again(); await settle(() => !C.before && C.puts.some((n) => /__pway\./.test(n))); const way = [C.puts.filter((n) => /__pway\./.test(n)).length, has("pway"), !!(await row("pway")).local];
       const it = await row("pold11"); A.apiRaw = async (p, o = {}) => { if (o.method !== "DELETE") return raw(p, o); await raw(p, o); return new Response("{}", { status: 500 }); } /* (the file goes, but the answer is an error) */; let failed = false; try { await Sv.erase(it); } catch { failed = true; } A.apiRaw = raw; await settle(() => has("pold11")); const kept = [failed, has("pold11"), !!(await row("pold11")).local];
       // the project on screen is deleted, then changed again: it is a new project with one cloud copy, sent once
       const id0 = Sv.currentId(); await Sv.erase(await row(id0)); const n0 = C.puts.length, a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#123456" }]); await Sv.flush();
