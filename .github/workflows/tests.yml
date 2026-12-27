@@ -19,7 +19,7 @@ jobs:
           node-version: 22
       # assimpjs (assimp, BSD) is only an independent FBX reader for test/feature-fbx.test.cjs; ufbx, the other one, is compiled there with the runner's gcc.
       # jsdom and Playwright in ONE command: a second `npm install --no-save` removes what the first one put in.
-      - run: npm install --no-save --no-audit --no-fund jsdom playwright three@0.186.1 assimpjs@0.0.10
+      - run: npm install --no-save --no-audit --no-fund jsdom playwright three@0.186.1 assimpjs@0.0.10 gltf-validator@2.0.0-dev.3.10
       - run: npx playwright install --with-deps chromium
       # The standalone page (syok-3d-studio/: index.html, studio.css, studio.js, bridge.js) and its two tests are all in THIS
       # repository, so they need nothing from the live site: they run first, before anything is fetched.
@@ -46,6 +46,7 @@ jobs:
           done
           exit $rc
       # Each new 3D Studio feature (make printable, edit mode, rig, reduce, UV, render) has its own test file test/feature-<name>.test.cjs.
+      # gltf-validator (Khronos, Apache-2.0) is only used by test/feature-motion.test.cjs, to check the exported skeletons and animations.
       # They use only files in this repository, so they run here without the live site; a feature test that needs a browser needs Playwright.
       - name: Feature tests (test/feature-*.test.cjs)
         env:

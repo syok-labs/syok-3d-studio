@@ -95,6 +95,7 @@
       const t = p.map ? textureOf(p) : null; if (t && t.why) w.push("“" + p.name + "” " + t.why + ", so the texture is left out (its plain colour is kept).");
       if (p.maps) { const L = layersOf(p); for (const k of LAYERS) if (p.maps[k] && !L[k]) w.push("The " + Maps.LABEL[k].toLowerCase() + " layer of “" + p.name + "” cannot be stored (it is not a PNG or JPEG that fits its surface), so it is left out."); }
     }
+    if ((parts || []).some((p) => p.moves && p.moves.length)) w.push("The skeleton and the movements are not stored in the compressed file. Use Export ▸ GLB when you need them.");
     return w;
   }
   function b64ToBytes(s) { if (typeof Buffer !== "undefined") { const b = Buffer.from(s, "base64"); return new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); } const a = atob(s), u = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) u[i] = a.charCodeAt(i); return u; }

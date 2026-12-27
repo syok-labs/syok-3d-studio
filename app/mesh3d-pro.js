@@ -559,7 +559,7 @@
       const mesh = new t.Mesh(g, mat); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // exact name in the file's "extras" (three.js changes spaces in `name` to underscores on loading)
     }
     const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
-    return out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer;
+    const glb = out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer; return window.SyokMesh3DMotion ? window.SyokMesh3DMotion.toGlb(glb, model) : glb; // skeleton and movements (mesh3d-motion.js) go in last
   }
   const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   async function exportAs(kind) {

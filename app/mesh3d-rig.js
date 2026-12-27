@@ -143,11 +143,13 @@
         const rS = rowOfY(shDefault - 0.08 * H); let thick = 0.05 * H;
         const ru = rows[rowOfY(shDefault - 0.15 * H)]; if (ru.length >= 2) { const o = sg > 0 ? ru[ru.length - 1] : ru[0], inner = sg > 0 ? xOfCell(o[0]) : xOfCell(o[1] + 1); if (Math.abs(inner - cx) >= torsoHalf * 0.9) thick = (o[1] + 1 - o[0]) * s; }
         thick = clamp(thick, 0.03 * H, 0.09 * H);
-        const axisX = extX - sg * thick / 2;
-        let b = rS; const ok = (r) => r >= rLo && Math.abs(edgeOf(r) - cx) >= ext - 2.5 * s; while (ok(b - 1)) b--;
+        const axisX = extX - sg * thick / 2, out = (r) => Math.abs(edgeOf(r) - cx);
+        // Arms seldom hang perfectly upright: start at the row where the arm is farthest out (not at the shoulder) and follow its edge down. The edge may drift inwards a little; at the fingertip it jumps to the leg.
+        let b = rS; for (let r = rS; r >= rLo; r--) if (out(r) > out(b) + 1e-9) b = r;
+        while (b - 1 >= rLo && out(b - 1) >= ext - 0.05 * H && out(b) - out(b - 1) <= 2.5 * s) b--;
         const tipY = clamp(minY + b * s, shDefault - 0.5 * H, shDefault - 0.2 * H);
         const hz = zNear(axisX, tipY + 0.04 * H, 0.05 * H, torsoZ), sz = zNear(axisX, shDefault - 0.08 * H, 0.05 * H, torsoZ);
-        hand = [axisX, tipY, hz]; sh = [axisX, shDefault, sz];
+        hand = [axisX, tipY, hz]; sh = [cx + sg * clamp(out(rS) - thick / 2, Math.min(torsoHalf, ext - thick / 2), ext - thick / 2), shDefault, sz]; // the shoulder lies where the arm begins, not straight above the hand
         if (b >= rS) guessed.push("hand length (the arm was not visible away from the body)");
       }
       arms[side] = { hand, shoulder: sh };
@@ -381,7 +383,7 @@
       return m;
     }, true);
     C.registerOp("rig_clear", { doc: "Remove the skeleton from the target part and put the mesh back to its rest (un-posed) shape.", args: {} }, (m, op, t) => {
-      for (const p of t.parts) { if (!p.rig) continue; if (p.rig.rest && p.rig.sig === sig(p.pos) && p.rig.rest.length === p.pos.length) p.pos = new Float32Array(p.rig.rest); delete p.rig; } return m;
+      for (const p of t.parts) { if (!p.rig) continue; if (p.rig.rest && p.rig.sig === sig(p.pos) && p.rig.rest.length === p.pos.length) p.pos = new Float32Array(p.rig.rest); delete p.rig; delete p.moves; } return m;
     }, true);
     if (C.EXTRA_CHECK) C.EXTRA_CHECK.rig_pose = (op) => {
       if (op.preset !== undefined && !presetAngles(op.preset)) return "rig_pose.preset must be one of: " + Object.keys(PRESETS).join(", ");
