@@ -1,6 +1,6 @@
 # Third-party parts of the Syok 3D engine
 
-Name shown to people: **Syok 3D engine (based on Microsoft TRELLIS.2)**. Not made or endorsed by Microsoft, Meta, Tencent, Voyager or Comfy Org.
+Name shown to people: **Syok 3D engine (based on Microsoft TRELLIS.2)**. Built with DINOv3. Not made or endorsed by Microsoft, Meta, Tencent, Voyager or Comfy Org.
 
 Nothing below is stored in this repository. The person's own Modal account downloads each part from its publisher, at the fixed revision in `syok3d/models.py` and `app.py`. The licence texts were read at the source on 27 December 2026.
 
