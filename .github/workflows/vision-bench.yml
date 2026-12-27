@@ -1,6 +1,6 @@
 name: which small vision AI can count parts
 # Free check on public runners, only on its own branch or by hand. No secrets, no GPU.
-on: {push: {branches: [vision-ai-comparison]}, workflow_dispatch: {}}
+on: {workflow_dispatch: {}}
 permissions: {contents: read}
 jobs:
   bench:
