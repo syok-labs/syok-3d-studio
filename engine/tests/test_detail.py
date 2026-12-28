@@ -68,7 +68,7 @@ def test_a_drawn_side_is_looked_for_where_it_was_asked_for():
     for name, turn in photo_match.TURN.items():
         for front in (0.0, 40.0, 330.0):
             got = photo_match.where_from(s, seen_from(v, f, [front + turn, 5.0, 25.0], grey), name, [front, 5.0, 25.0])
-            assert abs((got[0] - front - turn + 180) % 360 - 180) <= 46 and 0 <= got[0] < 360
+            assert abs((got[0] - front - turn + 180) % 360 - 180) <= 8 and 0 <= got[0] < 360
 
 
 def striped(v, f, a, b):
@@ -98,6 +98,17 @@ def test_the_back_gets_the_drawings_stripes_and_the_rest_stays_sound(monkeypatch
     glb.facts(glb.finish(out)[0])
     again, _ = detail.detail(data, front, CAM, drawn)
     assert again == out                                                         # the same input gives the same file
+
+
+def test_the_models_own_clear_drawing_is_kept_against_another_one():
+    m = disc()
+    a, ma = detail._lines(checks() * m[..., None], m, "cpu")
+    other, mo = detail._lines(checks().transpose(1, 0, 2)[:, ::-1] * .8 * m[..., None] + .1 * (np.mgrid[:2 * H, :2 * H][1] // 25 % 2)[..., None] * m[..., None], m, "cpu")
+    smudge, ms = detail._lines(np.full((2 * H, 2 * H, 3), .5, np.float32) * m[..., None], m, "cpu")
+    mid = np.s_[0, 0, 180:330, 180:330]
+    assert float(detail._trust(a, ma, a, ma)[mid].min()) > .95                  # the same: sharper is welcome
+    assert float(detail._trust(a, ma, other, mo)[mid].mean()) < .5              # another drawing: the model keeps its own
+    assert float(detail._trust(smudge, ms, a, ma)[mid].mean()) > .9             # nothing clear there: the drawing may fill it
 
 
 @pytest.mark.parametrize("case", ["only the photo", "a picture of something else"])

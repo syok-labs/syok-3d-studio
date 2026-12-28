@@ -9,7 +9,7 @@ picture laid on as it is gives every eye, lamp and seam twice. So:
   2. where it still tells another story than the model's own clear drawing, the model's own paint stays (_trust);
   3. every place gets its paint from ONE picture, the one that sees it best; two are mixed only along a narrow seam.
 Lamps are left alone (their light is its own step)."""
-import io
+import time
 
 import numpy as np
 import torch
@@ -17,7 +17,7 @@ import torch.nn.functional as F
 from PIL import Image
 from scipy import ndimage
 
-from . import glb, photo_match as pm, raster, scoring
+from . import glb, photo_match as pm, raster
 
 SIZE = 2048                                  # pixels of the new paint; a larger picture of the model is kept at its size
 REACH = 28                                   # a picture's lines are looked for this far off, in pixels of its 1024 square
@@ -145,7 +145,9 @@ def _agree(own, mo, pic, mp):
     return torch.maximum(same, smudge)
 
 
-def detail(data, photo, camera, drawn, cameras=None, look=None):
+def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: None):
+    """check: called before every picture; it may raise to stop (the caller keeps the model it had)."""
+    began = time.monotonic()
     js, blob = glb.read(data)
     facts = {"views": [], "painted": 0.0, "done": False}
     first, views = None, []
@@ -175,6 +177,7 @@ def detail(data, photo, camera, drawn, cameras=None, look=None):
     own = pm._linear(base[used])
     colour, score, known = [], [], np.zeros(len(pos), np.float32)
     for name, s, weight in views:
+        check()
         shown, hit = s._shown()
         a, ma = _lines(shown, hit, dev)
         b, mb = _lines(s.rgb, s.inside, dev)
@@ -239,7 +242,7 @@ def detail(data, photo, camera, drawn, cameras=None, look=None):
     out[used] = own * (1 - mix[:, None]) + new * mix[:, None]
     out = out[tuple(ndimage.distance_transform_edt(~used, return_distances=False, return_indices=True))]
     im = Image.fromarray((pm._screen(out.clip(0, 1)).clip(0, 1) * 255 + 0.5).astype(np.uint8))
-    facts["done"] = True
+    facts["done"], facts["seconds"] = True, round(time.monotonic() - began, 1)
     return glb.write(js, glb.with_pictures(js, blob, {first.base_index: (pm._png(im), "image/png")})), facts
 
 

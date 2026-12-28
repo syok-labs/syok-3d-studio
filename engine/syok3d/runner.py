@@ -427,9 +427,9 @@ class Extra:
             return data
         from . import detail
 
-        def go(_):
+        def go(check):
             return detail.detail(data, Image.open(self.run.d / "view_front.png"), t["camera"],
-                                 {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, found["cameras"])
+                                 {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, found["cameras"], check=check)
         out, ok = self.attempt("Painting the hidden sides sharply", go, 30)
         if ok:
             self.report["fine"] = out[1]

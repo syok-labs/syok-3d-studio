@@ -90,7 +90,14 @@ def where_from(scene, picture, name, front):
     small, exact = want.square(scoring.COARSE)[1] > 0.5, want.square(scoring.FINAL)[1] > 0.5
     mid = float(front[0]) + TURN.get(name, 180.0)
     cams = scoring._grid(np.arange(mid - NEAR, mid + NEAR + 1, 7.5).tolist(), (-8.0, 2.0, 12.0, 24.0), (8.0, 25.0, 42.0), scene.dev)
-    few = scoring._apart(cams, scoring.overlap(views.masks(cams, scoring.COARSE, 6000), small), 3, 12.0)
+    few = scoring._apart(cams, scoring.overlap(views.masks(cams, scoring.COARSE, 6000), small), 4, 12.0)
+    fine = want.square(scoring.FINE)[1] > 0.5
+    for step in (5.0, 2.0):                                                     # every one of the best few is brought to its own best place first
+        near = torch.cartesian_prod(*[torch.tensor([-1.0, 0.0, 1.0], device=scene.dev)] * 3) * torch.tensor([step, step, 2 * step], device=scene.dev)
+        cams = (few[:, None] + near[None]).reshape(-1, 3)
+        cams[:, 0], cams[:, 2] = cams[:, 0].clamp(mid - NEAR, mid + NEAR), cams[:, 2].clamp(0, 70)
+        like = scoring.overlap(views.masks(cams, scoring.FINE, 24000), fine).reshape(len(few), -1)
+        few = cams.reshape(len(few), -1, 3)[torch.arange(len(few), device=scene.dev), like.argmax(1)]
     best = max(few, key=lambda c: float(scoring.overlap(views.exact(c, scoring.FINAL), exact)))
     return [round(float(best[0]) % 360, 2), round(float(best[1]), 2), round(float(best[2]), 2)]
 
