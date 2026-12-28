@@ -143,6 +143,7 @@
 .gl-strip{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:8px 10px;border:1px solid var(--bl-line-2,#4a4a4a);border-left:3px solid var(--bl-acc,#7c3aed);border-radius:3px;background:var(--bl-panel,#303030)}
 .gl-strip span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
 .gl-month{max-width:220px}
+.gl-month.gl-start{max-width:150px}
 .gl-model{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;margin-top:8px}
 .gl-stage{position:relative;aspect-ratio:1;max-height:70vh;width:100%;background:var(--bl-view,#3a3a3a);border-radius:6px;overflow:hidden}
 .gl-stage>img{width:100%;height:100%;object-fit:contain;display:block}
@@ -260,10 +261,10 @@
     return box;
   }
   const cards = (list) => (Array.isArray(list) ? list.filter((c) => c && ID.test(str(c.id))) : []);
-  function card(c, cls) {
+  function card(c, cls, press) {
     const holder = el("span", { class: "gl-pic" }), img = el("img", { alt: "", loading: "lazy" }); holder.appendChild(img);
     const maker = str(c.maker && c.maker.name) || "Unknown maker";
-    const b = el("button", { type: "button", class: "gl-card" + (cls ? " " + cls : ""), "data-id": c.id, "aria-label": str(c.name) + " by " + maker + ", " + plural(num(c.stars), "star"), onclick: () => go({ page: "model", id: c.id }) },
+    const b = el("button", { type: "button", class: "gl-card" + (cls ? " " + cls : ""), "data-id": c.id, "aria-label": str(c.name) + " by " + maker + ", " + plural(num(c.stars), "star"), onclick: press || (() => go({ page: "model", id: c.id })) },
       holder, el("b", { text: str(c.name) }), el("small", { text: "by " + maker }), el("small", { text: "★ " + num(c.stars) }));
     picture(str(c.picture), img, holder);
     return b;
@@ -529,10 +530,18 @@
     if (st.front.open !== true) b.appendChild(el("span", { class: "gl-flag", text: "Not open yet" }));
     return b;
   }
+  /** The model of the month on the Studio's opening window. */
+  function month() {
+    const old = $("glMonthStart"); if (old) old.remove();
+    const cols = document.querySelector("#splash .spl-cols"), c = allowed() ? cards([st.front.month])[0] : null; if (!cols || !c) return;
+    ensureCss();
+    cols.appendChild(el("div", { class: "spl-col", id: "glMonthStart" }, el("h2", { text: "Model of the month" }), card(c, "gl-month gl-start", () => open(c.id))));
+  }
   function mount() {
     for (const n of document.querySelectorAll(".gl-entry,.gl-menu")) n.remove();
     const plain = $("m3GalleryBtn"); // the screen without the Pro files
     if (plain) { plain.hidden = !allowed(); plain.onclick = () => open(); plain.textContent = st.front && st.front.open !== true ? "Gallery (Not open yet)" : "Gallery"; }
+    month();
     const root = $("m3Pro"); if (!root || !allowed()) return;
     ensureCss();
     const menus = root.querySelector(".bl-menus"), bar = root.querySelector(".m3p-bar");

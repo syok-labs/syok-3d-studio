@@ -41,4 +41,4 @@ If a picture is made through a hosted service, that service's own terms apply as
 
 ## Making the pictures
 
-No pictures are made yet. When they are: one picture per subject, check it against `expect`, and make it again with a new seed if a part is wrong or missing. Keep only the seed of the picture that was used.
+The pictures made so far are in `pictures/<id>.webp`, with their record in `starters.json`. One picture per subject, check it against `expect`, and make it again with a new seed if a part is wrong or missing. Keep only the seed of the picture that was used.
