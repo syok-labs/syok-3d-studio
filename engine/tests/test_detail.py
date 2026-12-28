@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 from PIL import Image
-from syok3d import detail, glb, photo_match
+from syok3d import detail, glb, photo_match, raster
 from test_photo_match import CAM, body, model, painted, seen_from
 
 H = 512
@@ -91,7 +91,7 @@ def test_the_back_gets_the_drawings_stripes_and_the_rest_stays_sound(monkeypatch
     c = painted(out, f).sum(1)
     n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     n /= np.linalg.norm(n, axis=1, keepdims=True)
-    back = [np.sin(np.radians(220)), 0, np.cos(np.radians(220))]
+    back = raster.view_axes(torch.tensor([220.0]), torch.tensor([10.0]))[2][0].numpy()
     there = (n @ back > .75) & ~(lamp[0] | lamp[1])
     want = rgb.sum(1) > .8
     assert there.sum() > 40 and np.median(c[there & want]) > 1.25 * np.median(c[there & ~want])

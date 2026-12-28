@@ -50,11 +50,12 @@ def _lines(rgb, inside, dev):
 
 
 def _alike(a, ma, b, mb, s):
-    """How alike two line pictures are around every pixel (-1..1), over windows of s pixels, and how much drawing `a` has there."""
+    """How alike two line pictures are around every pixel (-1..1), over windows of s pixels, and how much
+    drawing `a` has there, and how much of the window `a` fills."""
     m = torch.maximum(ma, mb)
     n = _blur(m, s).clamp_min(1e-3)
     ab, aa, bb = (_blur((u * v * m).sum(1, keepdim=True), s) / n for u, v in ((a, b), (a, a), (b, b)))
-    return ab / ((aa + 2e-4) * (bb + 2e-4)).sqrt(), aa, _blur(m, s)
+    return ab / ((aa + 2e-4) * (bb + 2e-4)).sqrt(), aa, _blur(ma, s)
 
 
 def _shift(x, dy, dx):
@@ -189,14 +190,14 @@ def detail(data, photo, camera, drawn, cameras=None, look=None):
         pb, pm_ = _moved(broad(s.rgb, mb), move), _moved(mb, move) * ma
         oa = broad(shown, ma) * (pm_ > 0.5)
         pb = pb * (pm_ > 0.5)
-        ratio = ((_blur(oa, HALO / HALF) + 1e-4) / (_blur(pb, HALO / HALF) + 1e-4)).clamp(0.5, 2)
+        ratio = ((_blur(oa, HALO / HALF) + 1e-4) / (_blur(pb, HALO / HALF) + 1e-4)).clamp(0.25, 4)
         mine, theirs = (F.avg_pool2d(torch.tensor(np.asarray(q, np.float32), device=dev).permute(2, 0, 1)[None], HALF) for q in (shown, s.rgb))
         theirs, tint = _moved(theirs, move), torch.zeros(1, 3, *ratio.shape[2:], device=dev)
         if name != "photo":
             there = ((ma > 0.5) & (_moved(mb, move) > 0.95))[0, 0].cpu().numpy()
             t = _tint(mine[0].permute(1, 2, 0).cpu().numpy(), theirs[0].permute(1, 2, 0).cpu().numpy(), there)
             tint = torch.tensor(t, device=dev).permute(2, 0, 1)[None]
-            theirs = (theirs * (tint / 2.4).exp()).clamp(0, 1)                      # the same change, on screen values
+        theirs = (theirs * (ratio * tint.exp()) ** (1 / 2.4)).clamp(0, 1)               # compared as it would be painted (on screen values)
         part = F.interpolate(_blur(_same_part(mine, ma, theirs, _moved(mb, move)), 2), scale_factor=HALF, mode="bilinear", align_corners=False)[0, 0].cpu().numpy()
         z = torch.where(s.fid >= 0, (s.z[s.f[s.fid.clamp_min(0)]] * s.w).sum(-1), torch.full_like(s.w[..., 0], 9.0)).cpu().numpy()
         step = (ndimage.maximum_filter(z, 7) - ndimage.minimum_filter(z, 7)) > 0.08       # at the shape's own edges two parts lie side by side
