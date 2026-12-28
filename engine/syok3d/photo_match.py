@@ -1,11 +1,13 @@
-"""Lamps and eyes that glow in the photo glow on the model. Works on a GLB, the photo's cut-out and the camera that scoring found.
+"""Lamps and eyes that glow in the photo glow on the model, and the model gets the photo's colours. Works on a GLB, the photo's
+cut-out and the camera that scoring found.
 
     data, facts = match(glb_bytes, photo_rgba, camera, glow=True)
+    data, facts = paint(glb_bytes, photo_rgba, camera, {name: drawn_rgba})
 
 TRELLIS.2 has no channel for light, so a lamp comes out as flat paint. Whether something in the photo glows or is only bright cannot
 be told from pixels alone: the caller says so (glow=True, from the vision step). Anything uncertain leaves the model as it was.
 
-Tried and left out: moving the whole model's colour towards the photo. On the first real model the median asked for +25 % red, +18 %
+Tried and left out: moving the whole model's colour towards the photo by one factor. On the first real model the median asked for +25 % red, +18 %
 green, +7 % blue: lighter, but the red armour got redder than in the photo. A photo's own light cannot be told from paint that way."""
 import io
 
@@ -36,6 +38,86 @@ def match(data, photo, camera, glow=False):
         return data, facts
     picture, facts["glow"] = light
     return glb.write(js, _add_glow(js, blob, _png(picture))), facts
+
+
+PAINT = 1024                                  # pixels of the colour correction (it is soft: the paint keeps its own detail)
+COVER = 0.5                                   # this much of the surface must be seen in the pictures, or the paint stays as it is
+
+
+def _linear(x):
+    return np.where(x <= .04045, x / 12.92, ((x + .055) / 1.055) ** 2.4)
+
+
+def _screen(x):
+    return np.where(x <= .0031308, x * 12.92, 1.055 * np.clip(x, 0, None) ** (1 / 2.4) - .055)
+
+
+def _soft(x, m, s):
+    w = np.maximum(ndimage.gaussian_filter(m.astype(np.float32), s), 1e-3)
+    return np.stack([ndimage.gaussian_filter(np.where(m, x[..., c], 0).astype(np.float32), s) / w for c in range(3)], -1)
+
+
+def paint(data, photo, camera, drawn):
+    """The colours of the photo and of the drawn sides on the model's own paint -> (GLB, facts). Every picture is laid over the model
+    from its own camera; where they overlap, the paint is multiplied so that its soft colour becomes the picture's: hue closely
+    (7 pixels), brightness only in broad areas (40 pixels), so that small shadows of the photo are not painted on. The paint's own detail
+    stays. Parts that no picture shows get the correction of the nearest similar paint, drawn halfway to the average one. With the
+    photo alone nothing is done: on the first real model that guess put a green patch on the side nobody saw."""
+    js, blob = glb.read(data)
+    facts = {"views": [], "seen": 0.0, "done": False}
+    first = total = None
+    for name, picture in {"photo": photo, **drawn}.items():
+        if name == "photo":
+            cam, weight = camera, 1.0
+        else:                                                                       # where was this one drawn from?
+            a = torch.tensor(np.asarray(picture.convert("RGBA"), np.float32) / 255, device=first.dev)
+            cam, weight = scoring.judge(first.p, first.f, {"front": scoring.Photo(a[..., :3], a[..., 3])}, health_view=False)["camera"], 0.5
+        if cam is None:
+            continue
+        s = _Scene(js, blob, picture, cam)
+        if first is None:
+            first = s
+            fid, w = raster.rasterise(s.uv * PAINT, torch.zeros(len(s.uv), device=s.dev), s.f, PAINT)
+            used = fid >= 0
+            tri = s.f[fid[used]]
+            pos = (s.p[tri] * w[used][..., None]).sum(1)
+            normal = F.normalize((raster.vertex_normals(s.p, s.f)[tri] * w[used][..., None]).sum(1), dim=1)
+            used = used.cpu().numpy()
+            own = np.asarray(s.base.resize((PAINT, PAINT)), np.float32)[used] / 255
+            total, seen = np.zeros_like(own), np.zeros(len(own), np.float32)
+        if s.fit < FIT:
+            continue
+        change, ok = s.change()
+        xy, z = s._project(pos)
+        facing = normal @ raster.view_axes(s.cam[0:1], s.cam[1:2])[2][0]
+        front = torch.where(s.fid >= 0, (s.z[s.f[s.fid.clamp_min(0)]] * s.w).sum(-1), torch.full_like(s.w[..., 0], -1e9))
+        front = F.max_pool2d(front[None, None], 3, 1, 1)[0, 0]
+        x, y = (t.cpu().numpy() for t in xy.long().clamp(0, VIEW - 1).unbind(1))
+        shows = (z <= front[y, x] + 0.02).cpu().numpy() & (facing > 0.25).cpu().numpy() & ok[y, x]
+        much = (weight * facing.clamp_min(0) ** 2).cpu().numpy() * shows
+        total, seen = total + change[y, x] * much[:, None], seen + much
+        facts["views"].append([name, round(s.fit, 3)])
+    known = seen > 0.05
+    facts["seen"] = round(float(known.mean()), 3) if len(known) else 0.0
+    if facts["seen"] < COVER:
+        return data, facts
+    total[known] /= seen[known][:, None]
+    if not known.all():
+        like = np.concatenate([pos.cpu().numpy() * 2.5, own * 4], 1)
+        some = np.random.default_rng(0).permutation(np.nonzero(known)[0])[:60000]
+        d, i = cKDTree(like[some]).query(like[~known], k=min(16, len(some)))
+        d, i = d.reshape(len(d), -1), i.reshape(len(i), -1)
+        near = 1 / (d + 0.05) ** 2
+        total[~known] = 0.5 * np.median(total[known], 0) + 0.5 * (total[some][i] * near[..., None]).sum(1) / near.sum(1)[:, None]
+    full = np.zeros((PAINT, PAINT, 3), np.float32)
+    full[used] = total
+    full = full[tuple(ndimage.distance_transform_edt(~used, return_distances=False, return_indices=True))]        # past the seams too
+    base = np.asarray(first.base, np.float32) / 255
+    size = first.base.size
+    gain = np.stack([np.asarray(Image.fromarray(full[..., c]).resize(size, Image.BILINEAR)) for c in range(3)], -1)
+    out = Image.fromarray((_screen((_linear(base) * np.exp(gain)).clip(0, 1)).clip(0, 1) * 255 + 0.5).astype(np.uint8))
+    facts["done"] = True
+    return glb.write(js, glb.with_pictures(js, blob, {first.base_index: (_png(out), "image/png")})), facts
 
 
 def _png(im):
@@ -134,6 +216,21 @@ class _Scene:
         out = torch.zeros(VIEW, VIEW, 3, device=self.dev)
         out[hit] = F.grid_sample(pic.permute(2, 0, 1)[None], (q * 2 - 1)[None, None], align_corners=False, padding_mode="border")[0, :, 0].T
         return out.cpu().numpy(), hit.cpu().numpy()
+
+    def change(self):
+        """log(picture / paint), soft, per pixel of the picture's square, and where it may be used. Lamps are left out."""
+        shown, hit = self._shown()
+        ok = hit & self.inside
+        for spot in glowing(self.rgb, self.inside):
+            ok &= ~ndimage.binary_dilation(spot, iterations=8)
+        want, have = _linear(self.rgb), _linear(shown)
+
+        def light(x):
+            return (x * [0.2126, 0.7152, 0.0722]).sum(-1, keepdims=True) + 0.004
+        a, b = _soft(want, ok, 7), _soft(have, ok, 7)
+        hue = np.log((a + 0.004) / light(a)) - np.log((b + 0.004) / light(b))
+        broad = np.log(light(_soft(want, ok, 40)) / light(_soft(have, ok, 40)))
+        return np.where(ok[..., None], hue.clip(-1.5, 1.5) + broad.clip(-1.2, 1.2), 0).astype(np.float32), ok
 
     # ---------------------------------------------------------------- glow
 

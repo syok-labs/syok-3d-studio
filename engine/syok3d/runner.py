@@ -240,7 +240,7 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
         if not made:
             raise RuntimeError("ComfyUI finished without a GLB.")
         step("Checking the file", 0.95)
-        data, facts = glb.finish(extra.shine(made[-1].read_bytes(), t), t["turn"], o["height_mm"])
+        data, facts = glb.finish(extra.colour(extra.shine(made[-1].read_bytes(), t), t), t["turn"], o["height_mm"])
         extra.last_look(data, pick)
         (d / f"model_{pick}.glb.tmp").write_bytes(data)
         (d / f"model_{pick}.glb.tmp").replace(d / f"model_{pick}.glb")
@@ -397,6 +397,21 @@ class Extra:
         out, ok = self.attempt("Making the lamps glow", go, 30)
         if ok:
             self.report["glow"] = out[1]["glow"]
+        return out[0] if ok else data
+
+    def colour(self, data, t):
+        """The colours of the photo and the drawn sides on the finished model."""
+        names = (self.report or {}).get("drawn") or []
+        if not self.on or not names or not t.get("camera") or self.run.left() < 60:
+            return data
+        from . import photo_match
+
+        def go(_):
+            return photo_match.paint(data, Image.open(self.run.d / "view_front.png"), t["camera"],
+                                     {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names})
+        out, ok = self.attempt("Matching the colours to the photo", go, 30)
+        if ok:
+            self.report["paint"] = out[1]
         return out[0] if ok else data
 
     def last_look(self, data, pick):

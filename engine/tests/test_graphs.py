@@ -121,7 +121,7 @@ def test_drawn_views_reach_every_sampler_with_their_strength():
         assert [g[f"weigh_{v}"]["inputs"]["strength"] for v in DRAWN] == [0.5, 0.25]
         assert g["drawn_back"]["inputs"]["image"] == "b.png" and g["cond_back"]["inputs"]["image"] == ["drawn_back", 0]
     assert t["structure"]["inputs"]["positive"] == t["stage_512"]["inputs"]["positive"] == r["stage_hr"]["inputs"]["positive"] == ["with_left", 0]
-    assert r["stage_tex"]["inputs"]["positive"] == ["stage_hr", 0] and t["structure"]["inputs"]["negative"] == ["cond", 1]
+    assert r["stage_tex"]["inputs"]["positive"] == ["cond", 0] and t["structure"]["inputs"]["negative"] == ["cond", 1]
     assert "back" not in t["score"]["inputs"] and t["score"]["inputs"]["front"] == ["view_front", 0]       # judged by the photo alone
 
 
