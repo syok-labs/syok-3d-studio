@@ -70,13 +70,13 @@ async function serve(route) {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const URL0 = `http://127.0.0.1:${server.address().port}/syok-3d-studio`;
   const errors = [], dialogs = []; let answer = [], ctx = null;
-  async function start({ signedIn = false, query = "", viewport = { width: 1280, height: 860 }, header = false, reducedMotion = "no-preference", expectEntry = true } = {}) {
+  async function start({ signedIn = false, query = "", viewport = { width: 1280, height: 860 }, header = false, splash = false, reducedMotion = "no-preference", expectEntry = true } = {}) {
     if (ctx) await ctx.close();
     ctx = await br.newContext({ viewport, reducedMotion, permissions: ["clipboard-read", "clipboard-write"] });
-    await ctx.addInitScript(([signedIn, header]) => {
-      try { localStorage.setItem("syok3d.splash", "off"); if (signedIn) { localStorage.setItem("syok_access_token", "stand-in"); localStorage.setItem("syok_refresh_token", "r"); localStorage.setItem("syok_token_expiry", String(Date.now() + 3600e3)); } } catch { /* ok */ }
+    await ctx.addInitScript(([signedIn, header, splash]) => {
+      try { if (!splash) localStorage.setItem("syok3d.splash", "off"); if (signedIn) { localStorage.setItem("syok_access_token", "stand-in"); localStorage.setItem("syok_refresh_token", "r"); localStorage.setItem("syok_token_expiry", String(Date.now() + 3600e3)); } } catch { /* ok */ }
       if (header) window.SYOK_HEADER_URL = "/syok-header.js";
-    }, [signedIn, header]);
+    }, [signedIn, header, splash]);
     if (THREE_DIR) await ctx.route("https://cdn.jsdelivr.net/npm/three@0.186.1/**", (r) => r.fulfill({ status: 200, contentType: "text/javascript", headers: { "access-control-allow-origin": "*" }, body: fs.readFileSync(path.join(THREE_DIR, r.request().url().split("/three@0.186.1/")[1])) }));
     await ctx.route(/\/v1\//, serve);
     const page = await ctx.newPage();
@@ -126,6 +126,15 @@ async function serve(route) {
     });
 
     // ------------------------------------------------------------ home, list, search
+    await t("opening window: the model of the month is on it only when the gallery may be seen; pressing it opens that model", async () => {
+      reset({ open: false }); let p = await start({ splash: true, expectEntry: false }); await p.waitForTimeout(1500);
+      assert.ok(await p.isVisible("#splash")); assert.equal(await p.locator("#glMonthStart").count(), 0, "a visitor sees it while closed");
+      reset(); p = await start({ splash: true }); await p.waitForSelector("#splash #glMonthStart .gl-card");
+      const want = await p.evaluate(() => window.SyokMesh3DGallery._st.front.month); assert.ok((await p.textContent("#glMonthStart")).includes(want.name));
+      await p.waitForFunction(() => { const i = document.querySelector("#glMonthStart img"); return i && i.naturalWidth > 0; });
+      if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, "gallery-month-start.png") });
+      await p.click("#glMonthStart .gl-card"); await p.waitForSelector("#glRemix"); assert.ok(!(await p.isVisible("#splash"))); assert.equal(await p.textContent("#glTitle"), want.name);
+    });
     await t("open gallery: rows, model of the month, this week's theme, categories; no model file is fetched by a list", async () => {
       reset(); page = await start(); assert.strictEqual(count(/^GET \/$/), 1, "asked once before anyone opens it");
       assert.strictEqual(await page.textContent("#glEntry"), "Gallery");
