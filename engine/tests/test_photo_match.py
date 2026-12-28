@@ -136,7 +136,7 @@ def test_the_model_gets_the_pictures_colours_only_when_they_cover_it(monkeypatch
 def painted(data, f):
     """The colour of every triangle in the file, (n, 3) in 0..255."""
     js, blob = glb.read(data)
-    pic = np.asarray(Image.open(io.BytesIO(glb.picture(js, blob, js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))).convert("RGB")).astype(float)
+    pic = np.asarray(Image.open(io.BytesIO(glb.picture(js, blob, js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))).convert("RGB").resize((SIDE, SIDE), Image.BOX)).astype(float)
     row, col = np.divmod(np.arange(len(f)), SIDE // CELL)
     return pic[row * CELL + 2, col * CELL + 2]
 
