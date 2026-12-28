@@ -117,7 +117,7 @@ def test_the_model_gets_the_pictures_colours_only_when_they_cover_it(monkeypatch
     drawn = {n: seen_from(v, f, c, red) for n, c in cams.items()}
     front = seen_from(v, f, CAM, red)
     where = iter(cams.values())
-    monkeypatch.setattr(photo_match.scoring, "judge", lambda *a, **k: {"camera": next(where)})     # finding cameras has its own tests
+    monkeypatch.setattr(photo_match, "where_from", lambda *a: next(where))                         # it has its own test
     out, facts = photo_match.paint(data, front, CAM, drawn)
     assert facts["done"] and facts["seen"] > 0.5 and [n for n, _ in facts["views"]] == ["photo", "back", "left", "right"]
 
@@ -136,7 +136,7 @@ def test_the_model_gets_the_pictures_colours_only_when_they_cover_it(monkeypatch
 def painted(data, f):
     """The colour of every triangle in the file, (n, 3) in 0..255."""
     js, blob = glb.read(data)
-    pic = np.asarray(Image.open(io.BytesIO(glb.picture(js, blob, js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))).convert("RGB")).astype(float)
+    pic = np.asarray(Image.open(io.BytesIO(glb.picture(js, blob, js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))).convert("RGB").resize((SIDE, SIDE), Image.BOX)).astype(float)
     row, col = np.divmod(np.arange(len(f)), SIDE // CELL)
     return pic[row * CELL + 2, col * CELL + 2]
 
@@ -148,7 +148,7 @@ def test_the_far_side_takes_the_photos_colour_not_the_shadow_of_a_drawn_picture(
     cams = {"back": [220.0, 10.0, 30.0], "right": [310.0, 5.0, 30.0]}       # a wagon's cloth: tan in the photo, blue shadow in the drawings
     drawn = {n: seen_from(v, f, c, blue) for n, c in cams.items()}
     where = iter(cams.values())
-    monkeypatch.setattr(photo_match.scoring, "judge", lambda *a, **k: {"camera": next(where)})
+    monkeypatch.setattr(photo_match, "where_from", lambda *a: next(where))                         # it has its own test
     out, facts = photo_match.paint(data, seen_from(v, f, CAM, warm), CAM, drawn)
     assert facts["done"] and facts["mirrored"] > 0.1
     c, mid = painted(out, f), v[f].mean(1)

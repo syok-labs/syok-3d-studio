@@ -415,8 +415,24 @@ class Extra:
             return photo_match.paint(data, Image.open(self.run.d / "view_front.png"), t["camera"],
                                      {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names})
         out, ok = self.attempt("Matching the colours to the photo", go, 30)
+        if not ok:
+            return data
+        self.report["paint"] = out[1]
+        return self.fine(out[0], t, names)
+
+    def fine(self, data, t, names):
+        """The sharp paint of the photo and the drawn sides, once the colours are right."""
+        found = self.report["paint"]
+        if not found["done"] or self.run.left() < 60:
+            return data
+        from . import detail
+
+        def go(check):
+            return detail.detail(data, Image.open(self.run.d / "view_front.png"), t["camera"],
+                                 {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, found["cameras"], check=check)
+        out, ok = self.attempt("Painting the hidden sides sharply", go, 30)
         if ok:
-            self.report["paint"] = out[1]
+            self.report["fine"] = out[1]
         return out[0] if ok else data
 
     def last_look(self, data, pick):
