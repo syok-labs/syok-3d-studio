@@ -398,8 +398,9 @@
   async function look(force) {
     if (gallery.busy) return; const who = signedIn();
     if (!force && gallery.who === who && Date.now() - gallery.at < (gallery.status ? 10 * 60000 : 60000)) return;
+    const G = root.SyokMesh3DGallery, shared = !gallery.at && !force && G && G.first; // the gallery asks the same on arrival: one question, not two
     gallery.busy = true; gallery.who = who; gallery.at = Date.now();
-    try { gallery.status = await http(API + "/"); } catch { gallery.status = null; } finally { gallery.busy = false; }
+    try { gallery.status = shared ? await G.first() : await http(API + "/"); } catch { gallery.status = null; } finally { gallery.busy = false; }
     paintButton();
   }
   const mayShare = () => !!(gallery.status && (gallery.status.open === true || gallery.status.founder === true));

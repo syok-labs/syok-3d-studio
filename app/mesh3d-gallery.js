@@ -520,6 +520,9 @@
     mount();
     return st.front;
   }
+  /** The first answer, asked for once and shared with the Share button (mesh3d-share.js). */
+  let asked = null;
+  const first = () => asked || (asked = check());
   const allowed = () => !!st.front && (st.front.open === true || st.front.founder === true);
   function entry(cls, id) {
     const b = el("button", { type: "button", class: cls, id, onclick: () => open() }, document.createTextNode("Gallery"));
@@ -544,13 +547,13 @@
     }
   }
 
-  window.SyokMesh3DGallery = { open, close, refresh, _st: st };
+  window.SyokMesh3DGallery = { open, close, refresh, first, _st: st };
 
   // ask the server once, after the Studio is on screen
   (function wait() {
     const a = api();
     if (a && a.App && a.App.apiRaw && ($("m3Pro") || $("m3GalleryBtn"))) {
-      check().then(() => { if (askedModel && allowed() && !st.box) return open(askedModel); }).catch(() => {});
+      first().then(() => { if (askedModel && allowed() && !st.box) return open(askedModel); }).catch(() => {});
       return;
     }
     setTimeout(wait, 400);
