@@ -196,7 +196,9 @@ def refine_graph(kind, files, state, seed, prefix, detail="standard", triangles=
           vae=["shape_vae", 0], target_resolution=d["resolution"])
     _sample(g, "shape_hr", _shape_model(g, kind, model), seed, k["hr"]["steps"], k["hr"]["cfg"], k["hr"]["scheduler"], "stage_hr", ["stage_hr", 2])
     g.add("mesh", "VaeDecodeShapeTrellis", samples=["shape_hr", 0], vae=["shape_vae", 0])
-    g.add("stage_tex", "Trellis2TextureStage", positive=["stage_hr", 0], negative=["stage_hr", 1], shape_latent=["shape_hr", 0])
+    # The paint comes from the photo alone: on the first real run the average over five pictures made it dark and washed out. (The stage
+    # sets everything it needs itself.) The drawn sides colour the model afterwards: photo_match.paint.
+    g.add("stage_tex", "Trellis2TextureStage", positive=["cond", 0] if drawn else ["stage_hr", 0], negative=["stage_hr", 1], shape_latent=["shape_hr", 0])
     _sample(g, "texture", model, (int(seed) + 1) % SEED_MAX, 12, 1.0, "normal", "stage_tex", ["stage_tex", 2])
     g.add("colours", "VaeDecodeTextureTrellis", samples=["texture", 0], vae=["tex_vae", 0], shape_subdivides=["mesh", 1])
     if d["export"] == "fast":

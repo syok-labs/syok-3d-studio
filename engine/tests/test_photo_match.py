@@ -100,3 +100,34 @@ def test_a_shiny_edge_is_not_a_light():
     assert photo_match.glowing(rgb, inside) == []
     rgb[180:200, 180:200] = [1, .7, .2]
     assert len(photo_match.glowing(rgb, inside)) == 1
+
+
+def seen_from(v, f, cam, rgb):
+    """The model photographed from `cam` with every triangle painted `rgb` (n, 3)."""
+    vt, ft = shapes.tensor(v[f].reshape(-1, 3), np.arange(3 * len(f)).reshape(-1, 3))
+    pic, m = raster.render(vt, ft, *cam, size=700, colours=torch.tensor(np.repeat(rgb, 3, 0), dtype=torch.float32))
+    return Image.fromarray((torch.cat([pic, m[..., None].float()], -1).numpy() * 255).astype(np.uint8), "RGBA")
+
+
+def test_the_model_gets_the_pictures_colours_only_when_they_cover_it(monkeypatch):
+    v, f = body(True)
+    data, lamp = model(v, f)
+    red = np.tile([.55, .2, .1], (len(f), 1))                               # the pictures are redder than the paint (90, 70, 50)
+    cams = {"back": [220.0, 10.0, 30.0], "left": [130.0, 5.0, 30.0], "right": [310.0, 5.0, 30.0]}
+    drawn = {n: seen_from(v, f, c, red) for n, c in cams.items()}
+    front = seen_from(v, f, CAM, red)
+    where = iter(cams.values())
+    monkeypatch.setattr(photo_match.scoring, "judge", lambda *a, **k: {"camera": next(where)})     # finding cameras has its own tests
+    out, facts = photo_match.paint(data, front, CAM, drawn)
+    assert facts["done"] and facts["seen"] > 0.5 and [n for n, _ in facts["views"]] == ["photo", "back", "left", "right"]
+
+    def ratio(x):
+        js, blob = glb.read(x)
+        pic = np.asarray(Image.open(io.BytesIO(glb.picture(js, blob, js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))).convert("RGB")).astype(float)
+        row, col = np.divmod(np.arange(len(f)), SIDE // CELL)
+        c = pic[row * CELL + 2, col * CELL + 2][~(lamp[0] | lamp[1])]
+        return np.median(c[:, 0] / c[:, 1])
+    assert ratio(data) < 1.4 and ratio(out) > 2.0                           # 90/70 = 1.3 became clearly red (.55/.2 = 2.75)
+    glb.facts(glb.finish(out)[0])                                           # still a sound file
+    alone, facts = photo_match.paint(data, front, CAM, {})
+    assert alone == data and not facts["done"]                              # one photo shows too little: nothing is guessed

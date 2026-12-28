@@ -235,3 +235,20 @@ def test_glow_is_asked_for_only_when_the_photo_glows(go, monkeypatch):
     monkeypatch.setattr(photo_match, "match", lambda *a, **k: 1 / 0)
     state, s, _ = go(Eyes({**FACTS, "glows": ["eyes"]}))
     assert state == "done" and "lamps glow did not work" in s["warnings"][0]
+
+
+def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model(go, monkeypatch):
+    from syok3d import photo_match
+    asked = []
+
+    def paint(data, photo, camera, drawn):
+        asked.append(sorted(drawn))
+        return data, {"done": True, "seen": 0.6, "views": []}
+    monkeypatch.setattr(photo_match, "paint", paint)
+    _, s, _ = go(Eyes(views=lambda v: v != "left"), tries="4")
+    assert asked == [["back", "back_left", "right"]] and s["inspector"]["paint"]["done"]
+    _, s, _ = go(Eyes(views=lambda v: False), tries="4")
+    assert len(asked) == 1
+    monkeypatch.setattr(photo_match, "paint", lambda *a: 1 / 0)
+    state, s, _ = go(Eyes(), tries="4")
+    assert state == "done" and any("colours" in w for w in s["warnings"])
