@@ -44,6 +44,10 @@ Open a 3D file (GLB/glTF, OBJ, STL, PLY), edit it, and download it again. Everyt
 - `NOTICE-manifold.md`: third-party notice for the Manifold cutting engine (Apache-2.0).
 - `NOTICE-gnm.md`: third-party notice for Google's GNM Head (Apache-2.0).
 
+## Community gallery
+
+A gallery of models to look at, open and remix (`app/mesh3d-gallery.js`). A shared model stays in its maker's own cloud storage; the gallery keeps a card with the file's SHA-256 and the browser checks it before a file is opened. Sharing (`app/mesh3d-share.js`) is off until the maker presses Share and ticks the boxes; the shared copy is cleaned of notes, names and picture metadata first, and models from services whose terms forbid it cannot be shared. Three AI judges look at eight pictures of the real file (`app/mesh3d-review.js`), then a person decides. The list of starter subjects and the judges' exam set are in `docs/community` and `tools/community`. Shared models are CC BY 4.0. The gallery's server is not in this repository; until it says the gallery is open, nothing of it is shown.
+
 ## Status
 
 This repository is where Syok 3D Studio's code is developed and tested. Every change is tested here first; syok-ai.com only takes 3D Studio files that match this repository's `main` and passed its tests.

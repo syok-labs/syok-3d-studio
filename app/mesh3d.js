@@ -22,7 +22,7 @@
   const HF_OFF = "Free Spaces are turned off (Settings → Advanced settings). Turn them on there, or add your own Space, to use this.";
   const SHEET = "sheet-mesh";
   // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
-  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-engine.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-engine.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js", "mesh3d-gallery.js", "mesh3d-share.js", "mesh3d-review.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
@@ -239,6 +239,7 @@
   <button class="btn small" type="button" id="m3Open">📂 Open 3D file</button>
   <button class="btn secondary small" type="button" id="m3PhotosBtn">📷 Photos → 3D</button>
   <button class="btn secondary small" type="button" id="m3SharedBtn">👥 Team models</button>
+  <button class="btn secondary small" type="button" id="m3GalleryBtn" hidden>Gallery</button>
   <span class="m3-chip" id="m3Name" hidden></span>
   <input type="file" id="m3File" accept=".glb,.gltf,.obj,.stl,.ply,image/*" hidden>
 </div>
@@ -389,11 +390,13 @@ ${aiCheckHtml(ai)}</div>`;
     if (r.rerounded) bits.push("its rounded edges were made with an earlier version of Round edges and have been worked out again, so they may differ slightly from before");
     return bits.join("; ");
   }
+  /** Where the model came from whose picture is used as the front photo ("Use the model on screen"), or null. */
+  const snapped = () => (S.photos && S.photos.front && S.photos.front.snap) || null;
   async function openFile(file, opts = {}) {
     setNote("Opening " + (file.name || "file") + "…", "");
     const model = await readFile(file);
     if (!opts.sheet) { S.alt = null; S.sheetId = null; }
-    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; paintAlt();
+    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; S.origin = opts.origin || (opts.snap && opts.snap.origin) || null; /* the gallery model this was remixed from never follows to another file */ if (opts.snap && window.SyokMesh3DShare) window.SyokMesh3DShare.made(S, opts.snap); paintAlt();
     V.framed = false;
     setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}${model.notes ? " Note: " + model.notes.slice(0, 3).join(" ") + (model.notes.length > 3 ? ` (and ${model.notes.length - 3} more)` : "") : ""}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
@@ -749,7 +752,7 @@ ${aiCheckHtml(ai)}</div>`;
     if (!views.some((v) => v.view === "front" || v.view === "back")) throw new Error("Add at least the front (or back) photo.");
     const model = await carve(views, hmm);
     const file = new File([C.toSTL(model)], "from-photos.stl", { type: "model/stl" });
-    await openFile(file, { open: false }); S.name = "from photos"; S.view = "edit"; render();
+    await openFile(file, { open: false, snap: snapped() }); S.name = "from photos"; S.view = "edit"; render();
     setNote(`✓ Shape built from ${views.length} photo${views.length === 1 ? "" : "s"}: ${C.sizeLine(model)}. Fine-tune it with words, or download the STL.`, "ok");
   }
   /** How much of a top (or bottom) picture's outline, stretched over the box, lies inside the plan outline of the carve made from the other views (0..1, "contain"), and the plain overlap ("iou"). The front and side carve is an upper bound for the plan, so a true plan view of the same object sits (almost) wholly inside it (an oval top inside a rounded-square plan scores about 1) and is not tiny next to it. */
@@ -821,7 +824,7 @@ ${aiCheckHtml(ai)}</div>`;
     const buf = await r.arrayBuffer();
     S.hfBusy = false; S.genMsg = "";
     if (auto) return { file: new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), name: "AI from photos" };
-    await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false }); S.name = "AI from photos"; S.view = "edit"; render();
+    await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false, snap: snapped() }); S.name = "AI from photos"; S.view = "edit"; render();
     setNote("✓ AI model ready. Type the real height (e.g. “the height is 120 mm”) so measurements are exact — AI guesses the shape, not the size.", "ok");
   }
 
@@ -907,7 +910,7 @@ ${aiCheckHtml(ai)}</div>`;
     S.tcBusy = false; S.tcMsg = "";
     const ext = pick.type.toLowerCase();
     if (auto) return { file: new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), name: "Tencent Hunyuan 3D" };
-    await openFile(new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), { open: false }); S.name = "Tencent Hunyuan 3D"; S.view = "edit"; render();
+    await openFile(new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), { open: false, snap: snapped() }); S.name = "Tencent Hunyuan 3D"; S.view = "edit"; render();
     setNote("✓ Tencent model ready. AI guesses the shape, not the size — type the real height (e.g. “the height is 120 mm”) so measurements are exact.", "ok");
   }
 
