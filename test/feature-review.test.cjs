@@ -45,8 +45,11 @@ const HOSTILE = '<img src=x onerror="window.__pwned=1">';
 const GOOD = model(0), OTHER = model(3);
 const card = (id, name, extra) => ({ id: id.padEnd(20, "0"), name, about: "", category: "animals", maker: { name: "Sam", id: "p1" }, stars: 0, remixes: 0, featured: false, starter: false, approvedAt: 0, licence: "CC BY 4.0", credit: "", remixedFrom: null, picture: "", size: GOOD.length, tris: 72, sha256: sha(GOOD), state: "pending", verdict: "", reports: 0, parent: "", ...extra });
 const W = {};
+const SWATCH = png(64, 64, (x, y) => ((x - 32) ** 2 + (y - 32) ** 2 < 500 ? [200, 90, 40] : [217, 217, 217]));
+const pic = (id, seed, state = "ok", extra) => ({ id, seed, model: "stand-in", at: 1, sha256: sha(id + seed), type: "image/png", size: SWATCH.length, kept: false, check: { state, why: state === "ok" ? [] : state === "wrong" ? ["It has 3 legs instead of 4."] : ["The check gave no usable answer."] }, ...extra });
+const subject = (id, name, extra) => ({ id, category: "animals", name, about: "A thing.", prompt: "A small friendly " + name + ", one single object, plain background", expect: { legs: 4, tail: 1 }, remixIdeas: [], first: true, picture: { model: "", seed: null, date: "" }, ...extra });
 function reset() {
-  Object.assign(W, { founder: true, calls: [], files: {}, queue: [], starters: { approved: 12, needed: 50 }, open: false, history: [], examPassed: false, states: {}, awarded: null, decided: [], posted: {}, judged: {}, failPictures: {}, slow: 0, reports: [], reportDone: [], uploads: [], settings: [], exam: [], examTable: { ok: true, examPassed: false, message: "The exam has not been run yet.", examples: 0, rows: [] }, picture: null, month: null });
+  Object.assign(W, { founder: true, calls: [], files: {}, queue: [], starters: { approved: 12, needed: 50 }, open: false, history: [], examPassed: false, states: {}, awarded: null, decided: [], posted: {}, judged: {}, failPictures: {}, slow: 0, reports: [], reportDone: [], uploads: [], settings: [], exam: [], examTable: { ok: true, examPassed: false, message: "The exam has not been run yet.", examples: 0, rows: [] }, picture: null, month: null, starterList: null, pics: [], made: [], kept: [], makeSlow: 0, running: 0, most: 0, plan: {}, dailyAt: 0, forbidMake: false, picsFail: "", left: 250, later: {} });
 }
 reset();
 function server(req, res, rest) {
@@ -71,6 +74,18 @@ function server(req, res, rest) {
     if (p === "/review/awards") return js({ ok: true, year: Number(new URLSearchParams(qs).get("year")), categories: { animals: { candidates: [card("cand", "Candidate fox", { stars: 4 })], confirmed: W.awarded }, toys: { candidates: [], confirmed: null } } });
     if (p === "/review/exam/one") { const b = JSON.parse(body); if (b.label === "explode") return js({ ok: false, message: "A candidate timed out." }, 500); W.exam.push(b); W.examTable = { ...W.examTable, examples: W.exam.length }; return js({ ok: true }); }
     if (p === "/review/exam") return js(W.examTable);
+    if (p === "/review/starter-pictures") return W.picsFail ? js({ ok: false, message: W.picsFail }, 500) : js({ ok: true, model: "stand-in", neurons: { picture: 109, check: 41 }, left: W.left, items: W.pics });
+    if (p === "/review/starter-picture" && req.method === "POST") {
+      const b = JSON.parse(body); W.made.push(b);
+      const no = (W.later[b.id] || []).shift(); if (no) return js({ ok: false, error: no, message: "Not just now: " + no }, no === "busy" ? 409 : 429);
+      if (W.forbidMake) return js({ ok: false, error: "forbidden", message: "Only Syok's review can do that." }, 403);
+      if (W.dailyAt && W.made.length >= W.dailyAt) return js({ ok: false, error: "daily_limit", message: "That is all the pictures for today." }, 429);
+      W.most = Math.max(W.most, ++W.running); if (W.makeSlow) await new Promise((r) => setTimeout(r, W.makeSlow)); W.running--;
+      const todo = W.plan[b.id] || [], what = todo.length ? todo.shift() : "ok"; if (what === "fail") return js({ ok: false, message: "The picture model did not answer." }, 502);
+      const item = pic(b.id, b.seed, what); W.pics = [...W.pics.filter((x) => x.id !== b.id), item]; return js({ ok: true, item });
+    }
+    if (p === "/review/starter-picture/keep") { const b = JSON.parse(body); W.kept.push(b); const no = (W.later.keep || []).shift(); if (no) return js({ ok: false, error: no, message: "Not just now: " + no }, 429); const item = W.pics.find((x) => x.id === b.id); item.kept = b.on; return js({ ok: true, item }); }
+    if (seg[0] === "starter-picture") { res.setHeader("Content-Type", "image/png"); return res.end(SWATCH); }
     js({ ok: false, message: "That page was not found." }, 404);
   });
 }
@@ -104,6 +119,9 @@ function server(req, res, rest) {
   try {
     const ctx = await br.newContext({ viewport: { width: 1280, height: 800 } }), errors = [], outside = [], dialogs = []; let yes = true;
     if (THREE_DIR) await ctx.route("https://cdn.jsdelivr.net/npm/three@0.186.1/**", (r) => r.fulfill({ status: 200, contentType: "text/javascript", headers: { "access-control-allow-origin": "*" }, body: fs.readFileSync(path.join(THREE_DIR, r.request().url().split("/three@0.186.1/")[1])) }));
+    // The project's own starter list and pictures, answered here: nothing goes to the internet.
+    await ctx.route("https://raw.githubusercontent.com/syok-labs/syok-3d-studio/main/docs/community/starters.json", (r) => r.fulfill({ status: W.starterList ? 200 : 404, headers: { "access-control-allow-origin": "*" }, body: W.starterList ? JSON.stringify({ version: 1, starters: W.starterList }) : "" }));
+    await ctx.route("https://raw.githubusercontent.com/syok-labs/syok-3d-studio/main/docs/community/pictures/**", (r) => r.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: SWATCH }));
     const page = await ctx.newPage(); page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => { if ((m.type() === "error" || /THREE\./.test(m.text())) && !/net::ERR|Failed to load resource|GPU stall/.test(m.text())) errors.push("console: " + m.text()); });
     page.on("dialog", (d) => { dialogs.push(d.message()); return yes ? d.accept() : d.dismiss(); }); page.on("request", (r) => { if (/example\.invalid/.test(r.url())) outside.push(r.url()); });
     await page.goto(`http://127.0.0.1:${web.address().port}/`); await page.waitForFunction(() => window.SyokMesh3DPro && window.SyokMesh3DPro.layout && window.SyokMesh3DReview, null, { timeout: 90000 });
@@ -274,6 +292,88 @@ function server(req, res, rest) {
       await openIt(); await ready(); await pictureCount(); await fits("waiting"); await shot("review-390-waiting"); await page.locator(".m3rv-approve").scrollIntoViewIfNeeded(); const b = await page.locator(".m3rv-approve").boundingBox(); assert.ok(b.y + b.height <= 800); await page.keyboard.press("r"); await fits("reject"); await shot("review-390-reject"); await page.evaluate(() => { document.querySelector(".m3rv-body").scrollTop = 420; }); await shot("review-390-verdict");
       for (const id of ["reports", "starters", "settings", "exam"]) { await tab(id); if (id === "starters") await page.setInputFiles("#m3rvStarterFiles", [path.join(tmp, "red_truck.glb"), path.join(tmp, "mystery.glb")]); if (id === "settings") { await page.click(".m3rv-search"); await page.waitForSelector("#m3rvFound .item"); } if (id === "exam") await page.waitForSelector("#m3rvExam table"); await fits(id); await shot("review-390-" + id); }
       await page.click(".m3rv-x"); assert.strictEqual(await page.$("#m3Review"), null);
+    });
+    // ------------------------------------------------------------- starter pictures (stand-in only: no picture is really made)
+    const inRepo = { model: "some/model", seed: 1, date: "2026-12-29" };
+    const LIST = () => [subject("animals-fox", "Red fox", { picture: inRepo }), subject("animals-owl", "Sleepy owl"), subject("animals-frog", "Happy frog"), subject("animals-cat", "Round cat"), subject("animals-dog", "Little dog"), subject("animals-bee", "Busy bee", { first: false }), subject("animals-ant", "Tiny ant", { first: false })];
+    const pics = async (extra) => { reset(); W.starterList = LIST(); Object.assign(W, extra); await page.setViewportSize({ width: 1366, height: 800 }); await openIt(); await tab("starters"); await page.waitForSelector("#m3rvPics .sp-card"); };
+    const count = () => text("#m3rvPicsCount"), cardText = (id) => text(`[data-sp="${id}"]`), summary = () => page.waitForSelector("#m3rvPicsSum", { timeout: 30000 }).then(() => text("#m3rvPicsSum"));
+    const loaded = () => page.waitForFunction(() => [...document.querySelectorAll(".sp-card img")].length > 0 && [...document.querySelectorAll(".sp-card img")].every((i) => { i.loading = "eager"; return i.complete && i.naturalWidth > 0; }) && !/Loading…/.test(document.getElementById("m3rvPics").textContent));
+    const ids = () => W.made.map((x) => x.id).sort();
+
+    await t("Starter pictures: opening the tab starts nothing; counts, estimate, the first ones and all of them", async () => {
+      await pics({ pics: [pic("animals-owl", 7, "ok")] }); await loaded(); await page.waitForTimeout(400);
+      assert.strictEqual(await count(), "Starter pictures: 2 of 5 ready"); assert.strictEqual(await text(".sp-make"), "Make the missing pictures (3)");
+      const cost = await text("#m3rvPicsCost"); assert.ok(cost.includes("3 × 150 = about 450 neurons, less than US$0.01 at US$0.011 per 1,000.") && cost.includes("Cloudflare gives 10,000 a day free"), cost);
+      assert.strictEqual(await page.$$eval(".sp-card", (x) => x.length), 5); assert.ok((await cardText("animals-fox")).includes("4 legs, 1 tail") && (await cardText("animals-fox")).includes("✓ Ready") && (await cardText("animals-cat")).includes("Not made yet"));
+      assert.ok((await page.getAttribute('[data-sp="animals-fox"] img', "src")).endsWith("/docs/community/pictures/animals-fox.webp")); assert.ok((await page.getAttribute('[data-sp="animals-owl"] img', "src")).startsWith("blob:"));
+      assert.strictEqual(call(new RegExp("^GET /starter-picture/animals-owl\\?v=" + pic("animals-owl", 7).sha256.slice(0, 8) + "$")), 1); assert.ok(await page.isDisabled('[data-sp="animals-cat"] .sp-keep'));
+      await page.click(".sp-all"); assert.strictEqual(await count(), "Starter pictures: 2 of 7 ready"); assert.strictEqual(await text(".sp-make"), "Make the missing pictures (5)"); await page.click(".sp-all"); assert.strictEqual(await count(), "Starter pictures: 2 of 5 ready");
+      assert.strictEqual(call(/^POST/), 0, "nothing was started"); assert.ok(await page.$("#m3rvStarterFiles"), "the upload part is still there");
+      assert.ok(await page.evaluate(() => !!(document.getElementById("m3rvPics").compareDocumentPosition(document.getElementById("m3rvCount")) & Node.DOCUMENT_POSITION_FOLLOWING)), "above the upload part"); await shut();
+    });
+    await t("Starter pictures: one press makes only the missing ones, at most 2 at a time", async () => {
+      await pics({ pics: [pic("animals-owl", 7, "ok")], makeSlow: 500 }); await page.click(".sp-make"); await page.waitForSelector(".sp-stop"); assert.ok(await page.isDisabled(".sp-make")); assert.ok(await page.isDisabled('[data-sp="animals-owl"] .sp-again'));
+      assert.ok(/Making…/.test(await cardText("animals-frog")) && /Waiting its turn/.test(await cardText("animals-dog"))); await shot("review-1366-pictures-running");
+      assert.strictEqual(await summary(), "Finished. 3 pictures made."); assert.strictEqual(W.most, 2); assert.deepStrictEqual(ids(), ["animals-cat", "animals-dog", "animals-frog"]);
+      const s = W.starterList[2]; assert.deepStrictEqual(W.made.find((x) => x.id === s.id), { id: s.id, prompt: s.prompt, expect: s.expect, seed: 1 });
+      assert.strictEqual(await count(), "Starter pictures: 5 of 5 ready"); assert.ok(await page.isDisabled(".sp-make")); assert.strictEqual(await page.$(".sp-stop"), null); assert.strictEqual(await page.$("#m3rvPicsCost"), null); await shut();
+    });
+    await t("Starter pictures: a wrong or unsure check is made again with the next seed, 3 tries at most, then Look at this one", async () => {
+      await pics({ pics: [pic("animals-owl", 7, "wrong")], plan: { "animals-frog": ["wrong", "ok"], "animals-cat": ["unknown", "wrong", "unknown"], "animals-dog": ["fail"] } });
+      assert.ok(/Look at this one/.test(await cardText("animals-owl")) && /3 legs instead of 4/.test(await cardText("animals-owl"))); await page.click(".sp-make"); assert.strictEqual(await summary(), "Finished. 6 pictures made, 1 failed, 2 still not ready.");
+      const seeds = (id) => W.made.filter((x) => x.id === id).map((x) => x.seed); assert.deepStrictEqual([seeds("animals-owl"), seeds("animals-frog"), seeds("animals-cat"), seeds("animals-dog")], [[8], [1, 2], [1, 2, 3], [1]]);
+      assert.ok(/✓ Check passed/.test(await cardText("animals-frog"))); const c = await cardText("animals-cat"); assert.ok(c.includes("Look at this one") && c.includes("no usable answer"), c);
+      assert.ok((await cardText("animals-dog")).includes("Not made: The picture model did not answer.")); assert.strictEqual(await count(), "Starter pictures: 3 of 5 ready"); await loaded(); await shot("review-1366-pictures"); await shut();
+    });
+    await t("Starter pictures: Stop lets the ones in hand finish and starts no more, not even another try", async () => {
+      await pics({ makeSlow: 800, plan: { "animals-owl": ["wrong"] } }); await page.click(".sp-make"); await page.waitForSelector(".sp-stop"); await page.click(".sp-stop"); assert.ok((await summary()).startsWith("Stopped. 2 pictures made")); await page.waitForTimeout(300);
+      assert.strictEqual(W.made.length, 2); assert.ok(await page.isEnabled(".sp-make")); assert.ok(/Not made yet/.test(await cardText("animals-dog"))); await shut();
+    });
+    await t("Starter pictures: closing the window stops the run", async () => {
+      await pics({ makeSlow: 500 }); await page.click(".sp-make"); await page.waitForSelector(".sp-stop"); await shut(); await page.waitForTimeout(1500); assert.strictEqual(W.made.length, 2);
+    });
+    await t("Starter pictures: the daily limit and a 403 stop everything with the server's sentence", async () => {
+      for (const [extra, say] of [[{ dailyAt: 1 }, "That is all the pictures for today."], [{ forbidMake: true }, "Only Syok's review can do that."]]) {
+        await pics(extra); await page.click(".sp-make"); assert.ok((await summary()).startsWith("Stopped. 0 pictures made")); await page.waitForTimeout(300);
+        assert.strictEqual(await text("#m3rvPicsHalt"), say); assert.ok(W.made.length <= 2, "no more than the two in hand: " + W.made.length); assert.strictEqual(await page.$(".sp-err"), null); await shut();
+      }
+    });
+    await t("Starter pictures: too_many and busy are waited out and sent again, not a try and not a failure; Stop ends a wait", async () => {
+      await pics({ later: { "animals-owl": ["too_many"], "animals-frog": ["busy"], keep: ["too_many"] }, plan: { "animals-owl": ["wrong", "wrong", "wrong"] } }); await page.click(".sp-make"); await page.waitForFunction(() => /Waiting a moment/.test(document.getElementById("m3rvPics").textContent));
+      assert.strictEqual(await summary(), "Finished. 6 pictures made, 1 still not ready."); const seeds = (id) => W.made.filter((x) => x.id === id).map((x) => x.seed); assert.deepStrictEqual([seeds("animals-owl"), seeds("animals-frog")], [[1, 1, 2, 3], [1, 1]]); assert.strictEqual(await page.$(".sp-err"), null);
+      await page.click('[data-sp="animals-frog"] .sp-keep'); await page.waitForFunction(() => /✓ Kept/.test(document.querySelector('[data-sp="animals-frog"]').textContent), null, { timeout: 15000 }); assert.deepStrictEqual(W.kept, [{ id: "animals-frog", on: true }, { id: "animals-frog", on: true }]); await shut();
+      await pics({ later: { "animals-owl": Array(9).fill("too_many"), "animals-frog": Array(9).fill("busy") } }); await page.click(".sp-make"); await page.waitForFunction(() => /Waiting a moment/.test(document.getElementById("m3rvPics").textContent)); await page.click(".sp-stop"); assert.strictEqual(await summary(), "Stopped. 0 pictures made, 4 still not ready."); assert.strictEqual(W.made.length, 2); assert.strictEqual(await page.$(".sp-err"), null); await shut();
+    });
+    await t("Starter pictures: Keep ticks and unticks; Make again makes that one, and asks before replacing a kept one", async () => {
+      await pics({ pics: [pic("animals-owl", 7, "wrong")] }); await page.click('[data-sp="animals-owl"] .sp-keep'); await page.waitForFunction(() => /✓ Kept/.test(document.querySelector('[data-sp="animals-owl"]').textContent));
+      assert.strictEqual(await count(), "Starter pictures: 2 of 5 ready"); assert.strictEqual(await page.getAttribute('[data-sp="animals-owl"] .sp-keep', "aria-pressed"), "true"); assert.ok(await page.evaluate(() => document.activeElement.classList.contains("sp-keep")), "the keyboard stays on the button");
+      yes = false; dialogs.length = 0; await page.click('[data-sp="animals-owl"] .sp-again'); assert.ok(/kept picture is replaced/.test(dialogs[0])); assert.strictEqual(W.made.length, 0); yes = true;
+      await page.click('[data-sp="animals-owl"] .sp-keep'); await page.waitForFunction(() => /Look at this one/.test(document.querySelector('[data-sp="animals-owl"]').textContent)); assert.deepStrictEqual(W.kept, [{ id: "animals-owl", on: true }, { id: "animals-owl", on: false }]);
+      await page.click('[data-sp="animals-owl"] .sp-again'); await summary(); assert.deepStrictEqual(W.made.map((x) => [x.id, x.seed]), [["animals-owl", 8]]);
+      await page.click('[data-sp="animals-fox"] .sp-again'); await page.waitForFunction(() => /Check passed/.test(document.querySelector('[data-sp="animals-fox"]').textContent)); assert.deepStrictEqual([W.made[1].id, W.made[1].seed], ["animals-fox", 2]); assert.ok((await page.getAttribute('[data-sp="animals-fox"] img', "src")).startsWith("blob:"), "the new one is shown, not the old one");
+      await page.click('[data-sp="animals-fox"] .sp-pic'); assert.ok(await page.$("#m3Review .big")); await page.keyboard.press("Escape"); assert.strictEqual(await page.$("#m3Review .big"), null); assert.ok(await page.$("#m3Review")); await shut();
+    });
+    await t("Starter pictures: text from the server or the list is only text", async () => {
+      reset(); W.starterList = [subject("animals-fox", HOSTILE, { expect: { [HOSTILE]: 1 } }), subject("animals-owl", "Owl")]; W.pics = [pic("animals-fox", 1, "wrong", { check: { state: "wrong", why: [HOSTILE] } })]; W.forbidMake = false; W.plan = {};
+      await openIt(); await tab("starters"); await page.waitForSelector(".sp-card"); assert.ok((await cardText("animals-fox")).includes(HOSTILE)); W.dailyAt = 1; await page.click(".sp-make"); await summary();
+      assert.strictEqual(await page.evaluate(() => window.__pwned), undefined); assert.strictEqual(await page.$$eval("#m3Review img[src=x]", (x) => x.length), 0); await shut();
+    });
+    await t("Starter pictures: when the list or the server fails it says so, the upload part still works, Try again works", async () => {
+      reset(); await openIt(); await tab("starters"); await page.waitForSelector(".sp-retry"); assert.ok(/could not be loaded \(404\)/.test(await body())); assert.ok(await page.$("#m3rvStarterFiles")); assert.ok(/12 of 50 approved/.test(await body()));
+      W.starterList = LIST(); W.picsFail = "Pictures are not ready yet."; await page.click(".sp-retry"); await page.waitForFunction(() => /Pictures are not ready yet/.test(document.getElementById("m3rvPics").textContent)); W.picsFail = ""; await page.click(".sp-retry"); await page.waitForSelector(".sp-card"); await shut();
+    });
+    await t("Starter pictures: the layout fits at 1366 and at 390 px, text at most 13.5 px", async () => {
+      const long = () => { const l = LIST(); l[1].name = "A very long starter model name that has to wrap inside its small card"; l[1].expect = { legs: 4, ears: 2, tail: 1, wheels: 0, horns: 2, eyes: 2 }; for (let i = 0; i < 55; i++) l.push(subject("toys-n" + i, "Toy " + i)); return l; };
+      for (const [w, h] of [[1366, 768], [390, 800]]) {
+        reset(); W.starterList = long(); W.pics = [pic("animals-owl", 7, "wrong"), pic("animals-frog", 2, "ok"), pic("animals-cat", 1, "ok", { kept: true })]; W.plan = { "animals-dog": ["fail"] };
+        await page.setViewportSize({ width: w, height: h }); await openIt(); await tab("starters"); await page.waitForSelector(".sp-card"); await loaded();
+        await page.click('[data-sp="animals-dog"] .sp-again'); await summary(); await loaded();
+        assert.strictEqual(await text(".sp-make"), "Make the missing pictures (57)");
+        const r = await page.evaluate(() => { const b = document.querySelector(".m3rv-body"), g = document.querySelector(".sp-grid"), W = document.documentElement.clientWidth; return { over: b.scrollWidth - b.clientWidth, gridOver: g.scrollWidth - g.clientWidth, out: [...document.querySelectorAll("#m3Review button, #m3Review input, #m3Review select, #m3Review .sp-card")].filter((e) => { const x = e.getBoundingClientRect(); return x.width && (x.left < -1 || x.right > W + 1); }).map((e) => e.className), big: [...document.querySelectorAll("#m3Review *")].filter((e) => parseFloat(getComputedStyle(e).fontSize) > 13.5).length, across: new Set([...g.children].slice(0, 12).map((c) => Math.round(c.getBoundingClientRect().x))).size, spill: [...g.children].filter((c) => c.scrollWidth > c.clientWidth || c.scrollHeight > c.clientHeight + 1).length, broken: [...g.querySelectorAll(".sp-btns")].filter((x) => new Set([...x.children].map((y) => y.offsetTop)).size > 1).length }; });
+        assert.deepStrictEqual({ ...r, across: undefined }, { over: 0, gridOver: 0, out: [], big: 0, across: undefined, spill: 0, broken: 0 }, w + " px"); assert.ok(w < 500 ? r.across === 2 : r.across >= 5, w + " px: " + r.across + " across");
+        await page.evaluate(() => { document.querySelector(".sp-grid").scrollTop = 0; }); await shot("review-" + w + "-pictures-full"); await shut();
+      }
     });
     await t("no page error over the whole session", () => assert.deepStrictEqual(errors, []));
   } finally { await br.close(); web.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
