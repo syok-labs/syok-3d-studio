@@ -1,5 +1,5 @@
 // The starter list and the judge exam of the community gallery. No engine, no network, no browser.
-// Run: node test/community-starters.test.cjs   (Python with numpy for the exam part; set PYTHON to choose it)
+// Run: node test/feature-starters.test.cjs   (Python with numpy for the exam part; set PYTHON to choose it)
 const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path"), { execFileSync } = require("child_process");
 const root = path.join(__dirname, "..");
 let pass = 0; const failed = []; const t = (name, fn) => { try { fn(); pass++; console.log(" ✓ " + name); } catch (e) { failed.push(name); console.log(" ✗ " + name + "\n    " + (e && e.message || e)); } };

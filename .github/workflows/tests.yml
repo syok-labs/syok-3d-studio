@@ -21,6 +21,8 @@ jobs:
       # jsdom and Playwright in ONE command: a second `npm install --no-save` removes what the first one put in.
       - run: npm install --no-save --no-audit --no-fund jsdom playwright three@0.186.1 assimpjs@0.0.10 gltf-validator@2.0.0-dev.3.10
       - run: npx playwright install --with-deps chromium
+      # numpy: tools/community/make_exam.py (test/feature-starters.test.cjs builds the judges' exam set)
+      - run: python3 -m pip install --quiet --break-system-packages numpy==2.5.5
       # The standalone page (syok-3d-studio/: index.html, studio.css, studio.js, bridge.js) and its two tests are all in THIS
       # repository, so they need nothing from the live site: they run first, before anything is fetched.
       # REQUIRE_BROWSER: a browser test that cannot find Playwright fails instead of skipping itself.
