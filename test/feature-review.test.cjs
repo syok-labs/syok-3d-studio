@@ -224,8 +224,14 @@ function server(req, res, rest) {
       await openIt(); await tab("starters"); assert.ok(/12 of 50 approved/.test(await body())); await page.setInputFiles("#m3rvStarterFiles", files);
       assert.strictEqual(await page.inputValue('[data-file="red_truck.glb"] input'), "Red truck"); assert.strictEqual(await page.inputValue('[data-file="red_truck.glb"] select'), "vehicles"); assert.strictEqual(await page.inputValue('[data-file="mystery.glb"] select'), ""); assert.ok(/Not a \.glb file/.test(await text('[data-file="notes.txt"]')));
       await page.fill('[data-file="SleepingCat.glb"] input', "Sleepy cat é"); await shot("review-1280-starters"); await page.click(".m3rv-upload"); await page.waitForFunction(() => /no shape/.test((document.querySelector('[data-file="bad_one_chair.glb"]') || {}).textContent || ""), null, { timeout: 30000 });
-      assert.deepStrictEqual(W.uploads.map((u) => [u.name, u.category, u.about, u.size, u.type]), [["Red truck", "vehicles", "", GOOD.length, "model/gltf-binary"], ["Sleepy cat é", "animals", "", GOOD.length, "model/gltf-binary"]]); assert.ok(/name and a category first/.test(await text('[data-file="mystery.glb"]')));
+      assert.deepStrictEqual(W.uploads.map((u) => [u.name, u.category, u.about, u.size > 100, u.type]), [["Red truck", "vehicles", "", true, "model/gltf-binary"], ["Sleepy cat é", "animals", "", true, "model/gltf-binary"]]); assert.ok(/name and a category first/.test(await text('[data-file="mystery.glb"]')));
       await page.selectOption('[data-file="mystery.glb"] select', "toys"); await page.click(".m3rv-upload"); await page.waitForFunction(() => /Uploaded/.test(document.querySelector('[data-file="mystery.glb"]').textContent)); assert.strictEqual(W.uploads.length, 3, "a finished one is not sent twice"); await shut();
+    });
+    await t("Starter models: the model on screen is added without a file on the computer, cleaned like a shared one", async () => {
+      await openIt(); await tab("starters"); assert.ok(await page.isDisabled(".m3rv-onscreen")); await shut();
+      await page.evaluate(() => { window.SyokMesh3DPro._act("new"); window.SyokMesh3D.api().S.name = "Little red car"; }); W.uploads = [];
+      await openIt(); await tab("starters"); await page.click(".m3rv-onscreen"); await page.waitForSelector('[data-file="Little red car.glb"]'); assert.strictEqual(await page.inputValue('[data-file="Little red car.glb"] select'), "vehicles");
+      await page.click(".m3rv-upload"); await page.waitForFunction(() => /Uploaded/.test(document.querySelector('[data-file="Little red car.glb"]').textContent)); assert.strictEqual(W.uploads.length, 1); assert.strictEqual(W.uploads[0].name, "Little red car"); await shut();
     });
     await t("Gallery settings: the Open switch is off with the reason until 50 starters and a passed exam", async () => {
       W.examPassed = true; await openIt(); await tab("settings"); assert.ok(await page.isDisabled("#m3rvOpen")); assert.ok(/50 starter models are approved \(12 so far\)/.test(await text("#m3rvOpenWhy")));
@@ -245,6 +251,13 @@ function server(req, res, rest) {
     const pick = (names) => page.setInputFiles("#m3rvExamFiles", names.map((n) => path.join(exam, n)));
     await t("Judge exam: a wrong or missing label sends nothing", async () => {
       await openIt(); await tab("exam"); W.exam = []; labels({ "one.glb": { label: "ok", truth: truth("yes") }, "gone.glb": { label: "x", truth: truth("no") }, "two.glb": { label: "y", truth: { shape: "maybe" } } }); await pick(["labels.json", "one.glb", "two.glb"]); await page.waitForFunction(() => /Nothing was sent/.test(document.getElementById("m3rvExamSay").textContent)); const s = await text("#m3rvExamSay"); assert.ok(/gone\.glb: the file is not there/.test(s) && /two\.glb: needs a label/.test(s), s); assert.strictEqual(W.exam.length, 0); await pick(["one.glb"]); await page.waitForFunction(() => /no labels\.json/.test(document.getElementById("m3rvExamSay").textContent));
+    });
+    await t("Judge exam with one press: the project's own examples are fetched, and one that is missing sends nothing", async () => {
+      const set = path.join(root, "docs", "community", "exam"), all = Object.keys(JSON.parse(fs.readFileSync(path.join(set, "labels.json"), "utf8"))); assert.strictEqual(all.length, 38); for (const n of all) assert.ok(fs.existsSync(path.join(set, n)), n);
+      const two = { "one.glb": { label: "press one", truth: truth("yes") }, "two.glb": { label: "press two", truth: truth("no") } }; let gone = true;
+      await ctx.route("https://raw.githubusercontent.com/syok-labs/syok-3d-studio/main/docs/community/exam/**", (r) => { const n = r.request().url().split("/").pop(); if (gone && n === "two.glb") return r.fulfill({ status: 404, body: "" }); return r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: n === "labels.json" ? JSON.stringify(two) : GOOD }); });
+      await openIt(); await tab("exam"); W.exam = []; await page.click(".m3rv-exam"); await page.waitForFunction(() => /could not be loaded/.test(document.getElementById("m3rvExamSay").textContent)); assert.strictEqual(W.exam.length, 0);
+      gone = false; await page.click(".m3rv-exam"); await page.waitForFunction(() => /Finished\./.test(document.getElementById("m3rvExamSay").textContent), null, { timeout: 60000 }); assert.deepStrictEqual(W.exam.map((x) => [x.label, x.pictures.length]), [["press one", 8], ["press two", 8]]);  await page.evaluate(() => localStorage.removeItem("syok.c3dExamDone")); W.exam = [];
     });
     await t("Judge exam from a folder: pictured one by one, a failure named, and a second go does only what is left", async () => {
       labels({ "one.glb": { label: "good goat", truth: truth("yes") }, "two.glb": { label: "explode", truth: truth("no") } }); W.exam = []; await page.setInputFiles("#m3rvFolder", exam);

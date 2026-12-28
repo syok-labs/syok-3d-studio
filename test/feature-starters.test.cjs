@@ -81,6 +81,10 @@ t("the same run gives the same bytes", () => {
   run(path.join(tmp, "b"));
   for (const f of fs.readdirSync(path.join(tmp, "a"))) assert.ok(fs.readFileSync(path.join(tmp, "a", f)).equals(fs.readFileSync(path.join(tmp, "b", f))), f);
 });
+t("the exam set in docs/community/exam is what the script makes", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exam-set-")); run(dir); const a = fs.readdirSync(dir).sort(), kept = path.join(root, "docs", "community", "exam"); assert.deepStrictEqual(fs.readdirSync(kept).sort(), a);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(kept, "labels.json"), "utf8")), JSON.parse(fs.readFileSync(path.join(dir, "labels.json"), "utf8"))); for (const f of a) assert.strictEqual(fs.statSync(path.join(kept, f)).size, fs.statSync(path.join(dir, f)).size, f);
+});
 t("without a folder it explains itself and fails", () => { assert.throws(() => execFileSync(python, ["-B", script], { stdio: "pipe" }), (e) => e.status === 2); });
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(failed.length ? `community-starters: ${pass} passed, ${failed.length} FAILED` : `community-starters: all ${pass} checks passed`); process.exit(failed.length ? 1 : 0);

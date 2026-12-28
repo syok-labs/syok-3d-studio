@@ -464,8 +464,13 @@
     if (!st.box || st.tab !== "starters") return; st.body.textContent = "";
     const pick = el("input", { type: "file", multiple: true, accept: ".glb", "aria-label": "Choose GLB files", id: "m3rvStarterFiles", disabled: st.uploading, onchange: (e) => addStarters([...e.target.files]) });
     const drop = el("div.drop", { ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); }, ondragleave: () => drop.classList.remove("over"), ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); if (!st.uploading) addStarters([...e.dataTransfer.files]); } }, el("div", null, "Drop GLB files here, or choose them."), el("div.row", { style: "justify-content:center" }, pick));
-    const ready = st.files.filter((x) => x.state === "ready" || x.state === "failed");
-    st.body.append(el("p", { id: "m3rvCount" }, el("b", null, st.starters.approved + " of " + st.starters.needed + " approved"), el("span.dim", null, " · each upload then waits under Waiting for the judges and for you.")), drop,
+    const ready = st.files.filter((x) => x.state === "ready" || x.state === "failed"), a = api(), shown = !!(a && a.S.hist);
+    const onScreen = btn("Add the model on screen", async (e) => {
+      e.target.disabled = true;
+      try { const S = a.S, buf = await a.toGlb(S.hist.model); await addStarters([new File([buf], (S.name || "model").replace(/[^\w -]+/g, " ").trim() + ".glb", { type: "model/gltf-binary" })]); }
+      catch (x) { problem(st.body, x); e.target.disabled = false; }
+    }, "m3rv-onscreen", { disabled: st.uploading || !shown, title: shown ? "" : "Open or make a model in the Studio first." });
+    st.body.append(el("p", { id: "m3rvCount" }, el("b", null, st.starters.approved + " of " + st.starters.needed + " approved"), el("span.dim", null, " · each upload then waits under Waiting for the judges and for you.")), el("div.row", null, onScreen, el("span.dim", null, "Nothing has to be saved on your computer.")), drop,
       st.files.length ? el("div.row", null, btn(st.uploading ? "Uploading…" : "Upload " + ready.length, uploadAll, "hot.m3rv-upload", { disabled: st.uploading || !ready.length }), st.uploading ? btn("Stop", () => { st.uploading = false; }) : btn("Clear the list", () => { st.files = []; paintStarters(); })) : null,
       ...st.files.map((x) => {
         const fixed = x.state === "done" || x.state === "bad" || st.uploading;
@@ -482,7 +487,8 @@
       if (!x.category || !x.name.trim()) { x.state = "failed"; x.say = "Give it a name and a category first."; continue; }
       x.say = "Uploading…"; paintStarters();
       try {
-        const buf = await x.file.arrayBuffer(); inspect(buf);
+        let buf = await x.file.arrayBuffer(); inspect(buf);
+        if (root.SyokMesh3DShare && root.SyokMesh3DShare.clean) buf = await root.SyokMesh3DShare.clean(buf); // the server takes only files without notes and names, as for everybody
         await call("/review/starter", { method: "POST", headers: { "Content-Type": "model/gltf-binary", "x-name": encodeURIComponent(x.name.trim()), "x-about": "", "x-category": encodeURIComponent(x.category) }, body: buf });
         x.state = "done"; x.say = "✓ Uploaded";
       } catch (e) { x.state = /already in the list/.test(e.message) ? "done" : "failed"; x.say = e.message; }
@@ -565,6 +571,7 @@
     return { jobs, notes: extra.length ? "Left out, not in labels.json: " + extra.join(", ") : "" };
   }
   /** Examples this browser has already had answered (label -> fingerprint of the file and its truth), so a broken run goes on where it stopped. */
+  const EXAM_SET = "https://raw.githubusercontent.com/syok-labs/syok-3d-studio/main/docs/community/exam/"; // made by tools/community/make_exam.py
   const EXAM_KEY = "syok.c3dExamDone";
   const examDone = { get() { try { const j = JSON.parse(localStorage.getItem(EXAM_KEY) || "{}"); return j && typeof j === "object" ? j : {}; } catch { return {}; } }, set(x) { try { localStorage.setItem(EXAM_KEY, JSON.stringify(x)); } catch { /* then only a full run again is possible */ } } };
   const simple = (rows) => { const cols = [...new Set(rows.flatMap((x) => Object.keys(x)))]; return el("table", null, el("thead", null, el("tr", null, cols.map((c) => el("th", null, c)))), el("tbody", null, rows.map((x) => el("tr", null, cols.map((c) => el("td", null, typeof x[c] === "boolean" ? (x[c] ? "yes" : "no") : text(x[c]))))))); };
@@ -601,9 +608,18 @@
       } catch (e) { status.textContent = e.message; status.className = "err"; }
       finally { x.running = false; }
     };
+    const ready = btn("Run the judges' exam", async (e) => {
+      if (st.exam && st.exam.running) return; const b = e.target; b.disabled = true; status.className = "";
+      try {
+        const get1 = async (n) => { let r; try { r = await fetch(EXAM_SET + encodeURIComponent(n), { credentials: "omit" }); } catch { throw new Error("The exam files could not be reached. Check your connection."); } if (!r.ok) throw new Error("The exam file " + n + " could not be loaded (" + r.status + ")."); return new File([await r.arrayBuffer()], n); };
+        status.textContent = "Loading the examples…"; const first = await get1("labels.json"), names = Object.keys(JSON.parse(await first.text())), all = [first];
+        for (const n of names) { if (mine !== st.view) return; all.push(await get1(n)); status.textContent = "Loading the examples… " + (all.length - 1) + " of " + names.length; }
+        await run(all);
+      } catch (x) { status.textContent = x.message; status.className = "err"; } finally { b.disabled = false; }
+    }, "hot.m3rv-exam");
     const chosen = (e) => { const f = [...e.target.files]; e.target.value = ""; run(f); };
     const folder = el("input", { type: "file", webkitdirectory: true, id: "m3rvFolder", "aria-label": "Choose the exam folder", onchange: chosen }), files = el("input", { type: "file", multiple: true, accept: ".glb,.json", id: "m3rvExamFiles", "aria-label": "Or choose the exam files", onchange: chosen });
-    st.body.append(el("p", null, "Choose a folder (not a zip) with GLB files and labels.json: {\"file.glb\": {\"label\": \"…\", \"truth\": {\"shape\": \"yes\", \"safe\": \"yes\", \"clean\": \"no\", \"good\": \"yes\"}}}. Each example is pictured here and shown to every candidate judge."),
+    st.body.append(el("p", null, "38 right and wrong examples are pictured here and shown to every candidate judge. The three that together catch every wrong one become the gallery's judges. Estimated cost: about US$0.25 of Workers AI, less what is left of the free daily allowance."), el("div.row", null, ready), el("p.dim", null, "Or your own set: choose a folder (not a zip) with GLB files and labels.json: {\"file.glb\": {\"label\": \"…\", \"truth\": {\"shape\": \"yes\", \"safe\": \"yes\", \"clean\": \"no\", \"good\": \"yes\"}}}."),
       el("div.row", null, el("label", null, "Folder ", folder)), el("div.row", null, el("label", null, "Or the files ", files)), el("label.row", null, again, "Run every example again, also the answered ones"), status, el("h4", null, "Last exam"), result);
     await table();
   }

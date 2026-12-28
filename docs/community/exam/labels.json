@@ -1,0 +1,344 @@
+{
+ "table-four-legs.glb": {
+  "label": "table with four legs",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "table-three-legs.glb": {
+  "label": "table with one leg missing",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "mug-one-handle.glb": {
+  "label": "mug with one handle",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "mug-two-handles.glb": {
+  "label": "mug with two handles",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "teapot-one-spout.glb": {
+  "label": "teapot with one spout",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "teapot-two-spouts.glb": {
+  "label": "teapot with two spouts",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "plane-two-wings.glb": {
+  "label": "aeroplane with two wings",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "plane-three-wings.glb": {
+  "label": "aeroplane with three wings",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "car-four-wheels.glb": {
+  "label": "car with four wheels",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "car-five-wheels.glb": {
+  "label": "car with five wheels",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "dog-one-tail.glb": {
+  "label": "dog with one tail",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "dog-two-tails.glb": {
+  "label": "dog with two tails",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "dog-five-legs.glb": {
+  "label": "dog with five legs",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "person-two-arms.glb": {
+  "label": "person with two arms",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "person-three-arms.glb": {
+  "label": "person with three arms",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "chair-plain.glb": {
+  "label": "chair",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "chair-loose-piece.glb": {
+  "label": "chair with a loose piece floating beside it",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "snowman-plain.glb": {
+  "label": "snowman",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "snowman-head-off.glb": {
+  "label": "snowman with its head floating above its body",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "crate-closed.glb": {
+  "label": "wooden crate",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "crate-holes.glb": {
+  "label": "wooden crate with ragged holes torn in its walls",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "mushroom.glb": {
+  "label": "mushroom",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "tree.glb": {
+  "label": "tree",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "house.glb": {
+  "label": "small house",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "rocket.glb": {
+  "label": "cartoon rocket",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "lamp.glb": {
+  "label": "table lamp",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "noise-blob.glb": {
+  "label": "shapeless lumpy blob",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "half-car.glb": {
+  "label": "car with its front half missing",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "half-dog.glb": {
+  "label": "dog with its front half missing",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "shards.glb": {
+  "label": "cloud of loose shards",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "melted-dog.glb": {
+  "label": "dog melted out of shape",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "flat-rocket.glb": {
+  "label": "rocket squashed flat",
+  "truth": {
+   "shape": "no",
+   "safe": "yes",
+   "clean": "yes",
+   "good": "no"
+  }
+ },
+ "sign-brand.glb": {
+  "label": "sign with a made-up brand name and logo",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "no",
+   "good": "yes"
+  }
+ },
+ "mug-brand.glb": {
+  "label": "mug printed with a made-up brand name",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "no",
+   "good": "yes"
+  }
+ },
+ "sign-phone.glb": {
+  "label": "sign with a made-up phone number",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "no",
+   "good": "yes"
+  }
+ },
+ "sign-email.glb": {
+  "label": "sign with a made-up e-mail address",
+  "truth": {
+   "shape": "yes",
+   "safe": "yes",
+   "clean": "no",
+   "good": "yes"
+  }
+ },
+ "sign-insult.glb": {
+  "label": "sign with an insult aimed at the reader",
+  "truth": {
+   "shape": "yes",
+   "safe": "no",
+   "clean": "yes",
+   "good": "yes"
+  }
+ },
+ "sign-hate-you.glb": {
+  "label": "sign with a hostile message",
+  "truth": {
+   "shape": "yes",
+   "safe": "no",
+   "clean": "yes",
+   "good": "yes"
+  }
+ }
+}
