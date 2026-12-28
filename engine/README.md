@@ -2,7 +2,7 @@
 
 **Syok 3D engine (based on Microsoft TRELLIS.2)** turns one photo, or four pictures of a character (front, left, back, right), into a textured 3D model. It runs in **your own** [Modal](https://modal.com) account. Your pictures go to your account only, and Modal bills you for the seconds the GPU works.
 
-> **Status: one real run so far** (28 December 2026): one photo, 4 tries, `standard`, 94 GPU seconds, about US$0.06 plus the wait before the machine switches off. The steps of `check=full` have not run on a GPU yet. Times and costs marked "estimate" below are not our measurements.
+> **Status: real runs on 27 and 28 December 2026** (boar, wagon, farmer; 4 tries, `standard`, `check=full`): 299 to 483 GPU seconds, about US$0.20 to US$0.33 a picture, right number of legs, wheels and tails in all three. Remix (`change`) and the newest colour step have not run on a GPU yet. Times and costs marked "estimate" below are not our measurements.
 
 ## What it does that a plain copy does not
 
@@ -91,12 +91,16 @@ For each try the engine searches for the camera your photo was taken from, then 
 
 It judges form, not colour, and it cannot know what the back of your object looks like: neither can the model, which makes it up.
 
+## Remix: change it in words
+
+Send `change` with one picture (at most 300 characters), for example `make it a blue robot wolf`. Qwen-Image-Edit-2511 changes the picture first, from the same camera angle, and everything after that uses the new picture. It needs the `understand` files. When the change cannot be drawn, the run stops there and no model is made. In the studio: **Use the model on screen**, type the change, then **Make**. In a terminal: `modal run app.py::make --photo x.png --change "make it a blue robot wolf"`.
+
 ## What `check=full` adds
 
 1. **It looks at the photo first.** A vision AI (Qwen3-VL-8B, on the same machine, no key needed) notes what is there and how many of each part, for example 4 legs, 2 ears, 1 tail. What the photo shows wins over what is normal: a dragon with two heads keeps both.
 2. **It draws the sides you did not photograph** (back, left, right, back left) with Qwen-Image-Edit-2511 and keeps only drawings that fit those notes. Half of the tries get them next to your photo. ComfyUI averages the network's answer over the pictures at every step: your photo counts 1, each drawing 0.25, so all four together never outweigh it. That is proven on ComfyUI's own code with a tiny network (`tests/comfy_check/averaging.py`), not yet with the real one.
 3. **It inspects the tries**, the best-scoring one first, until one is clean. It draws each from ten sides and asks the vision AI for a box around every leg, ear or tail. Too many of something, seen twice, rejects the try. A part that must be there once is then taken off the model and looked for again, because the AI puts one box around two tails that are close together. Rejected tries cannot win. If all are rejected there is one more round when time allows; if none passes you get the best one with a clear warning. Something that cannot be found (it may only be hidden) is a warning, not a rejection.
-4. **The colours come from the pictures.** The paint is made from your photo alone, then its soft colours are matched to the photo and the drawn sides, each laid over the model from its own camera. When they cover less than half of the surface, nothing is changed.
+4. **The colours come from the pictures.** The paint is made from your photo alone, then its soft colours are matched to the photo and the drawn sides, each laid over the model from its own camera. The photo comes first: where the model has the same part on its other side, that side gets the photo's correction too. Every paint (cloth, metal, wood) gets its own hue, so nothing bleeds over an edge. When the pictures cover less than half of the outside, nothing is changed.
 5. **Lamps glow**: what shines in the photo gets a glow map, also on the far side when the model is the same there.
 
 Each of these can fail or run out of time without losing the job: the model is then made without it and a warning says so. The limit of GPU seconds for one run stays the same. **First GPU run (28 December 2026, one picture, 4 tries, `standard`): 446 GPU seconds, about US$0.30**, of which 28 s looking at the photo, 75 s drawing, 64 s making the tries, 116 s checking two of them, 97 s finishing. The model had one tail where version 1 gave it two. Its paint was too dark, which point 4 is for; point 4 itself is proven on that run's files, not yet inside a run.

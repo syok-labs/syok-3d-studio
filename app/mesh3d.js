@@ -105,8 +105,9 @@
     camera.position.set(180, 140, 220);
     const controls = new t.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.dampingFactor = 0.12;
     scene.add(new t.HemisphereLight(0xffffff, 0x334455, 1.1));
-    const key = new t.DirectionalLight(0xffffff, 1.6); key.position.set(200, 300, 150); scene.add(key);
-    const fill = new t.DirectionalLight(0xffffff, 0.5); fill.position.set(-200, 100, -150); scene.add(fill);
+    // The lamps turn with the camera, so the back of a model is lit as well as its front (it used to lie in shadow and look badly painted).
+    const key = new t.DirectionalLight(0xffffff, 1.6), fill = new t.DirectionalLight(0xffffff, 0.5); scene.add(key); scene.add(fill);
+    scene.onBeforeRender = (r, sc, cam) => { const q = cam.quaternion; key.position.set(200, 300, 150).applyQuaternion(q); fill.position.set(-200, 100, -150).applyQuaternion(q); const b = key.userData.back = (key.userData.back || new t.Vector3()).set(0, 0, 1).applyQuaternion(q); if (scene.environmentRotation) scene.environmentRotation.y = Math.atan2(b.x, b.z); key.updateMatrixWorld(); fill.updateMatrixWorld(); };
     const group = new t.Group(); scene.add(group);
     Object.assign(V, { renderer, scene, camera, controls, group, host, meshes: [], framed: false });
     const ro = new ResizeObserver(() => sizeViewer()); ro.observe(host); V.ro = ro; sizeViewer();

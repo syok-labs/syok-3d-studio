@@ -17,7 +17,7 @@ def links_ok(g):
 
 def test_every_example_is_joined_up_and_allowed():
     ex = graphs.examples()
-    assert len(ex) == 18
+    assert len(ex) == 19
     for name, g in ex.items():
         links_ok(g)
         assert guard.check_graph(g) == [], name

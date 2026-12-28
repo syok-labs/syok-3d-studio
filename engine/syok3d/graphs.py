@@ -1,8 +1,9 @@
 """The ComfyUI workflows, built in code (API format, the body of POST /prompt).
 
-Up to four graphs per job, all in one ComfyUI process so that the models are loaded once:
+Up to five graphs per job, all in one ComfyUI process so that the models are loaded once:
     mask_graph     background removal -> a black/white mask per picture
     views_graph    the sides the photo does not show, drawn by Qwen-Image-Edit-2511, and a mask of each (check=full only)
+    change_graph   Remix: the picture changed as one sentence says, and its mask (only when a change was asked for)
     tries_graph    N structures and 512 previews in one batch -> scored, previews and one small state file per try
     refine_graph   one try's state file -> 1024 or 1536 shape -> texture -> GLB
 Sampler settings: single photo = the model card of voyager-so/TRELLIS.2-Turbo (structure 12 steps CFG 7.5 with the guidance
@@ -28,6 +29,9 @@ DRAW = {"unet": "qwen_image_edit_2511_int8_convrot.safetensors", "text": "qwen_2
         "fast": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"}
 DRAWN = {"back": "<sks> back view eye-level shot medium shot", "left": "<sks> left side view eye-level shot medium shot",
          "right": "<sks> right side view eye-level shot medium shot", "back_left": "<sks> back-left quarter view eye-level shot medium shot"}
+# Said after the person's own sentence. Without the last one the edit model writes nonsense letters on signs and lids.
+CHANGE = ("Keep everything else, the camera angle and the plain light grey background as they are. Show one whole object, nothing cut off. "
+          "No writing, letters or logos.")
 DRAWN_STRENGTH = 0.25                         # against 1.0 for the photo: four drawn views together weigh as much as it, never more
 
 
@@ -59,9 +63,20 @@ def views_graph(front_file, prompts, seed, prefix):
     of the blueprint's encoded picture. The blueprint's "reference method" nodes are not needed: Comfy-Org's file carries the setting."""
     if not prompts:
         raise ValueError("No view to draw.")
+    return _draw_graph(front_file, prompts, seed, prefix, DRAW["angles"])
+
+
+def change_graph(front_file, words, seed, prefix):
+    """Remix: the object changed as the person's sentence says, seen from the same place. Same model and picture as views_graph, but
+    without the angles LoRA, which only knows its own few words. Saves <prefix>_changed_... and its mask."""
+    return _draw_graph(front_file, {"changed": f"{words.strip().rstrip('.')}. {CHANGE}"}, seed, prefix, None)
+
+
+def _draw_graph(front_file, prompts, seed, prefix, angles):
     g = Graph()
     model = g.add("draw_unet", "UNETLoader", unet_name=DRAW["unet"], weight_dtype="default")
-    model = g.add("draw_angles", "LoraLoaderModelOnly", model=model, lora_name=DRAW["angles"], strength_model=0.9)
+    if angles:
+        model = g.add("draw_angles", "LoraLoaderModelOnly", model=model, lora_name=angles, strength_model=0.9)
     model = g.add("draw_fast", "LoraLoaderModelOnly", model=model, lora_name=DRAW["fast"], strength_model=1.0)
     model = g.add("draw_shift", "ModelSamplingAuraFlow", model=model, shift=3.1)
     model = g.add("draw_norm", "CFGNorm", model=model, strength=1.0)
@@ -240,6 +255,7 @@ def examples():
     drawn = {v: (f"{v}.png", DRAWN_STRENGTH) for v in DRAWN}
     out["ask"] = ask_graph("qwen3vl_8b_int8_convrot.safetensors", [("front.png", "What is this?"), ("front.png", "Where?"), ("back.png", "Where?")], 50)
     out["views"] = views_graph("front.png", DRAWN, 7, "job/drawn")
+    out["change"] = change_graph("front.png", "Make it blue", 7, "job/new")
     out["tries_photo_drawn"] = tries_graph("photo", one, 2, 7, "job", drawn=drawn)
     for detail in DETAIL:
         out[f"refine_photo_{detail}_drawn"] = refine_graph("photo", one, "job/try_0.safetensors", 7, "job/model", detail, drawn=drawn)

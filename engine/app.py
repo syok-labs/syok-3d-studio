@@ -241,7 +241,7 @@ def _save(job, out):
     print(json.dumps(st, indent=1))
     folder = Path(out).resolve().parent
     seen = st.get("inspector") or {}
-    for name in [f"drawn_{v}.png" for v in seen.get("drawn", [])] + [f"refused_{v}.png" for v in seen.get("refused", [])]:
+    for name in ["changed.png"] * bool(st["state"] == "done" and st["options"].get("change")) + [f"drawn_{v}.png" for v in seen.get("drawn", [])] + [f"refused_{v}.png" for v in seen.get("refused", [])]:
         (folder / f"{Path(out).stem}-{name}").write_bytes(read_job.remote(job, name))
     for t in st["tries"]:
         (folder / f"{Path(out).stem}-try{t['try'] + 1}.png").write_bytes(read_job.remote(job, f"try_{t['try']}.png"))
@@ -253,11 +253,13 @@ def _save(job, out):
 @app.local_entrypoint()
 def make(photo: str = "", front: str = "", left: str = "", back: str = "", right: str = "", out: str = "model.glb", tries: int = 4,
          detail: str = "standard", triangles: int = 200000, texture: int = 2048, seed: int = -1, height_mm: float = 0.0, watertight: bool = False,
-         check: str = "full"):
-    """PAID. One picture (--photo) or a character sheet (--front --left --back --right) -> a GLB and a picture of every try."""
+         check: str = "full", change: str = ""):
+    """PAID. One picture (--photo) or a character sheet (--front --left --back --right) -> a GLB and a picture of every try.
+    --change "make it a blue robot wolf": the object in the picture is changed so first (Remix)."""
     sent = {k: Path(p).read_bytes() for k, p in (("photo", photo), ("front", front), ("left", left), ("back", back), ("right", right)) if p}
     options = {"tries": str(tries), "detail": detail, "triangles": str(triangles), "texture": str(texture), "seed": str(seed) if seed >= 0 else "",
-               "height_mm": f"{height_mm:.3f}" if height_mm else "", "watertight": "yes" if watertight else "", "check": check}
+               "height_mm": f"{height_mm:.3f}" if height_mm else "", "watertight": "yes" if watertight else "", "check": check,
+               "change": change}
     job = new_job.remote(sent, options)
     print("JOB ID:", job)
     began = time.time()
