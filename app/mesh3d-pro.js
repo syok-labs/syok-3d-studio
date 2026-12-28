@@ -604,7 +604,7 @@
     const cv = V.renderer.domElement, stream = cv.captureStream(30), mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((x) => MediaRecorder.isTypeSupported(x)); if (!mime) throw new Error("This browser cannot record WebM video.");
     const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 }), chunks = []; rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     const done = new Promise((r) => { rec.onstop = r; }); const wasSpin = st.spin; V.controls.autoRotate = false; const tg = V.controls.target, cam = V.camera, off = cam.position.clone().sub(tg), N = 180; rec.start(); a.setNote("Recording a 6 second turntable…", "");
-    for (let i = 0; i < N; i++) { const ang = (i / N) * Math.PI * 2, c = Math.cos(ang), s = Math.sin(ang); cam.position.set(tg.x + off.x * c + off.z * s, tg.y + off.y, tg.z - off.x * s + off.z * c); cam.lookAt(tg); if (V.aim) V.aim(); V.renderer.render(V.scene, cam); await new Promise((r) => setTimeout(r, 33)); }
+    for (let i = 0; i < N; i++) { const ang = (i / N) * Math.PI * 2, c = Math.cos(ang), s = Math.sin(ang); cam.position.set(tg.x + off.x * c + off.z * s, tg.y + off.y, tg.z - off.x * s + off.z * c); cam.lookAt(tg); V.renderer.render(V.scene, cam); await new Promise((r) => setTimeout(r, 33)); }
     cam.position.copy(tg).add(off); cam.lookAt(tg); rec.stop(); await done; V.controls.autoRotate = wasSpin;
     saveBlob(new Blob(chunks, { type: "video/webm" }), safeName(a) + "-turntable.webm"); a.setNote("Saved a turntable video (WebM). Most phones and editors open it; use a free converter for MP4.", "ok");
   }

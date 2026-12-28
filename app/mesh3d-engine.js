@@ -79,8 +79,8 @@
     const c = document.createElement("canvas"); c.width = c.height = N;
     try {
       for (const o of V.scene.children) if (o.visible && o !== V.group && !o.isLight) { o.visible = false; hidden.push(o); }
-      V.scene.background = null; if (V.aim) V.aim(cam); R.setPixelRatio(1); R.setSize(N, N, false); R.setClearColor(0, 0); R.render(V.scene, cam); c.getContext("2d").drawImage(R.domElement, 0, 0);
-    } finally { for (const o of hidden) o.visible = true; V.scene.background = back; R.setClearColor(clear, alpha); R.setPixelRatio(ratio); R.setSize(size.x, size.y, false); if (V.aim) V.aim(); }
+      V.scene.background = null; R.setPixelRatio(1); R.setSize(N, N, false); R.setClearColor(0, 0); R.render(V.scene, cam); c.getContext("2d").drawImage(R.domElement, 0, 0);
+    } finally { for (const o of hidden) o.visible = true; V.scene.background = back; R.setClearColor(clear, alpha); R.setPixelRatio(ratio); R.setSize(size.x, size.y, false); }
     a.S.photos = { front: { canvas: c, url: c.toDataURL("image/png"), cut: true } }; a.S.extra = {}; st.say = "✓ The model on screen is now the picture. Say what to change, then press Make."; a.render();
   }
   const askRefine = (n) => step("check", async () => { if (most() === null) await check(); if (most() === null) throw new Error("Your engine did not say what a run can cost, so nothing was started."); st.ask = { what: "refine", n }; });
