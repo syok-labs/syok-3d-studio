@@ -131,3 +131,55 @@ def test_the_model_gets_the_pictures_colours_only_when_they_cover_it(monkeypatch
     glb.facts(glb.finish(out)[0])                                           # still a sound file
     alone, facts = photo_match.paint(data, front, CAM, {})
     assert alone == data and not facts["done"]                              # one photo shows too little: nothing is guessed
+
+
+def painted(data, f):
+    """The colour of every triangle in the file, (n, 3) in 0..255."""
+    js, blob = glb.read(data)
+    pic = np.asarray(Image.open(io.BytesIO(glb.picture(js, blob, js["textures"][js["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]))).convert("RGB")).astype(float)
+    row, col = np.divmod(np.arange(len(f)), SIDE // CELL)
+    return pic[row * CELL + 2, col * CELL + 2]
+
+
+def test_the_far_side_takes_the_photos_colour_not_the_shadow_of_a_drawn_picture(monkeypatch):
+    v, f = body()                                                           # the same on both sides
+    data, lamp = model(v, f)
+    warm, blue = np.tile([.5, .4, .3], (len(f), 1)), np.tile([.25, .3, .5], (len(f), 1))
+    cams = {"back": [220.0, 10.0, 30.0], "right": [310.0, 5.0, 30.0]}       # a wagon's cloth: tan in the photo, blue shadow in the drawings
+    drawn = {n: seen_from(v, f, c, blue) for n, c in cams.items()}
+    where = iter(cams.values())
+    monkeypatch.setattr(photo_match.scoring, "judge", lambda *a, **k: {"camera": next(where)})
+    out, facts = photo_match.paint(data, seen_from(v, f, CAM, warm), CAM, drawn)
+    assert facts["done"] and facts["mirrored"] > 0.1
+    c, mid = painted(out, f), v[f].mean(1)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    far = (n[:, 0] < -.8) & (mid[:, 0] < -.35) & ~(lamp[0] | lamp[1])       # the side that the photo does not show, but its twin it does
+    assert far.sum() > 20 and np.median(c[far, 0] / c[far, 2]) > 1.2        # tan (.5/.3), not blue (.25/.5)
+    behind = n[:, 2] < -.8                                                  # no twin in the photo: the drawing is all there is
+    assert np.median(c[behind, 0] / c[behind, 2]) < 0.8
+
+
+def test_one_paints_correction_does_not_bleed_into_the_next():
+    shown = np.full((1024, 1024, 3), [.3, .3, .35], np.float32)             # cloth, with a dark hoop across it
+    shown[:, 500:540] = [.25, .15, .1]
+    pic = np.full_like(shown, [.4, .35, .25])                               # the photo's cloth is tan, its hoop lies 6 pixels to the side
+    pic[:, 506:546] = [.25, .15, .1]
+    s = object.__new__(photo_match._Scene)
+    s.rgb, s.inside, s._shown = pic, np.ones(pic.shape[:2], bool), lambda: (shown, np.ones(pic.shape[:2], bool))
+    change, ok = s.change()
+    hue = change[512, :, 0] - change[512, :, 2]                             # red against blue
+    assert abs(hue[470:498] - hue[200]).max() < 0.05 and abs(hue[545:570] - hue[200]).max() < 0.05
+    assert ok[512].mean() > 0.95
+
+
+def test_the_inside_of_a_hollow_thing_does_not_count_as_unseen(monkeypatch):
+    v, f = body(True)
+    inner = (shapes.ball(.2)[0] - [0, .1, .2], shapes.ball(.2)[1])          # a body inside the body: no picture can show it
+    data, lamp = model(*shapes.join([(v, f)] + [inner] * 3))
+    f2 = shapes.join([(v, f)] + [inner] * 3)[1]
+    js, blob = glb.read(data)
+    s = photo_match._Scene(js, blob, seen_from(v, f, CAM, np.tile([.4, .3, .2], (len(f), 1))), CAM)
+    mid, turn = s.p[s.f].mean(1), torch.nn.functional.normalize(torch.cross(s.p[s.f[:, 1]] - s.p[s.f[:, 0]], s.p[s.f[:, 2]] - s.p[s.f[:, 0]], dim=1), dim=1)
+    seen = s.outside(mid, turn)
+    assert not seen[len(f):].any() and seen[:len(f)].mean() > 0.5 and len(seen) == len(f2)

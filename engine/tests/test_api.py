@@ -286,3 +286,18 @@ def test_a_long_step_keeps_its_seconds_and_a_delete_stops_the_gpu_work(world, mo
     monkeypatch.setattr(world.comfy, "run", one_long_step)
     assert world.run(job, clock=lambda: now[0]) == "deleted"
     assert got["seconds"] >= 30
+
+
+def test_a_change_needs_the_drawing_files_before_anything_is_paid():
+    calls = []
+    states = {"photo": "ready", "sheet": "missing", "understand": "missing"}
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    app = api.build(root, root, calls.append, lambda s: None, lambda s: states[s], lambda s: 0, 0.71)
+    c = TestClient(app)
+    assert c.get("/health").json()["limits"]["change"] == jobs.CHANGE_MAX                 # the panel asks this before it offers Remix
+    r = c.post("/jobs", files={"photo": ("a.png", PHOTO)}, data={"change": "make it blue"})
+    assert r.status_code == 409 and "checking and drawing" in r.json()["error"] and not calls
+    states["understand"] = "ready"
+    r = c.post("/jobs", files={"photo": ("a.png", PHOTO)}, data={"change": "make it blue"})
+    assert r.status_code == 202 and jobs.load(root, r.json()["job"])["options"]["change"] == "make it blue" and len(calls) == 1

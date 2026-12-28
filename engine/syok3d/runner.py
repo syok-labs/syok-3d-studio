@@ -200,6 +200,8 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
         lack = models.missing(models_dir, kind)
         if lack:
             raise jobs.JobError("Model files are missing: " + ", ".join(lack) + ". Run the fetch step for the " + kind + " set.")
+        if o.get("change") and meta["want"] is None and models.missing(models_dir, "understand"):
+            raise jobs.JobError("Changing a model in words needs the checking and drawing files. Run the fetch step for the understand set.")
         lora = models.adapter(models_dir, o["adapter"]) if o["adapter"] else None
         d = jobs.folder(root, job)
         step("Starting the engine", 0.02)
@@ -210,6 +212,9 @@ def run(root, job, comfy, models_dir, limit=600, commit=lambda: None, reload=lam
         if meta["want"] is None:
             step("Cleaning the picture", 0.10)
             clean(d, job, views, kind, comfy, check, lambda w: jobs.update(root, job, warnings=w))
+            if o.get("change"):
+                step("Changing it as you asked", 0.11)
+                change(d, job, comfy, check, o)
         files = {v: f"{job}/view_{v}.png" for v in views}
         for v in views:
             shutil.copyfile(d / f"view_{v}.png", src / f"view_{v}.png")
@@ -485,6 +490,26 @@ def make_tries(run, extra, kind, files, o, job, lora, drawn, step):
             extra.notes.append("All tries were rejected and too little time was left for a second round.")
             break
     return rows
+
+
+NO_CHANGE = "Your change could not be drawn, so no model was made. Say it in other words, or try again."
+
+
+def change(d, job, comfy, check, options):
+    """Remix: view_front.png becomes the changed object; everything after this step takes it for the photo. When the change cannot be
+    drawn the run ends here: a copy of the old model is not what was asked for, and it would cost as much as the new one."""
+    prep.on_grey(Image.open(d / "view_front.png")).save(comfy.input / job / "before.png", compress_level=1)
+    try:
+        comfy.run(graphs.change_graph(f"{job}/before.png", options["change"], options["seed"], f"{job}/new"), check)
+        pic, m = (Image.open(sorted((comfy.output / job).glob(f"new_{x}_0*.png"))[-1]) for x in ("changed", "mask_changed"))
+        done, _ = prep.prepare("photo", {"front": pic.convert("RGBA")}, {"front": np.asarray(m.convert("L").resize(pic.size), np.float32) / 255})
+    except (Stop, jobs.JobError):
+        raise
+    except Exception as e:
+        print("NO CHANGE:", type(e).__name__, str(e)[:1500], flush=True)
+        raise Stop(NO_CHANGE) from None
+    pic.convert("RGB").save(d / "changed.png", compress_level=3)
+    done["front"].save(d / "view_front.png", compress_level=1)
 
 
 def clean(d, job, views, kind, comfy, check, warned):

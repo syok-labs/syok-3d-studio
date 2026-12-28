@@ -4,7 +4,8 @@ Modal's proxy token: a call without the token never reaches this code.
     GET    /health                     state of the model files, limits, choices
     POST   /setup?set=photo|sheet|understand  download the missing model files (CPU only)
     POST   /jobs                       multipart: photo, or front + left/back/right; tries, detail, triangles, texture, seed,
-                                       height_mm, watertight, adapter, adapter_strength -> {"job"}; starts the PAID run
+                                       height_mm, watertight, adapter, adapter_strength, change (a sentence: the object is
+                                       changed so before it is made) -> {"job"}; starts the PAID run
     GET    /jobs/{id}                  state, step, progress, tries with scores, seconds, estimated US$
     GET    /jobs/{id}/preview/{n}.png  picture of try n
     GET    /jobs/{id}/model.glb        the finished model (?try=n for another finished try)
@@ -56,7 +57,7 @@ def build(root, models_dir, spawn, fetch, state, usd, most, limit=600, gpu="", b
         s = state(kind)
         if s == "ready":
             return
-        name = "single photo" if kind == "photo" else "character sheet"
+        name = {"photo": "single photo", "sheet": "character sheet"}.get(kind, "checking and drawing")
         if s == "downloading":
             raise jobs.JobError(f"The {name} model files are still downloading. Try again in a few minutes.", 409)
         raise jobs.JobError(f"The {name} model files are not on your Modal account yet. Run the setup step for them first.", 409)
@@ -77,7 +78,7 @@ def build(root, models_dir, spawn, fetch, state, usd, most, limit=600, gpu="", b
                 "gpu": gpu, "adapters": models.adapters(models_dir),
                 "limits": {"picture_mb": prep.MAX_BYTES // 2 ** 20, "tries": list(jobs.TRIES), "triangles": list(jobs.TRIANGLES),
                            "height_mm": list(jobs.HEIGHT_MM), "keep_hours": jobs.TTL // 3600, "gpu_seconds_per_run": limit,
-                           "usd_per_run_at_most": most},
+                           "usd_per_run_at_most": most, "change": jobs.CHANGE_MAX},
                 "detail": list(graphs.DETAIL), "texture": list(jobs.TEXTURES), "views": list(graphs.VIEWS)}
 
     @app.post("/setup")
@@ -95,15 +96,18 @@ def build(root, models_dir, spawn, fetch, state, usd, most, limit=600, gpu="", b
     def make(photo: UploadFile = File(None), front: UploadFile = File(None), left: UploadFile = File(None),
              back: UploadFile = File(None), right: UploadFile = File(None), tries: str = Form(None), detail: str = Form(None),
              triangles: str = Form(None), texture: str = Form(None), seed: str = Form(None), height_mm: str = Form(None),
-             watertight: str = Form(None), adapter: str = Form(None), adapter_strength: str = Form(None), check: str = Form(None)):
+             watertight: str = Form(None), adapter: str = Form(None), adapter_strength: str = Form(None), check: str = Form(None),
+             change: str = Form(None)):
         # everything is checked before anything is stored, and stored before anything is paid for
-        options = jobs.settings(tries, detail, triangles, texture, seed, height_mm, watertight, adapter, adapter_strength, check)
+        options = jobs.settings(tries, detail, triangles, texture, seed, height_mm, watertight, adapter, adapter_strength, check, change)
         sent = {k: u for k, u in zip(FIELDS, (photo, front, left, back, right)) if u is not None and (u.filename or u.size)}
         if not sent:
             raise jobs.JobError("Send a picture as photo, or a character sheet as front, left, back and right.")
         pictures = {k: u.file.read(prep.MAX_BYTES + 1) for k, u in sent.items()}
         before_read()
         ready("photo" if set(pictures) == {"photo"} else "sheet")
+        if options["change"]:
+            ready("understand")                             # the drawing model comes with this set
         if options["adapter"]:
             try:
                 models.adapter(models_dir, options["adapter"])

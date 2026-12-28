@@ -53,17 +53,23 @@ def _yes(value, name):
     raise JobError(f"{name} must be yes or no.")
 
 
+CHANGE_MAX = 300                              # characters of the sentence that says what to change (Remix)
+
+
 def settings(tries=None, detail=None, triangles=None, texture=None, seed=None, height_mm=None, watertight=None, adapter=None,
-             adapter_strength=None, check=None):
+             adapter_strength=None, check=None, change=None):
     """Form fields (text) -> checked settings, or JobError with a plain message."""
     d = str(detail or "standard").strip().lower()
     if d not in graphs.DETAIL:
         raise JobError(f"detail must be one of {', '.join(graphs.DETAIL)}.")
     out = {"tries": _whole(tries, "tries", *TRIES), "detail": d, "triangles": _whole(triangles, "triangles", *TRIANGLES),
            "seed": _whole(seed, "seed", 0, graphs.SEED_MAX, None), "watertight": _yes(watertight, "watertight"), "height_mm": None,
-           "adapter": None, "adapter_strength": 1.0, "check": str(check or "full").strip().lower()}
+           "adapter": None, "adapter_strength": 1.0, "check": str(check or "full").strip().lower(),
+           "change": " ".join(str(change or "").split()) or None}
     if out["check"] not in ("full", "off"):
         raise JobError("check must be full or off.")
+    if out["change"] and (len(out["change"]) > CHANGE_MAX or not out["change"].isprintable()):
+        raise JobError(f"Say the change in at most {CHANGE_MAX} plain characters.")
     out["texture"] = _whole(texture, "texture", TEXTURES[0], TEXTURES[-1], 2048)
     if out["texture"] not in TEXTURES:
         raise JobError(f"texture must be one of {', '.join(map(str, TEXTURES))}.")
@@ -137,6 +143,8 @@ def create(root, pictures, options, limit=600):
     kind = "photo" if names == {"photo"} else "sheet"
     if kind == "sheet" and ("photo" in names or "front" not in names or len(names) < 2 or names - set(graphs.VIEWS)):
         raise JobError("Send one picture as photo, or a character sheet as front plus at least one of left, back and right.")
+    if kind == "sheet" and options.get("change"):
+        raise JobError("A change in words works with one picture, not with a character sheet.")
     try:
         images = {("front" if v == "photo" else v): prep.read_picture(b, v) for v, b in pictures.items()}
     except prep.PictureError as e:

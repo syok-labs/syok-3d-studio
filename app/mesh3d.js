@@ -105,8 +105,9 @@
     camera.position.set(180, 140, 220);
     const controls = new t.OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.dampingFactor = 0.12;
     scene.add(new t.HemisphereLight(0xffffff, 0x334455, 1.1));
-    const key = new t.DirectionalLight(0xffffff, 1.6); key.position.set(200, 300, 150); scene.add(key);
-    const fill = new t.DirectionalLight(0xffffff, 0.5); fill.position.set(-200, 100, -150); scene.add(fill);
+    // The lamps turn with the camera, so the back of a model is lit as well as its front (it used to lie in shadow and look badly painted).
+    const key = new t.DirectionalLight(0xffffff, 1.6), fill = new t.DirectionalLight(0xffffff, 0.5); scene.add(key); scene.add(fill);
+    const aim = (from) => { const q = (from || camera).quaternion; key.position.set(150, 220, 280).applyQuaternion(q); fill.position.set(-260, 40, 120).applyQuaternion(q); const b = key.userData.back = (key.userData.back || new t.Vector3()).set(0, 0, 1).applyQuaternion(q); if (scene.environmentRotation) scene.environmentRotation.y = Math.atan2(b.x, b.z); }; V.aim = aim; aim();
     const group = new t.Group(); scene.add(group);
     Object.assign(V, { renderer, scene, camera, controls, group, host, meshes: [], framed: false });
     const ro = new ResizeObserver(() => sizeViewer()); ro.observe(host); V.ro = ro; sizeViewer();
@@ -114,7 +115,7 @@
     renderer.domElement.addEventListener("pointerup", (e) => { if (!V.down || Math.hypot(e.clientX - V.down[0], e.clientY - V.down[1]) > 6) return; pickAt(e); });
     // Nothing is drawn while 3D Studio is closed or hidden (it used to redraw about 50 times a second for ever, draining the battery).
     const shown = () => { const h = V.host; return !!(h && h.isConnected && h.clientWidth > 0 && getComputedStyle(h).visibility !== "hidden"); };
-    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); renderer.render(scene, camera); if (V.spent && V.spent.length) { V.spent.forEach((m) => m.dispose()); V.spent = null; } };
+    const loop = () => { V.raf = requestAnimationFrame(loop); if (!V.renderer || document.hidden || !shown()) return; controls.update(); if (window.SyokMesh3DPro && window.SyokMesh3DPro.frame) window.SyokMesh3DPro.frame(api()); aim(); renderer.render(scene, camera); if (V.spent && V.spent.length) { V.spent.forEach((m) => m.dispose()); V.spent = null; } };
     if (!V.raf) loop();
   }
   function sizeViewer() { if (!V.renderer || !V.host) return; const w = V.host.clientWidth || 300, h = V.host.clientHeight || 300; V.renderer.setSize(w, h, false); V.camera.aspect = w / h; V.camera.updateProjectionMatrix(); }

@@ -41,7 +41,8 @@ def match(data, photo, camera, glow=False):
 
 
 PAINT = 1024                                  # pixels of the colour correction (it is soft: the paint keeps its own detail)
-COVER = 0.5                                   # this much of the surface must be seen in the pictures, or the paint stays as it is
+COVER = 0.5                                   # this much of the outside must be seen in the pictures, or the paint stays as it is
+TWIN = 4.0                                    # how much the mirrored photo counts against a drawn side (0.5)
 
 
 def _linear(x):
@@ -53,19 +54,40 @@ def _screen(x):
 
 
 def _soft(x, m, s):
-    w = np.maximum(ndimage.gaussian_filter(m.astype(np.float32), s), 1e-3)
-    return np.stack([ndimage.gaussian_filter(np.where(m, x[..., c], 0).astype(np.float32), s) / w for c in range(3)], -1)
+    """Mean of x around every pixel, weighted with m."""
+    w = np.maximum(ndimage.gaussian_filter(m.astype(np.float32), s), 1e-5)
+    return np.stack([ndimage.gaussian_filter((m * x[..., c]).astype(np.float32), s) / w for c in range(3)], -1)
+
+
+def _paints(shown, ok, n=8):
+    """The model's own main paints -> for each one, how much every pixel is of that paint (they add up to 1)."""
+    flat = ndimage.gaussian_filter(shown, (1, 1, 0))
+    some = flat[ok][np.random.default_rng(0).permutation(int(ok.sum()))[:20000]] if ok.any() else np.zeros((1, 3), np.float32)
+    mid = some[:1]
+    while len(mid) < n:                                                             # the paint least like those already there
+        d = cKDTree(mid).query(some)[0]
+        if d.max() < 0.08:
+            break
+        mid = np.concatenate([mid, some[[d.argmax()]]])
+    for _ in range(12):
+        i = cKDTree(mid).query(some)[1]
+        mid = np.stack([some[i == k].mean(0) if (i == k).any() else mid[k] for k in range(len(mid))])
+    far = np.stack([((flat - m) ** 2).sum(-1) for m in mid])
+    like = np.exp(-(far - far.min(0)) / 0.06 ** 2)
+    return (like / like.sum(0)).astype(np.float32)
 
 
 def paint(data, photo, camera, drawn):
     """The colours of the photo and of the drawn sides on the model's own paint -> (GLB, facts). Every picture is laid over the model
     from its own camera; where they overlap, the paint is multiplied so that its soft colour becomes the picture's: hue closely
     (7 pixels), brightness only in broad areas (40 pixels), so that small shadows of the photo are not painted on. The paint's own detail
-    stays. Parts that no picture shows get the correction of the nearest similar paint, drawn halfway to the average one. With the
+    stays. The photo is the truth: where the model has the same part on its other side, with the same paint, that part gets the photo's
+    correction too, before any drawn picture is asked (a drawn far side lies in blue shadow, and the shadow became the cloth's colour).
+    Parts that no picture shows get the correction of the nearest similar paint, drawn halfway to the average one. With the
     photo alone nothing is done: on the first real model that guess put a green patch on the side nobody saw."""
     js, blob = glb.read(data)
-    facts = {"views": [], "seen": 0.0, "done": False}
-    first = total = None
+    facts = {"views": [], "seen": 0.0, "mirrored": 0.0, "done": False}
+    first = None
     for name, picture in {"photo": photo, **drawn}.items():
         if name == "photo":
             cam, weight = camera, 1.0
@@ -88,18 +110,24 @@ def paint(data, photo, camera, drawn):
         if s.fit < FIT:
             continue
         change, ok = s.change()
-        xy, z = s._project(pos)
-        facing = normal @ raster.view_axes(s.cam[0:1], s.cam[1:2])[2][0]
-        front = torch.where(s.fid >= 0, (s.z[s.f[s.fid.clamp_min(0)]] * s.w).sum(-1), torch.full_like(s.w[..., 0], -1e9))
-        front = F.max_pool2d(front[None, None], 3, 1, 1)[0, 0]
-        x, y = (t.cpu().numpy() for t in xy.long().clamp(0, VIEW - 1).unbind(1))
-        shows = (z <= front[y, x] + 0.02).cpu().numpy() & (facing > 0.25).cpu().numpy() & ok[y, x]
-        much = (weight * facing.clamp_min(0) ** 2).cpu().numpy() * shows
-        total, seen = total + change[y, x] * much[:, None], seen + much
+
+        def add(much, x, y):
+            nonlocal total, seen
+            total, seen = total + change[y, x] * much[:, None], seen + much
+        much, x, y = s.shows(pos, normal, ok)
+        add(weight * much, x, y)
         facts["views"].append([name, round(s.fit, 3)])
+        if name == "photo":
+            mirror = _Mirror(s.p, s.f)
+            there, x, y = s.shows(mirror.of(pos), mirror.turn(normal), ok, 0.05)
+            alike = np.exp(-(np.abs(s._shown()[0][y, x] - own).max(1) / 0.15) ** 2)        # the same part has the same paint
+            twin = np.where(seen > 0.05, 0, there * alike * mirror.on(pos, normal))
+            add(TWIN * twin, x, y)
+            facts["mirrored"] = round(float((twin > 0.05).mean()), 3)
     known = seen > 0.05
-    facts["seen"] = round(float(known.mean()), 3) if len(known) else 0.0
-    if facts["seen"] < COVER:
+    outside = first.outside(pos, normal)                                            # the inside of a wagon is in no picture of anything
+    facts["seen"] = round(float(known[outside].mean()), 3) if outside.any() else 0.0
+    if facts["seen"] < COVER or len(facts["views"]) < 2:
         return data, facts
     total[known] /= seen[known][:, None]
     if not known.all():
@@ -208,6 +236,34 @@ class _Scene:
         xy, z = raster.project(p, *cam)
         return (xy[0] - self.frame[0]) * self.frame[1] + VIEW / 2, z[0]
 
+    def _front(self):
+        """Depth of the nearest surface per pixel, forgiving at edges."""
+        z = torch.where(self.fid >= 0, (self.z[self.f[self.fid.clamp_min(0)]] * self.w).sum(-1), torch.full_like(self.w[..., 0], -1e9))
+        return F.max_pool2d(z[None, None], 3, 1, 1)[0, 0]
+
+    def shows(self, p, normal, ok, slack=0.02):
+        """How well the picture shows each point (facing squared, 0 = not at all), and at which pixel."""
+        xy, z = self._project(p)
+        facing = normal @ raster.view_axes(self.cam[0:1], self.cam[1:2])[2][0]
+        x, y = xy.long().unbind(1)
+        inside = (x >= 0) & (y >= 0) & (x < VIEW) & (y < VIEW)
+        x, y = x.clamp(0, VIEW - 1), y.clamp(0, VIEW - 1)
+        there = inside & (z <= self._front()[y, x] + slack) & (facing > 0.25)
+        x, y = x.cpu().numpy(), y.cpu().numpy()
+        return (facing.clamp_min(0) ** 2).cpu().numpy() * (there.cpu().numpy() & ok[y, x]), x, y
+
+    def outside(self, p, normal):
+        """Which points can be seen at all from any of the inspector's sides."""
+        seen = np.zeros(len(p), bool)
+        for az, el in raster.SIDES.values():
+            other = object.__new__(_Scene)
+            other.p, other.f, other.dev = self.p, self.f, self.dev
+            other.cam = torch.tensor([az, el, 0.0], device=self.dev)
+            xy, other.z = other._project(self.p)
+            other.fid, other.w = raster.rasterise(xy, other.z, self.f, VIEW)
+            seen |= other.shows(p, normal, np.ones((VIEW, VIEW), bool))[0] > 0
+        return seen
+
     def _shown(self):
         """The model's own paint, unlit, from the photo's camera -> (VIEW, VIEW, 3) in 0..1 and where the model is."""
         hit = self.fid >= 0
@@ -227,10 +283,24 @@ class _Scene:
 
         def light(x):
             return (x * [0.2126, 0.7152, 0.0722]).sum(-1, keepdims=True) + 0.004
-        a, b = _soft(want, ok, 7), _soft(have, ok, 7)
-        hue = np.log((a + 0.004) / light(a)) - np.log((b + 0.004) / light(b))
-        broad = np.log(light(_soft(want, ok, 40)) / light(_soft(have, ok, 40)))
-        return np.where(ok[..., None], hue.clip(-1.5, 1.5) + broad.clip(-1.2, 1.2), 0).astype(np.float32), ok
+        # brightness: one for all paints, or the dark squares of a checked shirt become as light as the white ones
+        broad = np.log(light(_soft(want, ok, 40)) / light(_soft(have, ok, 40))).clip(-1.2, 1.2)
+        half = [x[::2, ::2] for x in (ndimage.uniform_filter(want, (2, 2, 0)), ndimage.uniform_filter(have, (2, 2, 0)), shown, ok, hit)]
+        want, have, shown, sees, hit = half
+        out, sure = np.zeros_like(want, np.float32), np.full(sees.shape, 1e-6, np.float32)
+        for like in _paints(shown, sees):
+            # hue: a paint is judged by its own pixels, away from its edges: photo and model never lie exactly on each other there
+            core = ndimage.grey_erosion(np.where(hit, like, 1), 5) * sees
+            if core.sum() < 50:
+                continue
+            a, b = _soft(want, core, 5), _soft(have, core, 5)
+            hue = np.log((a + 0.004) / light(a)) - np.log((b + 0.004) / light(b))
+            w = like * np.minimum(ndimage.gaussian_filter(core.astype(np.float32), 5) / 0.02, 1)
+            out += hue.clip(-1.5, 1.5) * w[..., None]
+            sure += w
+        out, sure = (x.repeat(2, 0).repeat(2, 1) for x in (out, sure))
+        ok &= sure > 0.25                                                          # too thin or too torn to be judged
+        return np.where(ok[..., None], out / sure[..., None] + broad, 0).astype(np.float32), ok
 
     # ---------------------------------------------------------------- glow
 
@@ -336,6 +406,13 @@ class _Mirror:
 
     def turn(self, n):
         return n - 2 * (n @ self.n)[:, None] * self.n
+
+    def on(self, p, normal):
+        """Per point: is there surface, facing the same way, where its mirror image lies?"""
+        q, n = self.of(p).cpu().numpy(), self.turn(normal).cpu().numpy()
+        far, i = self.tree.query(q)
+        off = np.abs(((q - self.pts[i]) * self.normals[i]).sum(1))
+        return (far < 0.04) & (off < 0.02) & ((n * self.normals[i]).sum(1) > 0.5)
 
     def same(self, p, normal):
         """Is the surface around these points there on the other side too, within 1 % of the model's radius? Measured

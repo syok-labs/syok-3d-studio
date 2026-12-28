@@ -252,3 +252,46 @@ def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model
     monkeypatch.setattr(photo_match, "paint", lambda *a: 1 / 0)
     state, s, _ = go(Eyes(), tries="4")
     assert state == "done" and any("colours" in w for w in s["warnings"])
+
+
+def test_a_change_in_words_is_drawn_first_and_everything_after_it_uses_the_new_picture(go):
+    looked = []
+
+    class Looks(Eyes):
+        def understand(self, run):
+            looked.append(np.asarray(Image.open(run.d / "view_front.png")).copy())
+            return self.facts
+    before = []
+    go.comfy.on_run = lambda g: before.append(g["draw_from"]["inputs"]["image"]) if "draw_unet" in g else None
+    state, s, job = go(Looks(), tries="2", change="  make it a blue\n robot wolf. ")
+    assert state == "done" and go.comfy.ran[:3] == ["mask", "draw", "draw"] and s["options"]["change"] == "make it a blue robot wolf."
+    first = next(g for g in go.comfy.graphs if "draw_unet" in g)
+    assert first["say_changed"]["inputs"]["prompt"].startswith("make it a blue robot wolf. Keep everything else") and "draw_angles" not in first
+    assert before[0].endswith("before.png") and before[1].endswith("grey.png")                 # the hidden sides are drawn from the changed picture
+    d = jobs.folder(go.world.root, job)
+    assert (d / "changed.png").is_file() and (np.asarray(Image.open(d / "view_front.png")) == looked[0]).all()
+    assert [n for n, _ in s["times"]][1:4] == ["Cleaning the picture", "Changing it as you asked", "Looking at the photo"]
+    jobs.start_refine(go.world.root, job, next(t["try"] for t in s["tries"] if not t["model"]))
+    n = len(go.comfy.graphs)
+    assert go.world.run(job) == "done" and not any("draw_unet" in g for g in go.comfy.graphs[n:])   # another try: the change is not drawn (or paid) again
+
+
+def test_a_change_works_without_the_vision_check_and_a_failed_one_ends_the_run_before_the_costly_part(go):
+    state, s, _ = go(None, tries="1", check="off", change="make it green")
+    assert state == "done" and go.comfy.ran == ["mask", "draw", "tries", "refine"]
+    go.comfy.ran.clear()
+    go.comfy.fail = ("draw", "node broke")
+    state, s, _ = go(Eyes(), tries="4", change="make it green")
+    assert state == "error" and s["error"] == runner.NO_CHANGE and go.comfy.ran == ["mask", "draw"]
+
+
+@pytest.mark.parametrize("text", ["x" * 301, "bad \x00 sign"])
+def test_a_change_must_be_a_short_plain_sentence(text):
+    with pytest.raises(jobs.JobError):
+        jobs.settings(change=text)
+
+
+def test_no_change_asked_means_no_change_made(go):
+    assert jobs.settings(change="  ")["change"] is None and jobs.settings()["change"] is None
+    with pytest.raises(jobs.JobError, match="one picture"):
+        jobs.create(go.world.root, {"front": PHOTO, "back": PHOTO}, jobs.settings(change="blue"))
