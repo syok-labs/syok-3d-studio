@@ -77,6 +77,24 @@ def _paints(shown, ok, n=8):
     return (like / like.sum(0)).astype(np.float32)
 
 
+TURN = {"back": 180.0, "left": 270.0, "right": 90.0, "back_left": 225.0}        # a drawn side is asked for as seen from the photo's own camera
+NEAR = 45.0
+
+
+def where_from(scene, picture, name, front):
+    """The camera a drawn picture was drawn from, or None. `front` is the photo's. An outline alone does not say it: seen from the back left
+    and from the front left, a man with a basket has nearly the same one. So only cameras near the side that was asked for are tried."""
+    a = torch.tensor(np.asarray(picture.convert("RGBA"), np.float32) / 255, device=scene.dev)
+    want = scoring.Photo(a[..., :3], a[..., 3])
+    views = scoring._Views(scene.p, scene.f)
+    small, exact = want.square(scoring.COARSE)[1] > 0.5, want.square(scoring.FINAL)[1] > 0.5
+    mid = float(front[0]) + TURN.get(name, 180.0)
+    cams = scoring._grid(np.arange(mid - NEAR, mid + NEAR + 1, 7.5).tolist(), (-8.0, 2.0, 12.0, 24.0), (8.0, 25.0, 42.0), scene.dev)
+    few = scoring._apart(cams, scoring.overlap(views.masks(cams, scoring.COARSE, 6000), small), 3, 12.0)
+    best = max(few, key=lambda c: float(scoring.overlap(views.exact(c, scoring.FINAL), exact)))
+    return [round(float(best[0]) % 360, 2), round(float(best[1]), 2), round(float(best[2]), 2)]
+
+
 def paint(data, photo, camera, drawn):
     """The colours of the photo and of the drawn sides on the model's own paint -> (GLB, facts). Every picture is laid over the model
     from its own camera; where they overlap, the paint is multiplied so that its soft colour becomes the picture's: hue closely
@@ -86,16 +104,16 @@ def paint(data, photo, camera, drawn):
     Parts that no picture shows get the correction of the nearest similar paint, drawn halfway to the average one. With the
     photo alone nothing is done: on the first real model that guess put a green patch on the side nobody saw."""
     js, blob = glb.read(data)
-    facts = {"views": [], "seen": 0.0, "mirrored": 0.0, "done": False}
+    facts = {"views": [], "seen": 0.0, "mirrored": 0.0, "done": False, "cameras": {}}
     first = None
     for name, picture in {"photo": photo, **drawn}.items():
         if name == "photo":
             cam, weight = camera, 1.0
         else:                                                                       # where was this one drawn from?
-            a = torch.tensor(np.asarray(picture.convert("RGBA"), np.float32) / 255, device=first.dev)
-            cam, weight = scoring.judge(first.p, first.f, {"front": scoring.Photo(a[..., :3], a[..., 3])}, health_view=False)["camera"], 0.5
+            cam, weight = where_from(first, picture, name, camera), 0.5
         if cam is None:
             continue
+        facts["cameras"][name] = [round(float(c), 3) for c in cam]
         s = _Scene(js, blob, picture, cam)
         if first is None:
             first = s
