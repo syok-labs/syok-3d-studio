@@ -1,5 +1,5 @@
 /* Syok 3D Studio — the reviewer's window for the community gallery (window.SyokMesh3DReview).
- * Waiting (one card at a time, approve or reject), Reports, Starter models, Gallery settings, Judge exam.
+ * Waiting (one card at a time, approve or reject), Reports, Starter models (with their source pictures), Gallery settings, Judge exam.
  * The server refuses every /review route to anybody else; this window also opens only when GET /v1/community3d says founder:true.
  *
  * The eight pictures the three judges look at are taken HERE, in the reviewer's own browser, from the real file (fingerprint checked
@@ -54,10 +54,10 @@
   // ---------------------------------------------------------------- the server
   async function call(path, opts) {
     const a = api(); if (!a || !a.App || !a.App.apiRaw) throw new Error("Sign in to Syok AI first.");
-    let r; try { r = await a.App.apiRaw(BASE + path, opts); } catch (e) { throw new Error((e && e.data && e.data.message) || "No answer from Syok. Check your connection."); }
+    let r; try { r = await a.App.apiRaw(BASE + path, opts); } catch (e) { throw Object.assign(new Error((e && e.data && e.data.message) || "No answer from Syok. Check your connection."), { status: e && e.status, code: e && e.code }); }
     if (r.ok) return r;
     const j = await r.json().catch(() => ({}));
-    throw new Error(String(j.message || "Syok answered with an error (" + r.status + ").").slice(0, 400));
+    throw Object.assign(new Error(String(j.message || "Syok answered with an error (" + r.status + ").").slice(0, 400)), { status: r.status, code: j.error });
   }
   const get = async (path) => (await call(path)).json();
   const post = async (path, body) => (await call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -151,7 +151,7 @@
   }
 
   // ---------------------------------------------------------------- the window
-  const st = { box: null, body: null, tab: "waiting", front: null, queue: [], starters: { approved: 0, needed: 50 }, open: false, at: 0, view: 0, inflight: new Map(), checkErr: new Map(), unfinished: new Map(), history: [], historyOpen: false, examPassed: false, urls: [], stopView: null, all: null, deciding: false, rejecting: false, back: null, last: "", files: [], uploading: false, exam: null, shot: new Map() };
+  const st = { box: null, body: null, tab: "waiting", front: null, queue: [], starters: { approved: 0, needed: 50 }, open: false, at: 0, view: 0, inflight: new Map(), checkErr: new Map(), unfinished: new Map(), history: [], historyOpen: false, examPassed: false, urls: [], stopView: null, all: null, deciding: false, rejecting: false, back: null, last: "", files: [], uploading: false, exam: null, shot: new Map(), sp: null, spErr: "", spAll: false, make: null, spErrs: new Map(), spUrls: new Map() };
 
   /** el("button.btn", {onclick}, "text", child…) */
   function el(spec, props, ...kids) {
@@ -208,13 +208,22 @@
 #m3Review .drop.over{border-color:var(--bl-acc-2,#a78bfa)}
 #m3Review input[type=file]{max-width:100%;font:inherit}
 #m3Review progress{width:160px;max-width:100%;accent-color:var(--bl-acc,#7c3aed)}
+#m3Review .link{border:0;background:none;text-decoration:underline;padding:3px 2px}
+#m3Review .sp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;max-height:min(56vh,640px);overflow:auto;padding:6px;border:1px solid var(--bl-line-2,#4a4a4a);border-radius:6px}
+#m3Review .sp-card{display:flex;flex-direction:column;gap:3px;min-width:0;padding:5px;border:1px solid var(--bl-line-2,#4a4a4a);border-radius:6px;overflow-wrap:anywhere;font-size:12px}
+#m3Review .sp-pic{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:1;flex:none;border-radius:4px;background:#d9d9d9;color:#444;overflow:hidden;text-align:center}
+#m3Review button.sp-pic{padding:0;border:0;min-height:0}
+#m3Review button.sp-pic:hover{background:#d9d9d9}
+#m3Review .sp-pic img{display:block;width:100%;height:100%;object-fit:contain}
+#m3Review .sp-card .sp-btns{display:flex;flex-wrap:wrap;gap:4px;margin-top:auto;padding-top:2px}
+#m3Review .sp-card .sp-btns button{padding:3px 6px}
 @media (max-width:760px){#m3Review .m3rv-win{width:100%;height:100%;border:0;border-radius:0}#m3Review .card{grid-template-columns:minmax(0,1fr)}#m3Review .turn{height:46vh}#m3Review th,#m3Review td{padding:3px}}`;
 
   const dropView = () => { st.view++; if (st.stopView) { st.stopView(); st.stopView = null; } for (const u of st.urls) URL.revokeObjectURL(u); st.urls = []; };
   const problem = (where, e) => where.append(el("p.err", { role: "alert" }, e.message));
 
   function close() {
-    if (!st.box) return; dropView(); if (st.all) st.all.stop = true; st.uploading = false; if (st.exam) st.exam.stop = true;
+    if (!st.box) return; dropView(); if (st.all) st.all.stop = true; if (st.make) st.make.stop = true; for (const u of st.spUrls.values()) if (u.url) URL.revokeObjectURL(u.url); st.spUrls.clear(); st.uploading = false; if (st.exam) st.exam.stop = true;
     root.removeEventListener("keydown", onOutside, true); st.box.remove(); st.box = st.body = null; if (st.back && st.back.focus) st.back.focus();
   }
   /** While the window is open the keys belong to it: the Studio behind must not turn, delete or undo anything. */
@@ -235,7 +244,7 @@
     let front; try { front = await get(""); } catch (e) { a.setNote(e.message, "err"); return false; }
     if (!front || front.founder !== true) { a.setNote("The review window is only for Syok's reviewer.", "err"); return false; }
     if (st.box) return true;
-    st.front = front; st.open = front.open === true; st.back = document.activeElement; st.tab = "waiting"; st.rejecting = false; st.last = ""; st.at = 0; st.checkErr.clear(); st.unfinished.clear(); st.shot.clear(); st.historyOpen = false; if (st.all && !st.all.running) st.all = null;
+    st.front = front; st.open = front.open === true; st.back = document.activeElement; st.tab = "waiting"; st.rejecting = false; st.last = ""; st.at = 0; st.checkErr.clear(); st.unfinished.clear(); st.shot.clear(); st.historyOpen = false; if (st.all && !st.all.running) st.all = null; if (st.make && !st.make.running) st.make = null; if (!(st.make && st.make.running)) st.sp = null; st.spErr = ""; st.spAll = false; st.spErrs.clear();
     if (!document.getElementById("m3rv-style")) document.head.appendChild(el("style", { id: "m3rv-style" }, CSS));
     const tabs = [["waiting", "Waiting"], ["reports", "Reports"], ["starters", "Starter models"], ["settings", "Gallery settings"], ["exam", "Judge exam"]];
     st.body = el("div.m3rv-body", { role: "tabpanel" });
@@ -451,7 +460,157 @@
   }
 
   // ---------------------------------------------------------------- Starter models
-  async function showStarters(mine) { await loadQueue(); if (mine !== st.view) return; paintStarters(); }
+  async function showStarters(mine) { await loadQueue(); if (mine !== st.view) return; st.spErr = ""; paintStarters(); loadStarterPictures(mine); }
+
+  // ---- the source pictures: made on Syok's server, one call each. Only a press of a button makes one.
+  const STARTER_DOCS = "https://raw.githubusercontent.com/syok-labs/syok-3d-studio/main/docs/community/";
+  const NEURON_USD = 0.011 / 1000, TRIES = 3, AT_ONCE = 2;
+  async function starterList() {
+    let r; try { r = await fetch(STARTER_DOCS + "starters.json", { credentials: "omit" }); } catch { throw new Error("The list of starter models could not be reached. Check your connection."); }
+    if (!r.ok) throw new Error("The list of starter models could not be loaded (" + r.status + ").");
+    const j = await r.json().catch(() => null), list = ((j && j.starters) || []).filter((s) => s && /^[a-z]+-[a-z0-9-]{2,40}$/.test(s.id) && typeof s.prompt === "string" && s.expect && typeof s.expect === "object");
+    if (!list.length) throw new Error("The list of starter models is empty or damaged.");
+    return list;
+  }
+  async function loadStarterPictures(mine) {
+    try {
+      const [list, r] = await Promise.all([starterList(), get("/review/starter-pictures")]); if (mine !== st.view) return;
+      const n = r.neurons || {};
+      for (const [k, u] of st.spUrls) if (u.failed) st.spUrls.delete(k);
+      st.sp = { list, pics: new Map((r.items || []).map((p) => [p.id, p])), picture: Number(n.picture) || 0, check: Number(n.check) || 0, left: Number.isFinite(r.left) ? r.left : null }; st.spErr = "";
+    } catch (e) { if (mine !== st.view) return; if (!making()) st.sp = null; st.spErr = e.message; }
+    paintPics();
+  }
+  const inRepo = (s) => !!(s.picture && s.picture.model);
+  const checkOf = (p) => (p && p.check) || {};
+  const isReady = (s) => { const p = st.sp.pics.get(s.id); return inRepo(s) || !!(p && (p.kept || checkOf(p).state === "ok")); };
+  const spShown = () => st.sp.list.filter((s) => st.spAll || s.first === true);
+  const making = () => !!(st.make && st.make.running);
+  const countWords = (expect) => Object.entries(expect).map(([k, n]) => n + " " + k).join(", ");
+
+  /** A write the server only puts off (40 a minute for each person, or this picture is already being made) is sent again after a wait.
+   *  -> the answer, or null when the run was stopped while waiting. */
+  async function patient(send, stopped, waiting) {
+    for (let n = 0; ; n++) {
+      try { return await send(); }
+      catch (e) { if (!((e.status === 429 && e.code === "too_many") || (e.status === 409 && e.code === "busy")) || n >= 20) throw e; }
+      waiting();
+      for (let left = Math.min(2000 * 2 ** n, 15000); left > 0 && !stopped(); left -= 200) await new Promise((r) => setTimeout(r, 200));
+      if (stopped()) return null;
+    }
+  }
+  async function makeOne(m, s) {
+    const last = st.sp.pics.get(s.id);
+    let seed = Number((last && last.seed) || (s.picture && s.picture.seed)) || 0;
+    for (let n = 1; n <= TRIES && !m.stop && !m.halt; n++) {
+      seed = (seed % 999999) + 1;
+      const say = (words) => { m.now.set(s.id, words); paintCard(s.id); }, doing = n > 1 ? "Making again, try " + n + " of " + TRIES + "…" : "Making…";
+      st.spErrs.delete(s.id);
+      const r = await patient(() => { say(doing); return post("/review/starter-picture", { id: s.id, prompt: s.prompt, expect: s.expect, seed }); }, () => m.stop || !!m.halt, () => say("Waiting a moment…"));
+      if (!r) return;
+      if (!r.item) throw new Error("Syok sent no picture back. Try again.");
+      st.sp.pics.set(s.id, r.item); if (st.sp.left !== null) st.sp.left = Math.max(0, st.sp.left - 1); m.pictures++;
+      if (checkOf(r.item).state === "ok") return;
+    }
+  }
+  /** Makes these, two at a time. One failure does not stop the rest; the daily limit and "not allowed" stop everything. */
+  async function makePictures(list) {
+    if (making() || !st.sp || !list.length) return;
+    const m = st.make = { running: true, stop: false, halt: "", done: 0, total: list.length, pictures: 0, failed: 0, now: new Map(list.map((s) => [s.id, "Waiting its turn"])), summary: "" };
+    let next = 0; paintPics();
+    const worker = async () => {
+      while (!m.stop && !m.halt && next < list.length) {
+        const s = list[next++];
+        try { await makeOne(m, s); }
+        catch (e) {
+          if (e.status === 403 || e.code === "daily_limit") { m.halt = e.message; if (e.code === "daily_limit") st.sp.left = 0; }
+          else { m.failed++; st.spErrs.set(s.id, e.message); }
+        }
+        m.now.delete(s.id); m.done++; paintCard(s.id);
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, worker));
+    m.running = false; m.now.clear();
+    const todo = list.filter((s) => !isReady(s)).length;
+    m.summary = (m.halt || m.stop ? "Stopped. " : "Finished. ") + m.pictures + (m.pictures === 1 ? " picture made" : " pictures made") + (m.failed ? ", " + m.failed + " failed" : "") + (todo ? ", " + todo + " still not ready." : ".");
+    paintPics();
+  }
+  async function keep(s) {
+    const p = st.sp.pics.get(s.id); if (!p) return;
+    const on = !p.kept; st.spErrs.delete(s.id);
+    try { const r = await patient(() => post("/review/starter-picture/keep", { id: s.id, on }), () => !st.box, () => {}); if (r && r.item) st.sp.pics.set(s.id, r.item); }
+    catch (e) { st.spErrs.set(s.id, e.message); }
+    paintCard(s.id);
+  }
+
+  function bigPicture(name, src) {
+    const big = el("div.big", { role: "dialog", "aria-label": name, onclick: () => big.remove() }, el("img", { src, alt: name }), btn("Close picture", () => big.remove(), "m3rv-bigx"));
+    st.box.append(big); big.querySelector("button").focus();
+  }
+  function pictureOf(s) {
+    const p = st.sp.pics.get(s.id), name = text(s.name);
+    const shown = (src) => btn(el("img", { src, alt: name, loading: "lazy", onerror: (e) => { e.target.replaceWith(document.createTextNode("Picture missing")); } }), () => bigPicture(name, src), "sp-pic", { "aria-label": "Make the picture of " + name + " bigger" });
+    if (!p) return inRepo(s) ? shown(STARTER_DOCS + "pictures/" + s.id + ".webp") : el("div.sp-pic", null, "No picture yet");
+    // The server's picture is asked for like every other call (the server is not this page's own address).
+    const v = String(p.sha256 || "").slice(0, 8), key = s.id + "@" + v; let have = st.spUrls.get(key);
+    if (have && have.url) return shown(have.url);
+    if (!have) {
+      have = { url: "" }; st.spUrls.set(key, have);
+      call("/starter-picture/" + encodeURIComponent(s.id) + "?v=" + encodeURIComponent(v)).then((r) => r.blob()).then((b) => {
+        if (st.spUrls.get(key) !== have) return; // the window was closed meanwhile
+        have.url = URL.createObjectURL(new Blob([b], { type: /^image\/(png|jpeg|webp)$/.test(b.type) ? b.type : "image/jpeg" })); paintCard(s.id);
+      }).catch(() => { if (st.spUrls.get(key) !== have) return; have.failed = true; paintCard(s.id); });
+    }
+    return el("div.sp-pic", null, have.failed ? "Picture could not be loaded" : "Loading…");
+  }
+  function cardOf(s) {
+    const p = st.sp.pics.get(s.id), m = st.make, now = m && m.running ? m.now.get(s.id) : "", err = st.spErrs.get(s.id), name = text(s.name);
+    let say, kind = "dim", why = [];
+    if (now) say = now;
+    else if (p && p.kept) { say = "✓ Kept"; kind = "good"; }
+    else if (p && checkOf(p).state === "ok") { say = "✓ Check passed"; kind = "good"; }
+    else if (p) { say = "Look at this one"; kind = "err"; why = Array.isArray(checkOf(p).why) ? checkOf(p).why.map(text) : []; if (!why.length) why = [checkOf(p).state === "wrong" ? "The check found a fault." : "The check gave no answer."]; }
+    else if (inRepo(s)) { say = "✓ Ready"; kind = "good"; }
+    else say = "Not made yet";
+    return el("div.sp-card", { "data-sp": s.id }, pictureOf(s), el("b", null, name), el("div.dim", null, countWords(s.expect)),
+      el("div.sp-say." + kind, { role: "status" }, say), why.length ? el("div.dim.sp-why", null, why.join(" ")) : null, err ? el("div.err.sp-err", { role: "alert" }, "Not made: " + err) : null,
+      el("div.sp-btns", null, btn(p && p.kept ? "✓ Keep" : "Keep", () => keep(s), "sp-keep", { disabled: !p || !!now, "aria-pressed": String(!!(p && p.kept)), "aria-label": "Keep the picture of " + name }),
+        btn("Make again", () => { if (p && p.kept && !root.confirm("Make “" + name + "” again? The kept picture is replaced.")) return; makePictures([s]); }, "sp-again", { disabled: making(), "aria-label": "Make again: " + name })));
+  }
+  function picsHead() {
+    const list = spShown(), missing = list.filter((s) => !isReady(s)), m = st.make, each = st.sp.picture + st.sp.check, neurons = missing.length * each, usd = neurons * NEURON_USD;
+    return el("div", { id: "m3rvPicsHead" },
+      el("div.row", null, el("b", { id: "m3rvPicsCount" }, "Starter pictures: " + (list.length - missing.length) + " of " + list.length + " ready"),
+        st.sp.list.some((s) => s.first !== true) ? btn(st.spAll ? "Show only the first " + st.sp.list.filter((s) => s.first === true).length : "Show all " + st.sp.list.length, () => { st.spAll = !st.spAll; paintPics(); focusOn(".sp-all"); }, "link.sp-all") : null),
+      el("div.row", null, btn("Make the missing pictures (" + missing.length + ")", () => makePictures(spShown().filter((s) => !isReady(s))), "hot.sp-make", { disabled: making() || !missing.length }),
+        making() ? [btn(m.stop ? "Stopping…" : "Stop", () => { m.stop = true; paintPicsHead(); }, "sp-stop", { disabled: m.stop || !!m.halt }), el("progress", { max: m.total, value: m.done, "aria-label": "Making pictures" }), el("span", { role: "status" }, m.done + " of " + m.total + " done")] : null,
+        missing.length ? el("span.dim", { id: "m3rvPicsCost", style: "flex:1 1 220px" }, missing.length + " × " + each.toLocaleString("en-US") + " = about " + neurons.toLocaleString("en-US") + " neurons, " + (usd < 0.01 ? "less than US$0.01" : "about US$" + usd.toFixed(2)) + " at US$0.011 per 1,000. Cloudflare gives 10,000 a day free. A picture made again costs the same once more." + (st.sp.left !== null && st.sp.left < missing.length ? " Only " + st.sp.left + " more can be made today." : "")) : null),
+      m && m.halt ? el("p.err", { id: "m3rvPicsHalt", role: "alert" }, m.halt) : null,
+      m && !m.running ? el("div.dim", { id: "m3rvPicsSum", role: "status" }, m.summary) : null);
+  }
+  /** Swaps one part of the section for a new one, keeping the keyboard where it was. */
+  function swap(old, fresh) {
+    if (!old) return;
+    const had = old.contains(document.activeElement) ? document.activeElement.classList[0] : "";
+    old.replaceWith(fresh);
+    if (had) { const x = fresh.querySelector("." + had + ":not(:disabled)") || st.box.querySelector(".sp-stop:not(:disabled),.sp-make:not(:disabled),[data-tab=starters]"); if (x) x.focus({ preventScroll: true }); }
+  }
+  const picsBox = () => (st.box && st.tab === "starters" && st.sp ? st.box.querySelector("#m3rvPics") : null);
+  const paintPicsHead = () => { const b = picsBox(); if (b) swap(b.querySelector("#m3rvPicsHead"), picsHead()); };
+  function paintCard(id) {
+    const b = picsBox(); if (!b) return;
+    const s = st.sp.list.find((x) => x.id === id); if (s) swap(b.querySelector('[data-sp="' + s.id + '"]'), cardOf(s));
+    paintPicsHead();
+  }
+  function paintPics() {
+    const b = st.box && st.tab === "starters" ? st.box.querySelector("#m3rvPics") : null; if (!b) return;
+    const old = b.querySelector(".sp-grid"), at = old ? old.scrollTop : 0, f = b.contains(document.activeElement) ? document.activeElement.classList[0] : "";
+    b.textContent = "";
+    if (!st.sp) { b.append(...(st.spErr ? [el("p.err", { role: "alert" }, "Starter pictures: " + st.spErr), btn("Try again", () => { st.spErr = ""; paintPics(); loadStarterPictures(st.view); }, "sp-retry")] : [el("p.dim", null, "Loading the starter pictures…")])); return; }
+    const grid = el("div.sp-grid", { "aria-label": "Starter pictures" }, spShown().map(cardOf));
+    b.append(picsHead(), grid); grid.scrollTop = at;
+    if (f) { const x = b.querySelector("." + f + ":not(:disabled)") || b.querySelector(".sp-stop:not(:disabled)"); if (x) x.focus({ preventScroll: true }); }
+  }
   function addStarters(list) {
     for (const f of list) {
       if (!/\.glb$/i.test(f.name)) { st.files.push({ file: f, name: f.name, category: "", state: "bad", say: "Not a .glb file, so it is left out." }); continue; }
@@ -470,7 +629,7 @@
       try { const S = a.S, buf = await a.toGlb(S.hist.model); await addStarters([new File([buf], (S.name || "model").replace(/[^\w -]+/g, " ").trim() + ".glb", { type: "model/gltf-binary" })]); }
       catch (x) { problem(st.body, x); e.target.disabled = false; }
     }, "m3rv-onscreen", { disabled: st.uploading || !shown, title: shown ? "" : "Open or make a model in the Studio first." });
-    st.body.append(el("p", { id: "m3rvCount" }, el("b", null, st.starters.approved + " of " + st.starters.needed + " approved"), el("span.dim", null, " · each upload then waits under Waiting for the judges and for you.")), el("div.row", null, onScreen, el("span.dim", null, "Nothing has to be saved on your computer.")), drop,
+    st.body.append(el("div", { id: "m3rvPics" }), el("h4", null, "Upload 3D models"), el("p", { id: "m3rvCount" }, el("b", null, st.starters.approved + " of " + st.starters.needed + " approved"), el("span.dim", null, " · each upload then waits under Waiting for the judges and for you.")), el("div.row", null, onScreen, el("span.dim", null, "Nothing has to be saved on your computer.")), drop,
       st.files.length ? el("div.row", null, btn(st.uploading ? "Uploading…" : "Upload " + ready.length, uploadAll, "hot.m3rv-upload", { disabled: st.uploading || !ready.length }), st.uploading ? btn("Stop", () => { st.uploading = false; }) : btn("Clear the list", () => { st.files = []; paintStarters(); })) : null,
       ...st.files.map((x) => {
         const fixed = x.state === "done" || x.state === "bad" || st.uploading;
@@ -479,6 +638,7 @@
           el("select", { "aria-label": "Category for " + x.file.name, disabled: fixed, onchange: (e) => { x.category = e.target.value; x.say = ""; } }, el("option", { value: "" }, "Choose a category"), CATEGORIES.map((k) => el("option", { value: k, selected: x.category === k }, k))),
           el("span" + (x.state === "done" ? ".good" : x.state === "ready" ? ".dim" : ".err"), { role: "status" }, x.say));
       }));
+    paintPics();
   }
   async function uploadAll() {
     if (st.uploading) return; st.uploading = true;
