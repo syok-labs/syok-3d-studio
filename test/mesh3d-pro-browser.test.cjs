@@ -79,7 +79,7 @@ window.SyokMesh3D.onOpen();
   await page.goto(origin + "/");
   const W = (ms) => page.waitForTimeout(ms);
   let n = 0, failed = 0;
-  const check = async (name, fn) => { try { await fn(); n++; console.log(" ✓", name); } catch (e) { if (!process.env.M3_ALL) { console.error(" ✗", name); throw e; } failed++; console.log(" ✗", name, "—", String(e.message).split("\n")[0].slice(0, 240)); } };
+  const check = async (name, fn) => { try { await fn(); n++; console.log(" ✓", name); } catch (e) { if (!process.env.M3_ALL) { console.error(" ✗", name); throw e; } failed++; console.log(" ✗", name, "—", String(e.message).split("\n").slice(0, 30).join("\n    ").slice(0, 1200)); } };
   const state = () => page.evaluate(() => { const S = window.SyokMesh3D._state(), C = window.SyokMesh3DCore, P = window.SyokMesh3DPro; return { name: S.name, parts: S.hist ? S.hist.model.parts.map((p) => p.name) : null, size: S.hist ? C.modelBox(S.hist.model).size.map((v) => Math.round(v * 100) / 100) : null, ops: S.hist ? S.hist.ops.length : 0, undone: S.hist ? S.hist.undone.length : 0, note: S.note, kind: S.noteKind, selected: S.selected, shared: S.shared, source: S.source ? S.source.name : null, closed: S.hist ? S.hist.model.parts.map((p) => { const e = P.edgeStats(p); return e.open + e.nonManifold + e.degenerate + e.flipped; }) : null }; });
   const tab = async (t) => { await page.click(`.m3p-rb[data-tab="${t}"]`); await W(120); };
   const pick = async (name) => { await tab("edit"); const s = await state(); if (s.selected !== name) await page.click(`.m3p-part[data-part="${name}"]`); await W(150); assert.strictEqual((await state()).selected, name, "selected " + name); };
@@ -1041,7 +1041,7 @@ window.SyokMesh3D.onOpen();
     const full = await pg.evaluate(async () => {
       const Sv = window.SyokMesh3DSave, P = IDBObjectStore.prototype, put = P.put, del = P.delete; let left = 2; window.__cloud.files = window.__cloud.files.filter((f) => !/__pold0\./.test(f.name)); // the oldest one's cloud copy was deleted elsewhere
       P.delete = function (id) { left--; return del.call(this, id); };
-      P.put = function (v) { if (v.id === window.__mine && left > 0) throw new DOMException("full", "QuotaExceededError"); return put.call(this, v); };
+      P.put = function (v) { if (v.id === window.__mine && left > 0 && v.cloudFor !== v.savedAt /* a save, not the note that its cloud copy arrived: that one can fall in here on a slow computer */) throw new DOMException("full", "QuotaExceededError"); return put.call(this, v); };
       const a = window.SyokMesh3D.api(); a.S.hist.apply([{ op: "color", hex: "#0000ff" }]); let ok = false; for (let i = 0; i < 50 && !ok; i++) { ok = await Sv.saveNow(); if (!ok) await new Promise((r) => setTimeout(r, 100)); }
       const names = (await Sv.list()).map((r) => r.name), note = document.body.textContent.includes("is now kept only in your cloud");
       // full again, and nothing is in the cloud: nothing goes, and the save says why it failed
