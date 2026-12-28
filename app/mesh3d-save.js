@@ -133,8 +133,10 @@
     busy = true;
     try {
       const S = a.S, hist = S.hist, print = printOf(S); if (!print) return false;
-      const glb = await a.toGlb(hist.model, true); if (S.hist !== hist) return false; // another file was opened while exporting
-      const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb };
+      const SH = window.SyokMesh3DShare; if (SH) await SH.settle(S); // where the model comes from is kept with the project
+      let glb = await a.toGlb(hist.model, true); if (S.hist !== hist) return false; // another file was opened while exporting
+      const from = SH ? SH.info(S) : null; if (from) glb = SH.stamp(glb, from); // inside the file too: the cloud copy is only the file
+      const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb }; if (from) Object.assign(rec, { source: from.engine, ask: from.ask, origin: from.origin });
       await putRoom(rec); lastPrint = print; status = "saved"; cloudRec = rec;
       changed("local");
       return true;
@@ -154,7 +156,7 @@
     if (!rec.glb && !rec.url) { const full = await read(rec.id); if (!full || !full.glb) throw new Error("it is no longer saved in this browser"); rec = full; }
     if (!rec.glb && rec.url) { const r = await fetch(rec.url); if (!r.ok) throw new Error("could not download it from your cloud (" + r.status + ")"); rec = Object.assign({}, rec, { glb: await r.arrayBuffer(), fileName: (rec.name || "project") + ".glb" }); }
     await a.openFile(new File([rec.glb], rec.fileName || "project.glb", { type: "model/gltf-binary" }), { open: false });
-    a.S.name = rec.name; a.S.view = "edit"; idOf(a.S.hist); ids.set(a.S.hist, rec.id); lastPrint = printOf(a.S); a.render();
+    a.S.name = rec.name; a.S.view = "edit"; if (window.SyokMesh3DShare) window.SyokMesh3DShare.restored(a.S, rec); idOf(a.S.hist); ids.set(a.S.hist, rec.id); lastPrint = printOf(a.S); a.render();
     a.setNote("Restored “" + rec.name + "” (saved " + ago(rec.savedAt) + "). Undo history starts fresh from this point.", "ok");
   }
 

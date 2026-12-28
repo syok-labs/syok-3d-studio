@@ -390,11 +390,13 @@ ${aiCheckHtml(ai)}</div>`;
     if (r.rerounded) bits.push("its rounded edges were made with an earlier version of Round edges and have been worked out again, so they may differ slightly from before");
     return bits.join("; ");
   }
+  /** Where the model came from whose picture is used as the front photo ("Use the model on screen"), or null. */
+  const snapped = () => (S.photos && S.photos.front && S.photos.front.snap) || null;
   async function openFile(file, opts = {}) {
     setNote("Opening " + (file.name || "file") + "…", "");
     const model = await readFile(file);
     if (!opts.sheet) { S.alt = null; S.sheetId = null; }
-    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; paintAlt();
+    S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; S.origin = opts.origin || (opts.snap && opts.snap.origin) || null; /* the gallery model this was remixed from never follows to another file */ if (opts.snap && window.SyokMesh3DShare) window.SyokMesh3DShare.made(S, opts.snap); paintAlt();
     V.framed = false;
     setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}${model.notes ? " Note: " + model.notes.slice(0, 3).join(" ") + (model.notes.length > 3 ? ` (and ${model.notes.length - 3} more)` : "") : ""}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
@@ -750,7 +752,7 @@ ${aiCheckHtml(ai)}</div>`;
     if (!views.some((v) => v.view === "front" || v.view === "back")) throw new Error("Add at least the front (or back) photo.");
     const model = await carve(views, hmm);
     const file = new File([C.toSTL(model)], "from-photos.stl", { type: "model/stl" });
-    await openFile(file, { open: false }); S.name = "from photos"; S.view = "edit"; render();
+    await openFile(file, { open: false, snap: snapped() }); S.name = "from photos"; S.view = "edit"; render();
     setNote(`✓ Shape built from ${views.length} photo${views.length === 1 ? "" : "s"}: ${C.sizeLine(model)}. Fine-tune it with words, or download the STL.`, "ok");
   }
   /** How much of a top (or bottom) picture's outline, stretched over the box, lies inside the plan outline of the carve made from the other views (0..1, "contain"), and the plain overlap ("iou"). The front and side carve is an upper bound for the plan, so a true plan view of the same object sits (almost) wholly inside it (an oval top inside a rounded-square plan scores about 1) and is not tiny next to it. */
@@ -822,7 +824,7 @@ ${aiCheckHtml(ai)}</div>`;
     const buf = await r.arrayBuffer();
     S.hfBusy = false; S.genMsg = "";
     if (auto) return { file: new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), name: "AI from photos" };
-    await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false }); S.name = "AI from photos"; S.view = "edit"; render();
+    await openFile(new File([buf], "ai-from-photos.glb", { type: "model/gltf-binary" }), { open: false, snap: snapped() }); S.name = "AI from photos"; S.view = "edit"; render();
     setNote("✓ AI model ready. Type the real height (e.g. “the height is 120 mm”) so measurements are exact — AI guesses the shape, not the size.", "ok");
   }
 
@@ -908,7 +910,7 @@ ${aiCheckHtml(ai)}</div>`;
     S.tcBusy = false; S.tcMsg = "";
     const ext = pick.type.toLowerCase();
     if (auto) return { file: new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), name: "Tencent Hunyuan 3D" };
-    await openFile(new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), { open: false }); S.name = "Tencent Hunyuan 3D"; S.view = "edit"; render();
+    await openFile(new File([buf], "tencent-hunyuan." + ext, { type: ext === "glb" ? "model/gltf-binary" : "application/octet-stream" }), { open: false, snap: snapped() }); S.name = "Tencent Hunyuan 3D"; S.view = "edit"; render();
     setNote("✓ Tencent model ready. AI guesses the shape, not the size — type the real height (e.g. “the height is 120 mm”) so measurements are exact.", "ok");
   }
 

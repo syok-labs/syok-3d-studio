@@ -37,7 +37,7 @@
 
   const st = { say: "", bad: false, busy: "", health: null, ask: null, job: null, status: null, pics: {}, opt: { tries: 4, detail: "standard", triangles: 200000, texture: "2048", watertight: false, check: true, change: "" }, sheet: false, a: null, side: null, ticket: 0, auto: false };
   const $ = (id) => document.getElementById(id);
-  const store = { get() { try { const j = JSON.parse(localStorage.getItem(KEY) || "null"); return j && JOB.test(j.id) && Date.now() - j.at < DAY ? j.id : null; } catch { return null; } }, set(id) { try { if (id) localStorage.setItem(KEY, JSON.stringify({ id, at: Date.now() })); else localStorage.removeItem(KEY); } catch { /* the job is then only remembered until a reload */ } } };
+  const store = { get() { try { const j = JSON.parse(localStorage.getItem(KEY) || "null"); return j && JOB.test(j.id) && Date.now() - j.at < DAY ? j.id : null; } catch { return null; } }, snap(id) { try { const j = JSON.parse(localStorage.getItem(KEY) || "null"); return j && j.id === id ? j.snap || null : null; } catch { return null; } }, set(id, snap) { try { if (id) localStorage.setItem(KEY, JSON.stringify({ id, at: Date.now(), snap })); else localStorage.removeItem(KEY); } catch { /* the job is then only remembered until a reload */ } } };
   const fail = (text, code) => Object.assign(new Error(text), { code });
   async function call(path, init) {
     const App = st.a.App, base = App.workerUrl && App.workerUrl(); if (!base) throw fail("Sign in to Syok AI first. The engine is reached through your own account.", "signed_out");
@@ -81,7 +81,7 @@
       for (const o of V.scene.children) if (o.visible && o !== V.group && !o.isLight) { o.visible = false; hidden.push(o); }
       V.scene.background = null; R.setPixelRatio(1); R.setSize(N, N, false); R.setClearColor(0, 0); R.render(V.scene, cam); c.getContext("2d").drawImage(R.domElement, 0, 0);
     } finally { for (const o of hidden) o.visible = true; V.scene.background = back; R.setClearColor(clear, alpha); R.setPixelRatio(ratio); R.setSize(size.x, size.y, false); }
-    a.S.photos = { front: { canvas: c, url: c.toDataURL("image/png"), cut: true } }; a.S.extra = {}; st.say = "✓ The model on screen is now the picture. Say what to change, then press Make."; a.render();
+    a.S.photos = { front: { canvas: c, url: c.toDataURL("image/png"), cut: true, snap: (root.SyokMesh3DShare && root.SyokMesh3DShare.info(a.S)) || { origin: a.S.origin || null } } }; a.S.extra = {}; st.say = "✓ The model on screen is now the picture. Say what to change, then press Make."; a.render();
   }
   const askRefine = (n) => step("check", async () => { if (most() === null) await check(); if (most() === null) throw new Error("Your engine did not say what a run can cost, so nothing was started."); st.ask = { what: "refine", n }; });
   /** Second press: the paid run. */
@@ -91,7 +91,7 @@
     if (st.sheet && canSheet && !sentence(st.opt.change)) for (const v of all) fd.append(v, await blob(v), v + ".png"); else fd.append("photo", await blob(one), "photo.png");
     for (const [k, v] of Object.entries(options(Object.assign({}, st.opt, { height_mm: st.a.S.hmm || 100 })))) fd.append(k, v);
     st.say = "Sending your picture…"; paint(); let j; try { j = await json("jobs", { method: "POST", body: fd }); } catch (e) { if (e.code === "network" || e.code === "unreachable") throw new Error("No answer after sending. The run may or may not have started. Look at your Modal page before you press again, so you do not pay twice."); throw e; }
-    if (!JOB.test(j.job || "")) throw new Error("The engine did not give a job number."); store.set(j.job); st.want = null; st.auto = true; watch(j.job);
+    if (!JOB.test(j.job || "")) throw new Error("The engine did not give a job number."); store.set(j.job, (p[one] && p[one].snap) || null); /* made from a picture of the model on screen: its credit, and any limit on sharing it, goes to the result */ st.want = null; st.auto = true; watch(j.job);
   }); };
 
   /** Follows a job. The finished model opens by itself only when this page started the run and still shows the photo screen; otherwise it waits behind Open. */
@@ -111,7 +111,7 @@
   }
   const drop = () => { for (const u of Object.values(st.pics)) if (/^blob:/.test(u)) URL.revokeObjectURL(u); st.pics = {}; st.status = null; };
   async function open(n) {
-    const a = st.a, id = st.job; try { const buf = await (await call("jobs/" + id + "/model.glb?try=" + n)).arrayBuffer(); if (st.job !== id) return; await a.openFile(new File([buf], "syok-3d.glb", { type: "model/gltf-binary" }), { open: false }); a.S.name = "Syok 3D model"; a.S.view = "edit"; const P = root.SyokMesh3DPro; if (P && P._st) P._st.tab = "edit"; a.render(); a.setNote("✓ Your model is ready, made by your own Syok 3D engine. The back of the object is a guess when there was only one photo.", "ok"); } catch (e) { say("The model could not be opened: " + e.message, true); }
+    const a = st.a, id = st.job; try { const buf = await (await call("jobs/" + id + "/model.glb?try=" + n)).arrayBuffer(); if (st.job !== id) return; await a.openFile(new File([buf], "syok-3d.glb", { type: "model/gltf-binary" }), { open: false, snap: store.snap(id) }); a.S.name = "Syok 3D model"; a.S.view = "edit"; const P = root.SyokMesh3DPro; if (P && P._st) P._st.tab = "edit"; a.render(); a.setNote("✓ Your model is ready, made by your own Syok 3D engine. The back of the object is a guess when there was only one photo.", "ok"); } catch (e) { say("The model could not be opened: " + e.message, true); }
   }
   const forget = () => step("delete", async () => { const id = st.job; st.ticket++; st.ask = null; await json("jobs/" + id, { method: "DELETE" }); store.set(null); drop(); st.job = null; st.say = "Deleted from your Modal account."; });
 
