@@ -172,6 +172,7 @@
     st.body = el("div", { class: "gl-body", id: "glBody" });
     st.box = el("div", { id: "m3Gallery", role: "dialog", "aria-modal": "true", "aria-label": "Community gallery" },
       el("div", { class: "gl-top" }, el("h1", { text: "Community gallery" }), flag, form, el("span", { class: "gl-sp" }),
+        button("Review", () => { const r = window.SyokMesh3DReview; if (r) { close(); r.open(); } }, "", { id: "glReview", hidden: true }),
         button("Yearly awards", () => go({ page: "awards", year: new Date().getFullYear() }), "", { id: "glAwards" }),
         button("Close", close, "", { id: "glClose" })),
       st.body);
@@ -242,6 +243,7 @@
       if (!st.front) await check();
       if (!live()) return;
       if (!st.front) throw new Error("The gallery could not be reached. Check your connection and try again.");
+      $("glReview").hidden = !(st.front.founder && window.SyokMesh3DReview); // (Syok's reviewer only; the server refuses everybody else)
       $("glFlag").hidden = st.front.open !== false || !st.front.founder;
       if (st.front.open === false && !st.front.founder) { wait.textContent = "The gallery is not open yet."; return; }
       await PAGES[s.page](wrap, s, live, wait);
