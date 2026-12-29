@@ -102,23 +102,30 @@ def where_from(scene, picture, name, front):
     return [round(float(best[0]) % 360, 2), round(float(best[1]), 2), round(float(best[2]), 2)]
 
 
-def paint(data, photo, camera, drawn, lamps=True):
+def paint(data, photo, camera, drawn, lamps=True, check=lambda: None):
     """The colours of the photo and of the drawn sides on the model's own paint -> (GLB, facts). Every picture is laid over the model
     from its own camera; where they overlap, the paint is multiplied so that its soft colour becomes the picture's: hue closely
     (7 pixels), brightness only in broad areas (40 pixels), so that small shadows of the photo are not painted on. The paint's own detail
     stays. The photo is the truth: where the model has the same part on its other side, with the same paint, that part gets the photo's
     correction too, before any drawn picture is asked (a drawn far side lies in blue shadow, and the shadow became the cloth's colour).
     Parts that no picture shows get the correction of the nearest similar paint, drawn halfway to the average one. With the
-    photo alone nothing is done: on the first real model that guess put a green patch on the side nobody saw."""
+    photo alone nothing is done, and a drawing that shows no side of this model is not used (sides.py). On the first real model that guess put a green patch on the side nobody saw."""
     js, blob = glb.read(data)
-    facts = {"views": [], "seen": 0.0, "mirrored": 0.0, "done": False, "cameras": {}}
+    facts = {"views": [], "seen": 0.0, "mirrored": 0.0, "done": False, "cameras": {}, "alike": {}, "elsewhere": []}
+    from . import sides
     first = None
+    s = _Scene(js, blob, photo, camera)                                             # a round lamp has the same outline from everywhere
+    found, like = sides.find(s, photo, "photo", camera, 30.0, check)
+    if found and like is not None and like > sides.alike(s)[0] + 0.02:
+        camera = found
     for name, picture in {"photo": photo, **drawn}.items():
         if name == "photo":
             cam, weight = camera, 1.0
         else:                                                                       # where was this one drawn from?
-            cam, weight = where_from(first, picture, name, camera), 0.5
-        if cam is None:
+            cam, weight = sides.find(first, picture, name, camera, check=check), 0.5
+            cam, facts["alike"][name] = cam
+        if cam is None:                                                             # it shows no side of this model
+            facts["elsewhere"].append(name)
             continue
         facts["cameras"][name] = [round(float(c), 3) for c in cam]
         s = _Scene(js, blob, picture, cam)

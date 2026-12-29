@@ -247,6 +247,10 @@ def _save(job, out):
         (folder / f"{Path(out).stem}-try{t['try'] + 1}.png").write_bytes(read_job.remote(job, f"try_{t['try']}.png"))
     if st["state"] != "done":
         raise SystemExit(st["error"] or "The run did not finish.")
+    try:                                                    # the model before the photo's paint: a change of the paint step can be tried on it for free
+        (folder / f"{Path(out).stem}-unpainted.glb").write_bytes(read_job.remote(job, "unpainted.glb"))
+    except Exception:
+        print("(no unpainted model was kept)")
     return st
 
 

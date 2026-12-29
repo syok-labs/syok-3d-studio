@@ -24,6 +24,8 @@ class Late(Exception):
     """An optional step ran into the time kept for the model itself."""
 
 
+PAIRED = {w + s for w in ("wheel", "tire", "tyre", "arm", "eye", "ear", "wing", "paw") for s in ("", "s")}       # parts of which there is never an odd number
+
 class Hooks:
     """What the vision step can add. These defaults do nothing, and the run is then exactly version 1. Every hook may raise: the run
     goes on without it and says so. `run` is a Run: run.comfy (graphs go through run.comfy.run(graph, run.check)), run.check,
@@ -358,7 +360,8 @@ class Extra:
         self.step("Checking the tries from all sides", 0.30 + 0.15 * self.report["rounds"])
         failed = 0
         for t in sorted(rows, key=lambda t: (-t["score"], t["try"])):
-            if self.run.left() < FINISH or failed == 2:
+            self.recount()
+            if self.run.left() < FINISH or failed == 2 or any(self.rank(t) == 0 for t in rows):
                 break
             v, ok = self.attempt(f"Checking try {t['try'] + 1}", lambda _, t=t: tidy(self.hooks.inspect(self.run, self.facts, {"try": t, **places[t["try"]]})), FINISH)
             failed += not ok
@@ -366,7 +369,24 @@ class Extra:
                 self.report["tries"][str(t["try"])] = v
                 if v["ok"] and not v["doubts"]:
                     break
+        self.recount()
         return any(self.passed(t) for t in rows)
+
+    def recount(self):
+        """A photo of a tractor shows three of its wheels, and three was taken for the right number. When the photo shows every one that
+        was counted, the number is odd, the part comes in pairs, and every try looked at has exactly one more, then the photo hid one: the
+        tries are right. Legs are left out: a stool may have three."""
+        looked = [v for v in self.report["tries"].values() if not v["ok"]]
+        if len(looked) < 2 or len(looked) < len(self.report["tries"]):
+            return
+        for p in self.facts["parts"]:
+            n, name = p["count"], p["name"]
+            said = f"it has {n + 1} x {name}, but should have {n}"
+            if n >= 3 and n % 2 and PAIRED & set(name.lower().split()) and p.get("seen") == n and all(said in v["problems"] for v in looked):
+                p["count"] = n + 1
+                for v in looked:
+                    v["problems"].remove(said)
+                    v["ok"] = not v["problems"]
 
     def verdict(self, t):
         return (self.report or {}).get("tries", {}).get(str(t["try"]), {"ok": True})
@@ -414,11 +434,15 @@ class Extra:
         names = (self.report or {}).get("drawn") or []
         if not self.on or not names or not t.get("camera") or self.run.left() < 60:
             return data
+        try:
+            (self.run.d / "unpainted.glb").write_bytes(data)
+        except OSError:
+            pass                                            # only for trying out changes of the paint
         from . import photo_match
 
-        def go(_):
+        def go(check):
             return photo_match.paint(data, Image.open(self.run.d / "view_front.png"), t["camera"],
-                                     {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, lamps=self.lamps())
+                                     {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, lamps=self.lamps(), check=check)
         out, ok = self.attempt("Matching the colours to the photo", go, 30)
         if not ok:
             return data

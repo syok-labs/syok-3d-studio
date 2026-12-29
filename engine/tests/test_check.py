@@ -71,7 +71,10 @@ class Eyes(runner.Hooks):
 
 
 @pytest.fixture
-def go(world, tmp_path):  # noqa: F811
+def go(world, tmp_path, monkeypatch):  # noqa: F811
+    from syok3d import sides
+    # it has its own tests, and is slow without a graphics card
+    monkeypatch.setattr(sides, "find", lambda scene, pic, name, front, near=45, check=None: (front, 1.0))
     world.comfy = Comfy(tmp_path / "comfy")
 
     def start(hooks, clock=None, **options):
@@ -241,7 +244,7 @@ def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model
     from syok3d import detail, photo_match
     asked, fine, lit = [], [], []
 
-    def paint(data, photo, camera, drawn, lamps):
+    def paint(data, photo, camera, drawn, lamps, check):
         asked.append(sorted(drawn))
         lit.append(lamps)
         return data, {"done": True, "seen": 0.6, "views": [], "cameras": {"back": [180, 0, 30]}}
@@ -302,3 +305,50 @@ def test_no_change_asked_means_no_change_made(go):
     assert jobs.settings(change="  ")["change"] is None and jobs.settings()["change"] is None
     with pytest.raises(jobs.JobError, match="one picture"):
         jobs.create(go.world.root, {"front": PHOTO, "back": PHOTO}, jobs.settings(change="blue"))
+
+
+def wheels(n, seen, also=()):
+    return {"name": "tractor", "parts": [{"name": "wheel", "count": n, "seen": seen}], "unusual": [], "glows": []}
+
+
+class Counts(Eyes):
+    """Every try has this many wheels."""
+
+    def __init__(self, facts, have, more=()):
+        super().__init__(facts)
+        self.have, self.more = have, list(more)
+
+    def inspect(self, run, facts, item):
+        n = facts["parts"][0]["count"]
+        if "try" in item:
+            self.seen.append(item["try"]["try"])
+        have = self.have(item["try"]["try"]) if "try" in item else self.have(0)
+        said = ([f"it has {have} x {facts['parts'][0]['name']}, but should have {n}"] if have > n else []) + self.more
+        return {"ok": not said, "problems": said, "doubts": []}
+
+
+def test_a_wheel_that_the_photo_hides_is_counted_once_two_tries_agree(go):
+    eyes = Counts(wheels(3, 3), lambda n: 4)
+    state, s, _ = go(eyes, tries="4")
+    assert state == "done" and s["warnings"] == [] and len(eyes.seen) == 2 and s["inspector"]["rounds"] == 1       # no needless looks, no second round
+    assert s["inspector"]["facts"]["parts"][0]["count"] == 4 and all(v["ok"] for v in s["inspector"]["tries"].values())
+    assert all(v["ok"] for v in s["inspector"]["finished"].values())
+
+
+@pytest.mark.parametrize("facts, have, more", [
+    (wheels(4, 4), lambda n: 5, ()),                                            # an even number needs no fifth one
+    (wheels(3, 2), lambda n: 4, ()),                                            # the photo already hid one of the three
+    (wheels(3, 3), lambda n: 5, ()),                                            # two more is not one hidden
+    (wheels(3, 3), lambda n: 4 + n, ()),                                        # the tries do not agree
+    ({"name": "stool", "parts": [{"name": "leg", "count": 3, "seen": 3}], "unusual": [], "glows": []}, lambda n: 4, ()),       # a stool may have three legs
+    (wheels(1, 1), lambda n: 2, ()),                                            # a second head is a mistake
+])
+def test_other_wrong_numbers_stay_wrong(go, facts, have, more):
+    state, s, _ = go(Counts(facts, have, more), tries="4")
+    assert state == "done" and s["inspector"]["facts"]["parts"][0]["count"] == facts["parts"][0]["count"]
+    assert any("No try passed" in w for w in s["warnings"])
+
+
+def test_another_mistake_is_not_forgiven_with_the_wheel(go):
+    state, s, _ = go(Counts(wheels(3, 3), lambda n: 4, ["it has a second hood"]), tries="4")
+    assert not any(v["ok"] for v in s["inspector"]["tries"].values()) and any("second hood" in w for w in s["warnings"])
