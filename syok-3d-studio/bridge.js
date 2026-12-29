@@ -26,7 +26,94 @@
   var HOME = "/syok-3d-studio/";
 
   // ---- storage / tokens ------------------------------------------------------------------------------------------
-  function getBaseUrl() { try { return root.localStorage.getItem(BASE_KEY) || DEFAULT_BASE_URL; } catch (e) { return DEFAULT_BASE_URL; } }
+  /* ---- syok-session: start. This block is the same text in app/index.html, the four bridges and syok-remake/signin.js (test/app-bridge-same-as-app.test.cjs) ----
+   * The renewal token's safe place is a cookie page scripts cannot read, kept by /api/session (functions/api/session.js). In this browser's storage
+   * is either the token itself or a pointer to that cookie ("c1.<hash>"). When /api/session itself cannot answer (missing, over its daily limit, a
+   * local copy of the page), a real token is renewed at the router directly, as before; a pointer is kept as it is, never deleted. */
+  function syokSession(root, getBase) {
+    var CENTRAL = "https://syok-ai-router.hosehmanagement.workers.dev", REFRESH = "syok_refresh_token", LEFT = "syok_signout_pending", POINTER = /^c1\.[a-f0-9]{24}$/;
+    function get(k) { try { return root.localStorage.getItem(k); } catch (e) { return null; } }
+    function put(k, v) { try { if (v == null) root.localStorage.removeItem(k); else root.localStorage.setItem(k, v); } catch (e) {} }
+    function head(res, k) { return res && res.headers && res.headers.get ? res.headers.get(k) : null; }
+    /** True when /api/session itself answered about the sign-in (not an error page, a static server, or a failure of its own). */
+    function answered(res) { return /^(mirror|strict)$/.test(head(res, "X-Syok-Session") || "") && !head(res, "X-Syok-Session-Fail"); }
+    function ask(method, body, ms) {
+      var o = { method: method, headers: { "Content-Type": "application/json", "X-Syok-Session": "1" }, credentials: "same-origin", cache: "no-store" };
+      if (body) o.body = JSON.stringify(body);
+      if (ms) { o.keepalive = true; if (typeof AbortController === "function") { var c = new AbortController(); o.signal = c.signal; setTimeout(function () { c.abort(); }, ms); } }
+      return root.fetch("/api/session", o);
+    }
+    // one at a time: across tabs with the lock every renewal uses, and on a browser without locks at least within this page
+    var locks = root.navigator && root.navigator.locks && root.navigator.locks.request ? root.navigator.locks : null, last = Promise.resolve();
+    async function turn(run) {
+      if (!locks) { var mine = last.then(run); last = mine.catch(function () {}); return mine; }
+      var began = false, c = new AbortController(), t = setTimeout(function () { c.abort(); }, 5000);
+      try { return await locks.request("syok-token-refresh", { signal: c.signal }, function () { began = true; clearTimeout(t); return run(); }); }
+      catch (e) { if (began) throw e; return run(); } // another tab holds the lock too long: do not make the person wait for it
+    }
+    function within(ms, p) { return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(false); }, ms); })]).catch(function () { return false; }); }
+    async function renew(token) {
+      var pointer = POINTER.test(token), base = getBase(), res = null;
+      function direct() { return root.fetch(base + "/v1/auth/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: token }) }); }
+      if (!pointer && base !== CENTRAL) return direct(); // a developer's own local router
+      try { res = await ask("POST", { refreshToken: token }); } catch (e) { res = null; }
+      if (answered(res)) {
+        if (res.ok) put(LEFT, null);
+        if (pointer || res.status !== 429) return res; // 429: the router counts everyone behind /api/session together; asked directly it counts this person alone
+      }
+      return pointer ? { ok: false, status: 503 } : direct();
+    }
+    /** Renews with the token (or pointer) in storage. The caller holds the lock already. */
+    function refresh(token) { return locks ? renew(token) : turn(function () { return renew(token); }); }
+    /** Removes the cookie. `clear` empties this browser's storage again once no renewal is running. False: it could not be done, and is tried again on the next visit. */
+    function end(clear) {
+      put(LEFT, "1"); // first, so a page closed half-way still tries again
+      return within(12000, turn(async function () {
+        if (clear) clear();
+        var res = await ask("DELETE", null, 5000);
+        if (!answered(res) || !res.ok) return false;
+        put(LEFT, null); return true;
+      }));
+    }
+    /** A company sign-in is never renewed: a renewal token next to it belongs to whoever was signed in before, and would bring that account back. */
+    function company(accessToken) { return String(accessToken || "").indexOf("syks1.") === 0; }
+    /** After a sign-in was saved: its token goes into the cookie. A company sign-in has none, so an older cookie goes. Never fails the sign-in. */
+    function store(d) {
+      if (!d) return Promise.resolve(false);
+      if (company(d.accessToken)) { put(REFRESH, null); return end(); }
+      if (!d.refreshToken || getBase() !== CENTRAL) return Promise.resolve(false);
+      return within(8000, turn(async function () {
+        if (get(REFRESH) !== d.refreshToken) return false; // renewed or logged out meanwhile
+        var res = await ask("POST", { refreshToken: d.refreshToken, store: true }, 5000);
+        if (!answered(res) || !res.ok) return false;
+        put(LEFT, null);
+        var j = await res.json();
+        if (head(res, "X-Syok-Session") === "strict" && j && POINTER.test(j.refreshToken || "") && get(REFRESH) === d.refreshToken) put(REFRESH, j.refreshToken);
+        return true;
+      }));
+    }
+    /** On load: finish a log out that could not remove the cookie. A pointer in storage means a newer sign-in owns the cookie now. */
+    function retry() {
+      if (company(get("syok_access_token"))) put(REFRESH, null); // left there by a company sign-in from before 30 Dec 2026
+      if (!get(LEFT)) return Promise.resolve(true);
+      return within(12000, turn(async function () {
+        if (!get(LEFT) || POINTER.test(get(REFRESH) || "")) { put(LEFT, null); return true; }
+        var res = await ask("DELETE", null, 5000);
+        if (!answered(res) || !res.ok) return false;
+        put(LEFT, null); return true;
+      }));
+    }
+    var LEFT_TEXT = ["You are logged out on this page", " Syok could not be reached to finish logging out in this browser. It will try again by itself the next time you open Syok here. On a shared computer, also clear this site's cookies in the browser."];
+    return { refresh: refresh, store: store, end: end, retry: retry, leftText: LEFT_TEXT };
+  }
+  /** The router's address: Syok's own, or a router on this same computer (developers). Any other saved address is ignored. */
+  function syokBase(saved, standard) {
+    var v = String(saved || "").replace(/\/+$/, "");
+    return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(v) ? v : standard;
+  }
+  /* ---- syok-session: end ---- */
+  function getBaseUrl() { try { return syokBase(root.localStorage.getItem(BASE_KEY), DEFAULT_BASE_URL); } catch (e) { return DEFAULT_BASE_URL; } }
+  var SESSION = syokSession(root, getBaseUrl);
   function getTokens() {
     try {
       return { accessToken: root.localStorage.getItem(TOKEN_KEY), refreshToken: root.localStorage.getItem(REFRESH_KEY), expiry: Number(root.localStorage.getItem(EXPIRY_KEY) || 0) };
@@ -50,15 +137,17 @@
     if (t.accessToken && t.expiry - Date.now() > REFRESH_EARLY_MS && (!force || t.accessToken !== seenToken)) return true;
     if (!t.refreshToken) return !!t.accessToken && t.expiry > Date.now();
     try {
-      var res = await root.fetch(getBaseUrl() + "/v1/auth/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: t.refreshToken }) });
+      var res = await SESSION.refresh(t.refreshToken); // /api/session, or the router's /v1/auth/refresh itself
       if (!res.ok) {
-        if (res.status >= 500) return !!t.accessToken && t.expiry > Date.now(); // Syok busy: keep what we have
+        if (res.status >= 500 || res.status === 429) return !!t.accessToken && t.expiry > Date.now(); // Syok busy or asked to slow down: keep what we have
         var now = getTokens();
         if (now.refreshToken !== t.refreshToken) return !!now.accessToken && now.expiry > Date.now(); // another tab saved a NEW pair: never delete it
         try { root.localStorage.removeItem(REFRESH_KEY); } catch (e) {}
         return !!t.accessToken && t.expiry > Date.now();
       }
-      saveTokens(await res.json());
+      var fresh = await res.json(), after = getTokens();
+      if (after.accessToken !== t.accessToken) return !!after.accessToken && after.expiry > Date.now(); // logged out, or another sign-in was saved meanwhile: never write over it
+      saveTokens(fresh);
       return true;
     } catch (e) { return !!t.accessToken && t.expiry > Date.now(); } // network hiccup
   }
@@ -188,6 +277,8 @@
   }
   var tjsLib = null;
   async function loadTjs() { return (tjsLib = tjsLib || await import(TJS_CDN)); }
+
+  SESSION.retry(); // a log out that could not be finished last time
 
   // renew ahead of time and when the tab comes back to the front (as the app does)
   if (root.document) {

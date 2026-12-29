@@ -13,7 +13,7 @@ let chromium; try { ({ chromium } = require("playwright")); } catch { if (proces
 const fs = require("fs"), path = require("path"), assert = require("assert"), http = require("http");
 const root = path.join(__dirname, "..");
 const BRIDGE = fs.readFileSync(path.join(root, "syok-3d-studio", "bridge.js"), "utf8");
-const ROUTER = "https://router.test", PERSONAL = "https://personal.test";
+const ROUTER = "https://syok-ai-router.hosehmanagement.workers.dev", PERSONAL = "https://personal.test";
 let checks = 0;
 const ok = (c, m) => { assert.ok(c, m); checks++; };
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); checks++; };
@@ -39,7 +39,7 @@ const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers
 /** The fake servers. `state` collects every call; `cfg` says how they answer. */
 function fakeServers(ctx, cfg = {}) {
   const state = { calls: [], refreshes: 0 };
-  ctx.route(/^https:\/\/(router|personal)\.test\//, async (route) => {
+  ctx.route((u) => u.origin === ROUTER || u.origin === PERSONAL, async (route) => {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
     const url = new URL(req.url()), h = req.headers();
