@@ -206,7 +206,7 @@
     if (!st.box) {
       st.back = document.activeElement;
       // a start screen in front of the Studio would keep the keyboard to itself: close it first
-      const splash = $("splash"); if (splash && !splash.hidden && getComputedStyle(splash).display !== "none") { const g = $("splGo"); if (g) g.click(); st.back = null; }
+      if (leaveSplash()) st.back = null;
       build();
       st.inert = ["sheet-mesh", "s3Pane"].map($).filter((n) => n && !n.contains(st.box)).map((n) => { const was = n.inert; n.inert = true; return [n, was]; });
       window.addEventListener("keydown", escape, true);
@@ -543,15 +543,22 @@
     } catch (e) { a.setNote(e.message, "err"); }
     finally { st.opening = false; }
   }
-  /** The note the Community page left for this tab, used once, and only for the model named in the address. */
+  /** The opening window goes away when somebody came here to do something. */
+  function leaveSplash() {
+    const s = $("splash"), g = $("splGo"), on = !!s && !s.hidden && getComputedStyle(s).display !== "none";
+    if (on && g) g.click();
+    return on;
+  }
+  /** The note the Community page left for this tab, used once: for the model named in the address, or, without one, to join the theme. */
   function leftJob() {
     try {
       const j = JSON.parse(sessionStorage.getItem("syok.communityJob") || "null"); sessionStorage.removeItem("syok.communityJob");
-      return j && j.id === askedModel && ID.test(j.id) && (j.do === "fix" || j.do === "remix") && Math.abs(Date.now() - Number(j.at)) < 3600e3 ? j : null;
+      if (!j || !(Math.abs(Date.now() - Number(j.at)) < 3600e3)) return null;
+      return (j.do === "theme" && !askedModel) || (j.id === askedModel && ID.test(j.id) && (j.do === "fix" || j.do === "remix")) ? j : null;
     } catch { return null; }
   }
   function makeOne(t) {
-    close(); showEngine();
+    close(); showEngine(); const Sh = window.SyokMesh3DShare; if (Sh && Sh.joining) Sh.joining(); // the share window has "Enter this week's theme" ticked
     const a = api(); a.setNote("This week's theme is “" + str(t.title) + "”. " + str(t.words) + " Make your model here, then share it.", "ok");
     const box = $("m3enBox"); if (box) { unfold(box.querySelector("h3")); box.scrollIntoView({ block: "nearest" }); }
   }
@@ -604,9 +611,10 @@
     const a = api();
     if (a && a.App && a.App.apiRaw && ($("m3Pro") || $("m3GalleryBtn"))) {
       first().then(() => {
-        if (!askedModel || !allowed() || st.box) return;
+        if (!allowed() || st.box) return;
+        if (!askedModel) { const t = st.front.theme; if ((leftJob() || {}).do === "theme" && t && str(t.title)) { leaveSplash(); makeOne(t); } return; }
         const job = signedIn() ? leftJob() : null;
-        if (job) { setAddress(""); return begin(job); }
+        if (job) { setAddress(""); leaveSplash(); return begin(job); }
         return open(askedModel);
       }).catch(() => {});
       return;

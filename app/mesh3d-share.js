@@ -409,6 +409,9 @@
     try { gallery.status = shared ? await G.first() : await http(API + "/"); } catch { gallery.status = null; } finally { gallery.busy = false; }
     paintButton();
   }
+  /** "Join the theme" was pressed: the tick box in the share window starts ticked, until something was shared. */
+  let joined = false;
+  const joining = () => { joined = true; };
   const mayShare = () => !!(gallery.status && (gallery.status.open === true || gallery.status.founder === true));
 
   // ================================================================== looks
@@ -501,13 +504,14 @@
     body.append(line("Getting the model ready…", "dim", "m3shWait"));
     const hist = a.S.hist, x = await settle(a.S); if (my !== turn) return;
     if (!SHAREABLE.includes(x.engine)) { body.textContent = ""; return x.engine === "unknown" ? askSource(body, a, x) : refused(body, a, x); }
-    let glb, status, me, picture = "", old = null;
+    let glb, status, me, picture = "", old = null, theme = null;
     try {
       await look(true); status = gallery.status; if (!status) throw new Error("The gallery did not answer. Try again in a moment.");
       if (!mayShare()) throw new Error("The gallery is not open for sharing yet.");
       me = (await http(API + "/me")).profile;
       if (!me) try { me = (await http(API + "/me", json("POST", {}))).profile; } catch { /* the name is asked for in the window instead */ }
       if (x.fixes) old = ((await http(API + "/mine")).items || []).find((m) => m.id === x.fixes && (m.state === "returned" || m.state === "rejected")) || null;
+      if (status.theme) try { const t = await http(API + "/theme"); if (t.theme && t.theme.title && t.mine) theme = { title: String(t.theme.title), entry: t.mine.entry || null, open: t.mine.takesEntries === true }; } catch { /* sharing works without the theme */ }
       glb = clean(await upright(await a.toGlb(hist.model)));
       try { picture = await still(a); } catch { /* the window works without a picture */ }
     } catch (e) { if (my !== turn) return; body.textContent = ""; body.append(line(e.message, "err", "m3shErr"), el("div", { class: "r" }, button("Try again", () => open(typed)))); return; }
@@ -524,7 +528,7 @@
       }, true, "m3shReduce")));
       return;
     }
-    form(body, a, { glb, tris, mb, picture, status, me, x, old, typed: Object.assign(old ? { name: old.name, about: old.about, category: old.category } : {}, typed) });
+    form(body, a, { glb, tris, mb, picture, status, me, x, old, theme, typed: Object.assign(old ? { name: old.name, about: old.about, category: old.category } : {}, typed) });
   }
 
   function askSource(body, a, x) {
@@ -564,6 +568,10 @@
     const [ownL, owns] = box("m3shOwns", say0("owns", "The photo or design is mine, or I have permission to use it"));
     const [licL, lic] = box("m3shLicence", say0("licence", "Anyone may use, change and sell this model if they credit me (CC BY 4.0). Copies already taken stay legal if I remove it later"));
     const [safeL, safety] = box("m3shSafety", say0("safety", "If Syok features my model, Syok may keep a safety copy (optional)"));
+    // This week's theme: one entry each. A repaired work keeps the place it had, so there is nothing to choose then.
+    const T = c.theme, keeps = !!(T && T.entry && c.old && T.entry.id === c.old.id), mayEnter = !!(T && T.open && !keeps);
+    const [themeL, enters] = mayEnter ? box("m3shTheme", "Enter this week's theme “" + T.title + "”" + (T.entry ? " instead of “" + T.entry.name + "”" : "") + " (optional)") : [null, null];
+    if (enters) enters.checked = t.theme !== undefined ? t.theme : joined && !T.entry;
     const msg = el("p", { class: "msg", role: "status", id: "m3shMsg" });
     const say = (text, cls) => { msg.textContent = text; msg.className = "msg " + (cls || ""); if (text && msg.scrollIntoView) msg.scrollIntoView({ block: "nearest" }); };
     const share = button("Share", () => send(), true, "m3shGo"); share.disabled = true;
@@ -574,7 +582,7 @@
     body.append(line(c.tris.toLocaleString("en-US") + " triangles, " + c.mb + " MB. A cleaned copy is shared: part names, notes and camera data are left out.", "dim"));
     const from = originOf(a.S.origin); if (from) body.append(line("Remixed from “" + (from.name || "a gallery model") + "”" + (from.maker ? " by " + from.maker : "") + ". The credit goes with your model.", "dim", "m3shFromModel"));
     if (c.old) body.append(line("This takes the place of “" + c.old.name + "”, which was sent back.", "", "m3shOld"));
-    body.append(nameL, aboutL, el("label", { for: "m3shCat", text: "Category" }, category), as, whoL, ownL, licL, safeL, say0("remove", "") ? line(words.remove, "dim", "m3shRemoveWords") : "",
+    body.append(nameL, aboutL, el("label", { for: "m3shCat", text: "Category" }, category), as, whoL, themeL || (keeps ? line("It keeps its place in this week's theme “" + T.title + "”.", "dim", "m3shKeeps") : ""), ownL, licL, safeL, say0("remove", "") ? line(words.remove, "dim", "m3shRemoveWords") : "",
       line("Three AI judges look first, then Syok's review. You will see the result in My shared models.", "dim"), el("div", { class: "r" }, share, button("Cancel", close, false, "m3shNo")), msg);
     name.focus();
 
@@ -595,7 +603,7 @@
         say("Sending the card to Syok…");
         const origin = from; let sent = null;
         try {
-          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, c.old ? { replaces: c.old.id } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
+          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, c.old ? { replaces: c.old.id } : {}, enters && enters.checked ? { theme: true } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
           keep = true;
         } catch (e) {
           if (e.told) throw e; // a clear "no" from the server
@@ -604,15 +612,15 @@
           if (!there) throw e; keep = true;
         }
         if (sent && sent.replaced) { try { await dropCopy(c.old, (await http(API + "/mine")).items || []); } catch { /* the old copy stays in the person's own storage; nothing depends on it */ } }
-        working = false; c.x.fixes = "";
+        working = false; joined = false; c.x.fixes = "";
         const done = frame("Share to the gallery", mineLink());
-        done.append(line("✓ Sent. It is waiting for review.", "ok", "m3shDone"), line("Three AI judges look first, then Syok's review. You will see the result in My shared models."), line("The shared copy is in your own storage, in the folder “" + FOLDER + "”. Keep it there while the model is shared.", "dim"));
+        done.append(line("✓ Sent. It is waiting for review.", "ok", "m3shDone"), sent && sent.entered ? line("It is entered in this week's theme “" + sent.entered + "”. It shows there once it is approved.", "", "m3shEntered") : sent && sent.notEntered ? line("It was shared, but it is not in the theme. " + sent.notEntered, "err", "m3shEntered") : "", line("Three AI judges look first, then Syok's review. You will see the result in My shared models."), line("The shared copy is in your own storage, in the folder “" + FOLDER + "”. Keep it there while the model is shared.", "dim"));
       } catch (e) {
         let left = "";
         if (fileId && !keep) { try { await del(fileId); } catch { left = " The copy could not be deleted from your storage (folder “" + FOLDER + "”)."; } }
         working = false; tick(); for (const id of ["m3shNo", "m3shX", "m3shMine"]) { const b = document.getElementById(id); if (b) b.disabled = false; }
         if (e.code === "need_name") { needName = true; whoL.hidden = false; who.focus(); }
-        if (e.code === "consent") { await look(true); await open({ name: card.name, about: card.about, category: card.category, who: who.value }); const m = document.getElementById("m3shMsg"); if (m) { m.textContent = e.message + left; m.className = "msg err"; } return; } // new words: shown again, unticked
+        if (e.code === "consent") { await look(true); await open({ name: card.name, about: card.about, category: card.category, who: who.value, theme: enters ? enters.checked : undefined }); const m = document.getElementById("m3shMsg"); if (m) { m.textContent = e.message + left; m.className = "msg err"; } return; } // new words: shown again, unticked
         say(e.message + left, "err");
       }
     }
@@ -666,5 +674,5 @@
     look(); paintButton();
   }, 500);
 
-  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, settle, restored, made, repairing, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
+  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
 })(typeof window !== "undefined" ? window : globalThis);
