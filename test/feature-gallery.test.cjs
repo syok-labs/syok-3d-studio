@@ -48,6 +48,7 @@ async function serve(route) {
   if (/^\/m\/[a-z0-9]+\/report$/.test(rest)) return W.reportError ? js({ ok: false, error: "x", message: W.reportError }, 429) : js({ ok: true });
   if ((x = /^\/m\/([a-z0-9]+)$/.exec(rest))) { if (closed) return js({ ok: false, error: "not_found", message: "That model was not found." }, 404); return js({ ok: true, model: one(Number(x[1].slice(1).replace(/a+$/, ""))) }); }
   if (/^\/maker\//.test(rest)) return js({ ok: true, maker: { id: "maker0001", name: "Clay Maker", about: "I make small things." }, items: [card(0), card(1)] });
+  if (rest === "/mine") return js({ ok: true, items: W.myWork || [] });
   if (rest === "/awards") return js({ ok: true, awards: q.get("year") === "2025" ? [{ year: 2025, category: "toys", model: card(3) }] : [] });
   return js({ ok: false, message: "That page was not found." }, 404);
 }
@@ -294,6 +295,45 @@ async function serve(route) {
       reset(); page = await start({ reducedMotion: "reduce" }); await toModel(page); await view(page); await page.waitForTimeout(300);
       const a = await page.evaluate(() => window.SyokMesh3DGallery._st.view.frames); await page.waitForTimeout(600); assert.strictEqual(await page.evaluate(() => window.SyokMesh3DGallery._st.view.frames), a); assert.strictEqual(await page.textContent("#glTurn"), "Turn");
     });
+    // ------------------------------------------------------------ jobs that start on the Community page
+    const JOBKEY = "syok.communityJob";
+    /** Opens the Studio the way the Community page does: a note for this tab, then the address of the work. */
+    const arrive = async (job, over = {}) => { const p = await start({ signedIn: true, ...over }); await p.evaluate(([k, j]) => sessionStorage.setItem(k, JSON.stringify(j)), [JOBKEY, { at: Date.now(), ...job }]); W.calls.length = 0; W.bodies.length = 0; await p.goto(URL0 + "?model=" + job.id); return p; };
+    const NOTPAID = () => assert.ok(!(W.other || []).some((c) => /mesh\/own\/jobs/.test(c)), "a run was started");
+    const SAY = "make it a blue robot fox with <b>big</b> ears";
+    await t("Remix from the Community page: the work opens by itself, the sentence is filled in as text, nothing is started, and it happens once", async () => {
+      reset(); W.other = []; page = await arrive({ do: "remix", id: id(1), say: SAY });
+      await page.waitForFunction(() => /Your sentence is filled in/.test(document.body.textContent), null, { timeout: 60000 });
+      assert.strictEqual(await page.inputValue("#m3enChange"), SAY); assert.strictEqual(await page.evaluate(() => window.SyokMesh3DEngine._st.opt.change), SAY);
+      assert.strictEqual((await state(page)).origin.id, id(1)); assert.strictEqual(count(/POST .*\/remix$/), 1); NOTPAID();
+      assert.strictEqual(await page.$("#m3Gallery"), null); assert.ok(!page.url().includes("model=")); assert.strictEqual(await page.evaluate((k) => sessionStorage.getItem(k), JOBKEY), null);
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "community-remix.png") });
+    });
+    await t("a note for another work, an old one, or nonsense is ignored: the usual page of the work opens", async () => {
+      for (const job of [{ do: "remix", id: id(1), at: Date.now() - 2 * 3600e3 }, { do: "delete", id: id(1) }]) { reset(); page = await arrive(job); await page.waitForSelector("#glRemix"); assert.strictEqual((await state(page)).parts, null); }
+      reset(); page = await start({ signedIn: true }); await page.evaluate(([k, i]) => sessionStorage.setItem(k, JSON.stringify({ do: "fix", id: i, at: Date.now() })), [JOBKEY, id(3)]); await page.goto(URL0 + "?model=" + id(1)); await page.waitForSelector("#glRemix"); assert.strictEqual(count(/GET \/mine/), 0);
+    });
+    const FIX = "Repair it and keep everything else the same. What is wrong: The left back foot is missing.";
+    const returned = (over) => card(1, Object.assign({ state: "returned", reason: "Parts are missing.", fix: FIX, engine: "syok", mine: true, remixedFrom: { id: id(2), note: "Old van by Lee" } }, over));
+    await t("Fix it for me: my returned work opens with what is wrong filled in; the old credit stays and it is not a remix of itself", async () => {
+      reset(); W.other = []; W.myWork = [returned()]; page = await arrive({ do: "fix", id: id(1), say: "words from the note are not used" });
+      await page.waitForFunction(() => /Ready to repair/.test(document.body.textContent), null, { timeout: 60000 });
+      assert.strictEqual(await page.inputValue("#m3enChange"), FIX); assert.strictEqual(count(/POST .*\/remix$/), 0); NOTPAID();
+      assert.deepStrictEqual((await state(page)).origin, { id: id(2), name: "Old van by Lee", maker: "" });
+      const info = await page.evaluate(() => window.SyokMesh3DShare.info(window.SyokMesh3D.api().S)); assert.strictEqual(info.fixes, id(1)); assert.strictEqual(info.engine, "syok");
+      assert.strictEqual(await page.evaluate(() => window.SyokMesh3D.api().S.photos.front.snap.fixes), id(1), "the picture for the engine must carry it");
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "community-fix.png") });
+    });
+    await t("Fix it for me: a work built from parts goes to Edit with words instead of an engine", async () => {
+      reset(); W.other = []; W.myWork = [returned({ engine: "modeled", remixedFrom: null })]; page = await arrive({ do: "fix", id: id(1) });
+      await page.waitForFunction(() => /then press Apply/.test(document.body.textContent), null, { timeout: 60000 });
+      assert.strictEqual(await page.inputValue("#m3Prompt"), FIX); assert.strictEqual((await state(page)).origin, null); NOTPAID();
+    });
+    await t("Fix it for me: a work that is not mine, or has nothing to repair, says so and opens nothing", async () => {
+      for (const mine of [[], [returned({ state: "blocked", fix: undefined })]]) { reset(); W.myWork = mine; page = await arrive({ do: "fix", id: id(1) }); await page.waitForFunction(() => /can not be repaired here/.test(document.body.textContent), null, { timeout: 30000 }); assert.strictEqual((await state(page)).parts, null); assert.strictEqual(count(/\/file$/), 0); }
+      W.myWork = null;
+    });
+
     await t("390px: the entry is reachable and nothing runs off the screen on home, list, model and report", async () => {
       reset(); page = await start({ viewport: { width: 390, height: 780 } }); assert.ok(await page.isVisible("#glEntry")); await page.click("#glEntry"); await page.waitForSelector('[data-row="trending"]'); assert.deepStrictEqual(await noOverflow(page), []);
       await page.click('[data-cat="toys"]'); await page.waitForSelector("#glList .gl-card"); assert.deepStrictEqual(await noOverflow(page), []);

@@ -3,7 +3,9 @@
  * The server (/v1/community3d) keeps a small card for each model; the file is checked HERE as well: its SHA-256 is worked out in
  * this browser and compared with the card before anything opens it. Everything the server says is put on screen with textContent.
  * Nothing is paid or started by itself. While the gallery is closed, visitors see no button at all.
- * window.SyokMesh3DGallery = { open(id?), close(), refresh() }
+ * Two jobs can start on the Syok Community page or in My shared models: Remix with the sentence already written, and "Fix it for me" on
+ * the person's own work that was sent back. Both open the work, take its picture and fill in the sentence. Nobody presses Make but the person.
+ * window.SyokMesh3DGallery = { open(id?), close(), refresh(), fix(id) }
  */
 (function () {
   "use strict";
@@ -497,17 +499,56 @@
     if (P && P._go) P._go("generate"); else { a.S.view = "photos"; a.renderSide(); }
   }
   /** Remix: the engine panel, with a picture of the model on screen taken and the cursor in the sentence box. Starts and pays nothing. */
-  async function toEngine(c, maker) {
-    const a = api(), E = window.SyokMesh3DEngine, what = "“" + str(c.name) + "” by " + maker;
+  async function toEngine(c, maker, words, repair) {
+    const a = api(), E = window.SyokMesh3DEngine, what = "“" + str(c.name) + "”" + (repair ? "" : " by " + maker);
     a.S.photos = {}; a.S.extra = {}; // pictures of an earlier model must not be what gets made
-    if (E && E._st) { E._st.ask = null; E._st.opt.change = ""; }
+    if (E && E._st) { E._st.ask = null; E._st.opt.change = str(words); }
     showEngine();
     const ready = !!E && (await until(() => a.V.group && a.V.meshes.length && $("m3enSnap") && !$("m3enSnap").disabled, 30000));
     if (ready) { unfold($("m3enSnap")); $("m3enSnap").click(); await until(() => !E._st.busy, 30000); }
     const input = $("m3enChange");
     if (input) { unfold(input); input.scrollIntoView({ block: "center" }); input.focus(); }
-    if (ready && a.S.photos.front) a.setNote("Remix of " + what + ". Say what to change, then press Make. Nothing is paid until you confirm the price.", "ok");
+    const paid = "Nothing is paid until you confirm the price.";
+    if (ready && a.S.photos.front && repair) a.setNote("Ready to repair " + what + ". Read the sentence, change it if you like, then press Make. " + paid + " When the new one is good, press Share to gallery: it takes the place of the old one.", "ok");
+    else if (ready && a.S.photos.front && words) a.setNote("Remix of " + what + ". Your sentence is filled in. Press Make. " + paid, "ok");
+    else if (ready && a.S.photos.front) a.setNote("Remix of " + what + ". Say what to change, then press Make. Nothing is paid until you confirm the price.", "ok");
     else a.setNote("Opened " + what + ". The picture for Remix could not be taken yet: press “Use the model on screen” in the engine panel.", "err");
+  }
+  /** A model that was built from parts is changed in words by the person's own AI, not made again by an engine. */
+  async function toWords(c, words) {
+    const a = api(), P = window.SyokMesh3DPro;
+    if (P && P._go) P._go("edit"); else { a.S.view = "edit"; a.renderSide(); }
+    await until(() => a.V.group && $("m3Prompt") && !$("m3Prompt").disabled, 15000);
+    const box = $("m3Prompt"); if (box) { unfold(box); box.value = words; box.scrollIntoView({ block: "center" }); box.focus(); }
+    a.setNote("Ready to repair “" + str(c.name) + "”. Read the sentence, change it if you like, then press Apply. When it is good, press Share to gallery: it takes the place of the old one.", "ok");
+  }
+  /** The work opens on screen with everything filled in. Any trouble becomes a sentence. */
+  async function begin(job) {
+    const a = api(); if (st.opening) return; st.opening = true;
+    try {
+      let c, words = str(job.say).slice(0, 300);
+      if (job.do === "fix") {
+        c = ((await json("/mine")).items || []).find((m) => m && m.id === job.id);
+        if (!c || !str(c.fix)) throw new Error("This work can not be repaired here. It may already be replaced or removed.");
+        words = c.fix;
+      } else { c = (await json("/m/" + job.id)).model; if (!c || c.id !== job.id) throw new Error("That model was not found."); }
+      a.setNote("Opening “" + str(c.name) + "”…", "");
+      if (!(await openInStudio(c, await fetchFile(c)))) return;
+      if (job.do === "fix") {
+        // It is the same work again, not a remix of itself: the credit it already owed stays, and the share window knows what it replaces.
+        const from = c.remixedFrom; a.S.origin = from && ID.test(str(from.id)) ? { id: from.id, name: str(from.note), maker: "" } : null;
+        const Sh = window.SyokMesh3DShare; if (Sh && Sh.repairing) Sh.repairing(a.S, { id: c.id, engine: str(c.engine) });
+        if (c.engine === "modeled") await toWords(c, words); else await toEngine(c, "", words, true);
+      } else { post("/m/" + c.id + "/remix").catch(() => {}); await toEngine(c, str(c.maker && c.maker.name) || "Unknown maker", words); }
+    } catch (e) { a.setNote(e.message, "err"); }
+    finally { st.opening = false; }
+  }
+  /** The note the Community page left for this tab, used once, and only for the model named in the address. */
+  function leftJob() {
+    try {
+      const j = JSON.parse(sessionStorage.getItem("syok.communityJob") || "null"); sessionStorage.removeItem("syok.communityJob");
+      return j && j.id === askedModel && ID.test(j.id) && (j.do === "fix" || j.do === "remix") && Math.abs(Date.now() - Number(j.at)) < 3600e3 ? j : null;
+    } catch { return null; }
   }
   function makeOne(t) {
     close(); showEngine();
@@ -556,13 +597,18 @@
     }
   }
 
-  window.SyokMesh3DGallery = { open, close, refresh, first, _st: st };
+  window.SyokMesh3DGallery = { open, close, refresh, first, fix: (id) => { if (!ID.test(str(id))) return; close(); return begin({ do: "fix", id }); }, _st: st };
 
   // ask the server once, after the Studio is on screen
   (function wait() {
     const a = api();
     if (a && a.App && a.App.apiRaw && ($("m3Pro") || $("m3GalleryBtn"))) {
-      first().then(() => { if (askedModel && allowed() && !st.box) return open(askedModel); }).catch(() => {});
+      first().then(() => {
+        if (!askedModel || !allowed() || st.box) return;
+        const job = signedIn() ? leftJob() : null;
+        if (job) { setAddress(""); return begin(job); }
+        return open(askedModel);
+      }).catch(() => {});
       return;
     }
     setTimeout(wait, 400);

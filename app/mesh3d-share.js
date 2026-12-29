@@ -363,11 +363,17 @@
     await x.read; return x;
   }
   const source = (S) => { const x = record(S || (api() && api().S)); return x ? x.engine : "unknown"; };
-  const info = (S) => { const x = record(S); return x ? { engine: x.engine, ask: x.ask, origin: originOf(S.origin) } : null; };
+  const info = (S) => { const x = record(S); return x ? Object.assign({ engine: x.engine, ask: x.ask, origin: originOf(S.origin) }, x.fixes ? { fixes: x.fixes } : {}) : null; };
+  /** "Fix it for me": this project is a repair of the person's own shared work (id). A plain file also gets back the engine its card names. */
+  function repairing(S, w) {
+    const x = record(S); if (!x || !w || !/^[a-z0-9]{20,40}$/.test(w.id || "")) return;
+    x.fixes = w.id; if (x.engine === "own-file" && SHAREABLE.includes(w.engine)) x.engine = w.engine;
+  }
   /** mesh3d.js calls this when a model was made from a picture of the model on screen (`snap` = info() of that one): a model that may not be
    *  shared does not become shareable by being made again. */
   function made(S, snap) {
     const x = record(S), from = clean1(snap); if (!x || !from) return;
+    if (/^[a-z0-9]{20,40}$/.test(snap.fixes || "")) x.fixes = snap.fixes; // made again from the work that is being repaired
     if (rank(from) > 1) { x.engine = from.engine; x.ask = from.ask; }
   }
   /** mesh3d-save.js calls this after it has opened a saved project again. */
@@ -495,11 +501,13 @@
     body.append(line("Getting the model ready…", "dim", "m3shWait"));
     const hist = a.S.hist, x = await settle(a.S); if (my !== turn) return;
     if (!SHAREABLE.includes(x.engine)) { body.textContent = ""; return x.engine === "unknown" ? askSource(body, a, x) : refused(body, a, x); }
-    let glb, status, me, picture = "";
+    let glb, status, me, picture = "", old = null;
     try {
       await look(true); status = gallery.status; if (!status) throw new Error("The gallery did not answer. Try again in a moment.");
       if (!mayShare()) throw new Error("The gallery is not open for sharing yet.");
       me = (await http(API + "/me")).profile;
+      if (!me) try { me = (await http(API + "/me", json("POST", {}))).profile; } catch { /* the name is asked for in the window instead */ }
+      if (x.fixes) old = ((await http(API + "/mine")).items || []).find((m) => m.id === x.fixes && (m.state === "returned" || m.state === "rejected")) || null;
       glb = clean(await upright(await a.toGlb(hist.model)));
       try { picture = await still(a); } catch { /* the window works without a picture */ }
     } catch (e) { if (my !== turn) return; body.textContent = ""; body.append(line(e.message, "err", "m3shErr"), el("div", { class: "r" }, button("Try again", () => open(typed)))); return; }
@@ -516,7 +524,7 @@
       }, true, "m3shReduce")));
       return;
     }
-    form(body, a, { glb, tris, mb, picture, status, me, x, typed: typed || {} });
+    form(body, a, { glb, tris, mb, picture, status, me, x, old, typed: Object.assign(old ? { name: old.name, about: old.about, category: old.category } : {}, typed) });
   }
 
   function askSource(body, a, x) {
@@ -561,10 +569,12 @@
     const share = button("Share", () => send(), true, "m3shGo"); share.disabled = true;
     const tick = () => { share.disabled = working || !(owns.checked && lic.checked); }; owns.addEventListener("change", tick); lic.addEventListener("change", tick);
     let needName = !c.me; whoL.hidden = !needName;
+    const as = el("p", { class: "dim", id: "m3shAs", hidden: needName }, "Shared as ", el("b", { text: c.me ? c.me.name : "" }), " ", button("Change", () => { needName = true; as.hidden = true; whoL.hidden = false; if (!who.value) who.value = c.me.name; who.focus(); }, false, "m3shRename"));
     if (c.picture) body.append(el("img", { src: c.picture, alt: "Your model" }));
     body.append(line(c.tris.toLocaleString("en-US") + " triangles, " + c.mb + " MB. A cleaned copy is shared: part names, notes and camera data are left out.", "dim"));
     const from = originOf(a.S.origin); if (from) body.append(line("Remixed from “" + (from.name || "a gallery model") + "”" + (from.maker ? " by " + from.maker : "") + ". The credit goes with your model.", "dim", "m3shFromModel"));
-    body.append(nameL, aboutL, el("label", { for: "m3shCat", text: "Category" }, category), whoL, ownL, licL, safeL, say0("remove", "") ? line(words.remove, "dim", "m3shRemoveWords") : "",
+    if (c.old) body.append(line("This takes the place of “" + c.old.name + "”, which was sent back.", "", "m3shOld"));
+    body.append(nameL, aboutL, el("label", { for: "m3shCat", text: "Category" }, category), as, whoL, ownL, licL, safeL, say0("remove", "") ? line(words.remove, "dim", "m3shRemoveWords") : "",
       line("Three AI judges look first, then Syok's review. You will see the result in My shared models.", "dim"), el("div", { class: "r" }, share, button("Cancel", close, false, "m3shNo")), msg);
     name.focus();
 
@@ -577,15 +587,15 @@
       working = true; tick(); document.getElementById("m3shNo").disabled = true; document.getElementById("m3shX").disabled = true; document.getElementById("m3shMine").disabled = true;
       let fileId = "", keep = false;
       try {
-        if (needName) { say("Saving your display name…"); await http(API + "/me", json("PUT", { name: who.value.trim(), about: "" })); needName = false; whoL.hidden = true; }
+        if (needName) { say("Saving your display name…"); await http(API + "/me", json("PUT", { name: who.value.trim(), about: (c.me && c.me.about) || "" })); needName = false; whoL.hidden = true; }
         say("Putting a copy in your own storage…");
         const sha = await sha256(c.glb), safe = card.name.replace(/[^\w -]+/g, "_").slice(0, 40).trim() || "model";
         const up = await http("/v1/store/files?folder=" + encodeURIComponent(FOLDER) + "&name=" + encodeURIComponent(safe + "__" + sha.slice(0, 32) + ".glb"), { method: "PUT", headers: { "Content-Type": "model/gltf-binary" }, body: c.glb });
         fileId = up.file && up.file.id; if (!fileId) throw new Error("Your storage did not confirm the file.");
         say("Sending the card to Syok…");
-        const origin = from;
+        const origin = from; let sent = null;
         try {
-          await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
+          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, c.old ? { replaces: c.old.id } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
           keep = true;
         } catch (e) {
           if (e.told) throw e; // a clear "no" from the server
@@ -593,7 +603,8 @@
           let there; try { there = (await http(API + "/mine")).items.some((m) => m.sha256 === sha && m.state !== "removed"); } catch { keep = true; throw new Error("The answer did not arrive, so it is not known whether your model was sent. Look in My shared models before you press Share again."); }
           if (!there) throw e; keep = true;
         }
-        working = false;
+        if (sent && sent.replaced) { try { await dropCopy(c.old, (await http(API + "/mine")).items || []); } catch { /* the old copy stays in the person's own storage; nothing depends on it */ } }
+        working = false; c.x.fixes = "";
         const done = frame("Share to the gallery", mineLink());
         done.append(line("✓ Sent. It is waiting for review.", "ok", "m3shDone"), line("Three AI judges look first, then Syok's review. You will see the result in My shared models."), line("The shared copy is in your own storage, in the folder “" + FOLDER + "”. Keep it there while the model is shared.", "dim"));
       } catch (e) {
@@ -609,8 +620,14 @@
   const sha256 = async (b) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("");
   async function del(fileId) { try { await http("/v1/store/files/" + encodeURIComponent(fileId), { method: "DELETE" }); } catch (e) { if (e.status !== 404) throw e; } }
 
+  /** The copy is found by the fingerprint in its name. Another card with the very same file keeps it. */
+  async function dropCopy(m, items) {
+    if (!m.sha256 || items.some((o) => o.id !== m.id && o.sha256 === m.sha256 && o.state !== "removed")) return;
+    for (const f of (await http("/v1/store/files")).files || []) if (f.kind !== "folder" && f.folder === FOLDER && String(f.name).includes("__" + m.sha256.slice(0, 32))) await del(f.id);
+  }
+
   // ---------------------------------------------------------------- My shared models
-  const STATES = { pending: "Waiting for review", approved: "In the gallery", returned: "Sent back", rejected: "Not accepted", blocked: "Blocked", hidden: "Hidden", missing: "File missing", removed: "Removed", retired: "No longer shown in the gallery" };
+  const STATES = { pending: "Waiting for review", approved: "In the gallery", returned: "Needs a change", rejected: "Not accepted", blocked: "Blocked", hidden: "Hidden", missing: "File missing", removed: "Removed", retired: "No longer shown in the gallery" };
   async function mine(note) {
     let body = frame("My shared models", button("Share this model", () => open(), false, "m3shBack")), my = turn;
     if (!signedIn()) { body.append(line("Sign in to Syok AI to see your shared models.")); return; }
@@ -623,7 +640,7 @@
       const text = el("div", null, el("b", { text: m.name }), el("div", { class: "dim", text: (STATES[m.state] || String(m.state)) + (m.state === "approved" ? " · " + (m.stars | 0) + ((m.stars | 0) === 1 ? " star · " : " stars · ") + (m.remixes | 0) + ((m.remixes | 0) === 1 ? " remix" : " remixes") : "") }), m.reason ? el("div", { class: "dim", text: "Reason: " + m.reason }) : null);
       const acts = el("span", null), row = el("div", { class: "it", "data-id": m.id }, text, acts);
       const ask = () => { acts.textContent = ""; const yes = button("Yes, remove", () => remove(m, items, yes, no), true), no = button("Keep", first); yes.dataset.yes = "1"; acts.append(el("span", { class: "dim", text: "Remove it? " }), yes, " ", no); no.focus(); };
-      const first = () => { acts.textContent = ""; acts.append(button("Remove", ask)); };
+      const first = () => { acts.textContent = ""; const G = root.SyokMesh3DGallery; if (m.fix && G && G.fix) acts.append(button("Fix it for me", () => { close(); G.fix(m.id); }, true), " "); acts.append(button("Remove", ask)); };
       if (m.state !== "removed") first();
       body.append(row);
     }
@@ -636,11 +653,7 @@
       await http(API + "/m/" + encodeURIComponent(m.id), { method: "DELETE" });
       note = { text: "✓ “" + m.name + "” was removed.", cls: "ok" };
       try {
-        // The copy is found by the fingerprint in its name. Another card with the very same file keeps it.
-        if (m.sha256 && !items.some((o) => o.id !== m.id && o.sha256 === m.sha256 && o.state !== "removed")) {
-          const files = (await http("/v1/store/files")).files || [];
-          for (const f of files) if (f.kind !== "folder" && f.folder === FOLDER && String(f.name).includes("__" + m.sha256.slice(0, 32))) await del(f.id);
-        }
+        await dropCopy(m, items);
       } catch { note = { text: "“" + m.name + "” was removed from the gallery, but the copy could not be deleted from your storage (folder “" + FOLDER + "”). You can delete it there.", cls: "err" }; }
     } catch (e) { note = { text: "Not removed: " + e.message, cls: "err" }; }
     working = false; if (win) mine(note);
@@ -653,5 +666,5 @@
     look(); paintButton();
   }, 500);
 
-  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, settle, restored, made, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
+  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, settle, restored, made, repairing, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
 })(typeof window !== "undefined" ? window : globalThis);
