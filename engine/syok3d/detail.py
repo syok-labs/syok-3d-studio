@@ -8,6 +8,7 @@ picture laid on as it is gives every eye, lamp and seam twice. So:
   1. every picture is first moved, a little and place by place, until its lines lie on the model's own lines (_line_up);
   2. where it still tells another story than the model's own clear drawing, the model's own paint stays (_trust);
   3. every place gets its paint from ONE picture, the one that sees it best; two are mixed only along a narrow seam.
+  4. the thin cracks that no picture sees (under an eyebrow, around a nose) get the paint next to them (_cracks).
 Lamps are left alone (their light is its own step)."""
 import time
 
@@ -16,12 +17,17 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from . import glb, photo_match as pm, raster
 
 SIZE = 2048                                  # pixels of the new paint; a larger picture of the model is kept at its size
 REACH = 28                                   # a picture's lines are looked for this far off, in pixels of its 1024 square
 HALO = 26                                    # wider light and shade than this (pixels of the 1024 square) is the photo's lamp, not paint
+ALONE = 0.07                                 # black around a lone stroke: 0.02-0.05 on real hands, 0.07-0.5 between planks and plates
+STRAY = 0.12                                 # one paint's hue may differ this much from place to place (log)
+CRACK = 0.035                                # half the width of a crack that is closed; the model is about 1 high
+PHOTO = 0.5                                  # the photo is the truth: on the right part it is used also where the model has another drawing
 HALF = 2                                     # the search works on every second pixel
 
 
@@ -102,16 +108,49 @@ def _trust(own, mo, pic, mp):
     return _agree(own, mo, pic, mp)
 
 
-def _same_part(a, ma, b, mb):
+def _same_part(a, ma, b, mb, piece=None):
     """0..1 per half pixel: is the picture's broad colour (b) one that the model (a) has at that place or close by? Where one part stands in
-    front of another, a picture that lies a little off puts a sleeve's colour on the cabbage next to it."""
+    front of another, a picture that lies a little off puts a sleeve's colour on the cabbage next to it. With `piece` (a number per smooth
+    piece of the shape) a colour may also be found further off, but on the same piece only."""
     a, b = (_blur(x * m, 3.5) / _blur(m, 3.5).clamp_min(1e-3) for x, m in ((a, ma), (b, mb)))
     ma = (ma > 0.5).float()
     off = torch.full_like(ma, 9.0)
     for dy in (-5, 0, 5):
         for dx in (-5, 0, 5):
             off = torch.minimum(off, (_shift(a, dy, dx) - b).abs().amax(1, keepdim=True) + 9 * (1 - _shift(ma, dy, dx)))
+    if piece is not None:
+        for far in (12, 24):
+            for dy, dx in ((-far, 0), (far, 0), (0, -far), (0, far), (-far, -far), (-far, far), (far, -far), (far, far)):
+                other = ((_shift(piece, dy, dx) != piece) | (piece == 0)).float()
+                off = torch.minimum(off, (_shift(a, dy, dx) - b).abs().amax(1, keepdim=True) + 9 * (1 - _shift(ma, dy, dx)) + 9 * other)
     return ((0.30 - off) / 0.10).clamp(0, 1)
+
+
+def _strange(a, ma, b, mb):
+    """0..1 per half pixel: has the model (a) a hue there that the picture (b) does not have there or close by? Lime on a cream sleeve is
+    nearly as light as the sleeve, so brightness is left out."""
+    a, b = (_blur(x * m, 3.5) / _blur(m, 3.5).clamp_min(1e-3) for x, m in ((a, ma), (b, mb)))
+    a, b, mb = a - a.mean(1, keepdim=True), b - b.mean(1, keepdim=True), (mb > 0.5).float()
+    off = torch.full_like(mb, 9.0)
+    for dy in (-5, 0, 5):
+        for dx in (-5, 0, 5):
+            off = torch.minimum(off, (a - _shift(b, dy, dx)).abs().amax(1, keepdim=True) + 9 * (1 - _shift(mb, dy, dx)))
+    return ((off - 0.07) / 0.05).clamp(0, 1) * (off < 5)
+
+
+def _gaps(shown, own, mo, pic, mp):
+    """Pixels (half size) where the picture has a black gap, between two fingers say, and the model has nothing dark there or close by:
+    on a hand made in one piece such a gap is a black stroke. Only where the model has one hue all around (skin; the shade
+    between hair and hat is no such gap), and only a stroke that stands alone (the lines between planks are a drawing). shown: the model's paint; own, pic: brightness, linear."""
+    def around(x, m, s):
+        return _blur(x * m, s) / _blur(m, s).clamp_min(1e-3)
+    ours = own * mo + 9 * (1 - mo)
+    darkest = -F.max_pool2d(-ours, 13, 1, 6)
+    black = (pic < 0.05) & (pic < 0.35 * around(pic, mp, 12)) & (mp > 0.5)
+    gap = black & (_blur(black.float(), 12) < ALONE) & (darkest > 2.5 * pic + 0.01) & (darkest > 0.4 * around(own, mo, 12)) & (mo > 0.5)
+    hue = shown - shown.mean(1, keepdim=True)
+    spread = (around(hue * hue, mo, 8) - around(hue, mo, 8) ** 2).clamp_min(0).sqrt().amax(1, keepdim=True)
+    return F.max_pool2d((gap & (spread < 0.032)).float(), 7, 1, 3)
 
 
 def _tint(own, pic, ok):
@@ -130,7 +169,9 @@ def _tint(own, pic, ok):
         far = pm._soft(a, core, 60), pm._soft(b, core, 60)
         near = pm._soft(a, core, 20), pm._soft(b, core, 20)
         much = np.minimum(ndimage.gaussian_filter(core.astype(np.float32), 20) / 0.05, 1)[..., None]
-        out += like[..., None] * (much * (hue(near[0]) - hue(near[1])) + (1 - much) * (hue(far[0]) - hue(far[1]))).clip(-0.8, 0.8)
+        turn = much * (hue(near[0]) - hue(near[1])) + (1 - much) * (hue(far[0]) - hue(far[1]))
+        most = np.median(turn[core > 0.5], 0) if (core > 0.5).any() else 0           # one paint has one hue: a rusty spot on blue cloth
+        out += like[..., None] * (most + (turn - most).clip(-STRAY, STRAY)).clip(-0.8, 0.8)              # is the model's mistake
     return out.astype(np.float32)
 
 
@@ -145,8 +186,9 @@ def _agree(own, mo, pic, mp):
     return torch.maximum(same, smudge)
 
 
-def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: None):
-    """check: called before every picture; it may raise to stop (the caller keeps the model it had)."""
+def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: None, lamps=True):
+    """lamps: False when it is known that nothing in the photo glows; a bright carrot is then not taken for a lamp.
+    check: called before every picture; it may raise to stop (the caller keeps the model it had)."""
     began = time.monotonic()
     js, blob = glb.read(data)
     facts = {"views": [], "painted": 0.0, "done": False}
@@ -175,7 +217,7 @@ def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: No
     used = used.cpu().numpy()
     base = np.asarray(first.base.resize((n, n), Image.LANCZOS) if first.base.size != (n, n) else first.base, np.float32) / 255
     own = pm._linear(base[used])
-    colour, score, known = [], [], np.zeros(len(pos), np.float32)
+    colour, score, wide, bold, known = [], [], [], [], np.zeros(len(pos), np.float32)
     for name, s, weight in views:
         check()
         shown, hit = s._shown()
@@ -201,19 +243,30 @@ def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: No
             t = _tint(mine[0].permute(1, 2, 0).cpu().numpy(), theirs[0].permute(1, 2, 0).cpu().numpy(), there)
             tint = torch.tensor(t, device=dev).permute(2, 0, 1)[None]
         theirs = (theirs * (ratio * tint.exp()) ** (1 / 2.4)).clamp(0, 1)               # compared as it would be painted (on screen values)
-        part = F.interpolate(_blur(_same_part(mine, ma, theirs, _moved(mb, move)), 2), scale_factor=HALF, mode="bilinear", align_corners=False)[0, 0].cpu().numpy()
         z = torch.where(s.fid >= 0, (s.z[s.f[s.fid.clamp_min(0)]] * s.w).sum(-1), torch.full_like(s.w[..., 0], 9.0)).cpu().numpy()
         step = (ndimage.maximum_filter(z, 7) - ndimage.minimum_filter(z, 7)) > 0.08       # at the shape's own edges two parts lie side by side
+        piece = ndimage.label(hit & ~ndimage.binary_dilation(step, iterations=2))[0]
+        piece = torch.tensor(piece[::HALF, ::HALF].astype(np.float32), device=dev)[None, None]
+        there = _moved(mb, move)
+        wears = _same_part(mine, ma, theirs, there, piece)
+        # a colour on the model that the picture does not have there, while the picture's is one of that piece's own: the model's mistake
+        stray = wears * _strange(mine, ma, theirs, there) * (piece > 0)
+        part, wrong = (F.interpolate(_blur(q, 2), scale_factor=HALF, mode="bilinear", align_corners=False)[0, 0].cpu().numpy() for q in (wears, stray))
+        good = np.maximum(good, wrong)
         calm = np.clip(ndimage.distance_transform_edt(~step) / 10, 0, 1)
         lamp = np.zeros_like(step)
-        for spot in pm.glowing(s.rgb, s.inside) + pm.glowing(shown, hit):
+        for spot in (pm.glowing(s.rgb, s.inside) + pm.glowing(shown, hit) if lamps else []):
             lamp |= ndimage.binary_dilation(spot, iterations=14)
         sees, x, y = s.shows(pos, normal, s.inside)
         if name == "photo":
-            known = np.clip((np.sqrt(sees) - 0.3) / 0.25, 0, 1)                # what the photo shows, the model's paint already knows
-            may = good[y, x]
+            may = np.maximum(good[y, x], PHOTO)
+            # what the photo shows, the model's paint already knows. Only where the two agree: a sleeve with a leaf's green on it is a mistake
+            known = np.clip((np.sqrt(sees) - 0.3) / 0.25, 0, 1) * good[y, x] * part[y, x]
         else:
             may = np.maximum(good[y, x], 1 - known)
+        dark = _gaps(mine, broad(shown, 1), ma, _moved(broad(s.rgb, 1), move) * ratio, (_moved(mb, move) > 0.95).float())
+        dark = F.interpolate(_blur(dark, 1), scale_factor=HALF, mode="bilinear", align_corners=False)[0, 0].cpu().numpy()
+        calm = calm * (1 - dark.clip(0, 1))
         fits = np.where(lamp, 0, calm * part)
         xy, _ = s._project(pos)
         place = xy.T.flip(0) + torch.stack([F.grid_sample(full[None, i:i + 1], (xy / pm.VIEW * 2 - 1)[None, None], align_corners=False)[0, 0, 0] for i in (0, 1)])
@@ -224,11 +277,14 @@ def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: No
         px, py = place[1].long().clamp(0, pm.VIEW - 1).cpu().numpy(), place[0].long().clamp(0, pm.VIEW - 1).cpu().numpy()
         core = ndimage.binary_erosion(s.inside, iterations=3)
         colour.append(col)
+        soft = _blur(theirs * ma, 3.5) / _blur(ma, 3.5).clamp_min(1e-3)
+        wide.append(F.grid_sample(soft, (xy / pm.VIEW * 2 - 1)[None, None], align_corners=False)[0, :, 0].T.cpu().numpy())
+        bold.append(weight * np.sqrt(sees) * np.where(lamp, 0, calm)[y, x] * core[py, px])
         score.append(weight * np.sqrt(sees) * fits[y, x] * may * core[py, px])
         if look is not None:
             look[name] = {"shown": shown, "picture": s.rgb, "trust": good, "move": full.cpu().numpy(), "fits": fits}
     # one picture for each place: the best score, with the scores first made even over the paint so that the choice does not flicker
-    score = np.stack(score)
+    score = _outvoted(np.stack(score), np.stack(bold), np.stack(wide))
     even = np.stack([_even(v, used, n) for v in score])
     power = np.where(score > 0.05, even, 0) ** 12
     share = power / np.maximum(power.sum(0), 1e-12)
@@ -238,12 +294,50 @@ def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: No
     facts["painted"] = round(float((mix > 0.5).mean()), 3)
     if facts["painted"] < 0.02:
         return data, facts
+    new, mix = _cracks(pos.cpu().numpy(), normal.cpu().numpy(), own, new, mix)
     out = np.zeros((n, n, 3), np.float32)
     out[used] = own * (1 - mix[:, None]) + new * mix[:, None]
     out = out[tuple(ndimage.distance_transform_edt(~used, return_distances=False, return_indices=True))]
     im = Image.fromarray((pm._screen(out.clip(0, 1)).clip(0, 1) * 255 + 0.5).astype(np.uint8))
     facts["done"], facts["seconds"] = True, round(time.monotonic() - began, 1)
     return glb.write(js, glb.with_pictures(js, blob, {first.base_index: (pm._png(im), "image/png")})), facts
+
+
+def _outvoted(score, bold, wide):
+    """Two pictures that show the same broad colour at a place are right, also where the model has another one: a leaf's green on a sleeve,
+    earth on a trouser leg. `bold`: the score a picture would have if the model were not asked."""
+    out = score.copy()
+    for i in range(len(score)):
+        for j in range(len(score)):
+            if i != j:
+                same = np.clip((0.16 - np.abs(wide[i] - wide[j]).max(1)) / 0.06, 0, 1)
+                out[i] = np.maximum(out[i], bold[i] * same * np.clip((bold[j] - 0.2) / 0.2, 0, 1))
+    return out
+
+
+def _cracks(pos, normal, own, new, mix):
+    """Unpainted places with paint all around them, close by and facing about the same way -> (paint, how much of it). A wide unpainted
+    place stays the model's own, right up to its edge."""
+    bare, done = np.nonzero(mix < 0.5)[0], np.nonzero(mix > 0.9)[0]
+    if not len(bare) or not len(done):
+        return new, mix
+    at = np.concatenate([pos, 0.03 * normal], 1)                                # so the two sides of a thin cloth are far apart
+    some = np.random.default_rng(0).permutation(len(pos))[:60000]                # is it a crack? how much is painted around it
+    full, all_ = (cKDTree(at[q]).query_ball_point(at[bare], CRACK, return_length=True) if len(q) else np.zeros(len(bare))
+                  for q in (some[mix[some] > 0.5], some))
+    much = np.clip((full / np.maximum(all_, 1) - 0.35) / 0.2, 0, 1) * (all_ >= 6)
+    bare, much = bare[much > 0], much[much > 0]
+    if not len(bare):
+        return new, mix
+    d, i = cKDTree(at[done]).query(at[bare], k=12)
+    w = 1 / (d + 0.002) ** 2 * np.exp(-(np.abs(pm._screen(own[done][i]) - pm._screen(own[bare])[:, None]).max(-1) / 0.25) ** 2) + 1e-9
+    new, mix = new.copy(), mix.copy()
+    fill = (new[done][i] * w[..., None]).sum(1) / w.sum(1)[:, None]
+    old = mix[bare][:, None]
+    now = np.maximum(old, much[:, None])
+    new[bare] = (new[bare] * old + fill * (now - old)) / np.maximum(now, 1e-6)
+    mix[bare] = now[:, 0]
+    return new, mix
 
 
 def _even(v, used, n, s=3):

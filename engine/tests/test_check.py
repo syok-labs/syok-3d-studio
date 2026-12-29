@@ -239,22 +239,24 @@ def test_glow_is_asked_for_only_when_the_photo_glows(go, monkeypatch):
 
 def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model(go, monkeypatch):
     from syok3d import detail, photo_match
-    asked, fine = [], []
+    asked, fine, lit = [], [], []
 
-    def paint(data, photo, camera, drawn):
+    def paint(data, photo, camera, drawn, lamps):
         asked.append(sorted(drawn))
+        lit.append(lamps)
         return data, {"done": True, "seen": 0.6, "views": [], "cameras": {"back": [180, 0, 30]}}
     monkeypatch.setattr(photo_match, "paint", paint)
-    monkeypatch.setattr(detail, "detail", lambda data, photo, camera, drawn, cameras, check: (fine.append((sorted(drawn), cameras)), (data, {"done": True}))[1])
+    monkeypatch.setattr(detail, "detail", lambda data, photo, camera, drawn, cameras, check, lamps: (lit.append(lamps), fine.append((sorted(drawn), cameras)), (data, {"done": True}))[2])
     _, s, _ = go(Eyes(views=lambda v: v != "left"), tries="4")
     assert asked == [["back", "back_left", "right"]] and s["inspector"]["paint"]["done"]
     assert fine == [(["back", "back_left", "right"], {"back": [180, 0, 30]})] and s["inspector"]["fine"]["done"]      # with the cameras already found
+    assert lit == [bool(s["inspector"]["facts"]["glows"])] * 2                 # nothing glows: a bright thing is not kept out as a lamp
     _, s, _ = go(Eyes(views=lambda v: False), tries="4")
     assert len(asked) == 1
     monkeypatch.setattr(detail, "detail", lambda *a, **k: 1 / 0)
     state, s, _ = go(Eyes(), tries="4")
     assert state == "done" and s["inspector"]["paint"]["done"] and "fine" not in s["inspector"] and any("hidden sides sharply" in w for w in s["warnings"])
-    monkeypatch.setattr(photo_match, "paint", lambda *a: 1 / 0)
+    monkeypatch.setattr(photo_match, "paint", lambda *a, **k: 1 / 0)
     state, s, _ = go(Eyes(), tries="4")
     assert state == "done" and any("colours" in w for w in s["warnings"])
 

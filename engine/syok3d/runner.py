@@ -404,6 +404,11 @@ class Extra:
             self.report["glow"] = out[1]["glow"]
         return out[0] if ok else data
 
+    def lamps(self):
+        """May something in the photo glow? False only when the look at the photo said that nothing does."""
+        facts = (self.report or {}).get("facts") or {}
+        return facts.get("glows") != []
+
     def colour(self, data, t):
         """The colours of the photo and the drawn sides on the finished model."""
         names = (self.report or {}).get("drawn") or []
@@ -413,7 +418,7 @@ class Extra:
 
         def go(_):
             return photo_match.paint(data, Image.open(self.run.d / "view_front.png"), t["camera"],
-                                     {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names})
+                                     {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, lamps=self.lamps())
         out, ok = self.attempt("Matching the colours to the photo", go, 30)
         if not ok:
             return data
@@ -429,7 +434,7 @@ class Extra:
 
         def go(check):
             return detail.detail(data, Image.open(self.run.d / "view_front.png"), t["camera"],
-                                 {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, found["cameras"], check=check)
+                                 {v: Image.open(self.run.d / f"drawn_{v}.png") for v in names}, found["cameras"], check=check, lamps=self.lamps())
         out, ok = self.attempt("Painting the hidden sides sharply", go, 30)
         if ok:
             self.report["fine"] = out[1]

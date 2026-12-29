@@ -120,3 +120,89 @@ def test_when_nothing_can_be_trusted_the_file_stays_as_it_was(case):
     ball[320:380] = 255                                                         # a flat bar
     out, facts = detail.detail(data, front, CAM, {} if case == "only the photo" else {"back": Image.fromarray(ball, "RGBA")})
     assert out == data and not facts["done"] and [n for n, _ in facts["views"]] == ["photo"]
+
+
+def flat(rgb, n=128):
+    return torch.tensor(rgb, dtype=torch.float32)[None, :, None, None].expand(1, 3, n, n).clone()
+
+
+def test_two_pictures_that_agree_outvote_the_models_own_mistake():
+    refused, bold = np.zeros((3, 4)), np.full((3, 4), .8)
+    cream, green = [.8, .75, .65], [.4, .6, .2]
+    wide = np.array([[cream, cream, cream, cream], [cream, green, cream, cream], [green, [.2, .3, .6], green, green]])
+    bold[1, 2] = .1                                                             # the second picture hardly sees this place
+    out = detail._outvoted(refused, bold, wide)
+    assert np.allclose(out, [[.8, 0, 0, .8], [.8, 0, .1, .8], [0, 0, 0, 0]])   # third place: only the one that sees it well backs the other
+    assert (detail._outvoted(np.full((3, 4), .9), bold, wide) == .9).all()      # never lowers a score
+
+
+def test_a_strange_hue_is_seen_although_it_is_as_light():
+    one = torch.ones(1, 1, 128, 128)
+    sleeve, model = flat([.85, .8, .7]), flat([.85, .8, .7])
+    model[..., 40:80, 40:80] = torch.tensor([.75, .84, .45])[:, None, None]      # lime on cream
+    odd = detail._strange(model, one, sleeve, one)[0, 0]
+    assert float(odd[50:70, 50:70].min()) == 1 and float(odd[:, 100:].max()) == 0
+    assert float(detail._strange(model * .7, one, model, one).max()) == 0        # the same hues in the shade
+
+
+def test_a_gap_between_fingers_is_not_painted_on_a_plain_hand_but_stays_at_a_border():
+    one = torch.ones(1, 1, 128, 128)
+    skin, own, pic = flat([.85, .65, .52]), torch.full((1, 1, 128, 128), .42), torch.full((1, 1, 128, 128), .42)
+    pic[..., 62:65, 56:65] = .02                                                # as large as on the real farmer (15-26 pixels)
+    gap = detail._gaps(skin, own, one, pic, one)[0, 0]
+    assert float(gap[62:65, 56:65].min()) == 1 and float(gap[:50].max()) == 0 and gap.mean() < .05
+    border = skin.clone()
+    border[..., :64, :] = torch.tensor([.9, .9, .9])[:, None, None]              # white hair above the skin
+    border[..., 64:, :] = torch.tensor([.85, .5, .35])[:, None, None]
+    assert float(detail._gaps(border, own, one, pic, one).max()) == 0
+    planks = torch.full((1, 1, 128, 128), .42)
+    planks[..., 4::12, :] = planks[..., 5::12, :] = .02
+    assert float(detail._gaps(skin, own, one, planks, one).max()) == 0           # many lines side by side are a drawing
+    has = own.clone()
+    has[..., 60:68, 48:78] = .02
+    assert float(detail._gaps(skin, has, one, pic, one).max()) == 0              # the model has the gap too
+
+
+def test_a_crack_is_closed_and_a_wide_unpainted_place_is_not():
+    x, y = np.meshgrid(np.linspace(-.3, .3, 300), np.linspace(-.3, .3, 300))
+    pos = np.stack([x.ravel(), y.ravel(), 0 * x.ravel()], 1).astype(np.float32)
+    normal = np.tile(np.float32([0, 0, 1]), (len(pos), 1))
+    own, new = np.full((len(pos), 3), .2, np.float32), np.full((len(pos), 3), .6, np.float32)
+    crack, wide = np.abs(pos[:, 0]) < .006, pos[:, 0] > .15
+    mix = np.where(crack | wide, 0, 1).astype(np.float32)
+    new[mix == 0] = 0
+    paint, much = detail._cracks(pos, normal, own, new, mix)
+    assert much[crack].min() > .9 and np.abs(paint[crack] - .6).max() < .01
+    assert much[pos[:, 0] > .2].max() == 0 and (much >= mix).all()
+    again = detail._cracks(pos, normal, own, new, mix)
+    assert (again[0] == paint).all() and (again[1] == much).all()
+    two = np.concatenate([pos, pos - [0, 0, .004]]).astype(np.float32), np.concatenate([normal, -normal])       # a thin cloth, its inside unpainted
+    much = detail._cracks(*two, np.tile(own, (2, 1)), np.tile(new, (2, 1)), np.append(mix, 0 * mix))[1]
+    assert much[:len(pos)][crack].min() > .9 and much[len(pos):].max() == 0
+    none = np.zeros_like(mix)
+    assert detail._cracks(pos, normal, own, new, none)[1] is none
+
+
+def test_one_paint_keeps_one_hue_where_the_model_has_a_rusty_spot():
+    ok = np.ones((H, H), bool)
+    y, x = np.mgrid[:H, :H]
+    pic = np.full((H, H, 3), [.30, .42, .48], np.float32)
+    own = pic.copy()
+    own[(y - 256) ** 2 + (x - 256) ** 2 < 45 ** 2] = [.45, .28, .20]            # rust on blue cloth
+    out = photo_match._linear(pic) * np.exp(detail._tint(own, pic, ok))
+    assert out[256, 256, 2] > 1.2 * out[256, 256, 0]                            # still blue
+
+
+def test_a_bright_carrot_is_painted_when_it_is_known_that_nothing_glows(monkeypatch):
+    v, f = body(True)
+    data, _ = model(v, f)
+    cams = {"back": [220.0, 10.0, 30.0]}
+    monkeypatch.setattr(photo_match, "where_from", lambda scene, picture, name, front: cams[name])
+    rgb = striped(v, f, [.42, .33, .24], [.28, .21, .15])
+    drawn, front = {"back": seen_from(v, f, cams["back"], rgb)}, seen_from(v, f, CAM, rgb)
+    monkeypatch.setattr(photo_match, "glowing", lambda rgb, inside: [inside])   # everything looks like a lamp
+    assert not detail.detail(data, front, CAM, drawn)[1]["done"]
+    assert detail.detail(data, front, CAM, drawn, lamps=False)[1]["done"]
+    js, blob = glb.read(data)
+    s = photo_match._Scene(js, blob, front, CAM)
+    assert not s.change()[1].any() and s.change(False)[1].any()

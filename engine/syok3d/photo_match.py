@@ -102,7 +102,7 @@ def where_from(scene, picture, name, front):
     return [round(float(best[0]) % 360, 2), round(float(best[1]), 2), round(float(best[2]), 2)]
 
 
-def paint(data, photo, camera, drawn):
+def paint(data, photo, camera, drawn, lamps=True):
     """The colours of the photo and of the drawn sides on the model's own paint -> (GLB, facts). Every picture is laid over the model
     from its own camera; where they overlap, the paint is multiplied so that its soft colour becomes the picture's: hue closely
     (7 pixels), brightness only in broad areas (40 pixels), so that small shadows of the photo are not painted on. The paint's own detail
@@ -134,7 +134,7 @@ def paint(data, photo, camera, drawn):
             total, seen = np.zeros_like(own), np.zeros(len(own), np.float32)
         if s.fit < FIT:
             continue
-        change, ok = s.change()
+        change, ok = s.change(lamps)
 
         def add(much, x, y):
             nonlocal total, seen
@@ -298,11 +298,12 @@ class _Scene:
         out[hit] = F.grid_sample(pic.permute(2, 0, 1)[None], (q * 2 - 1)[None, None], align_corners=False, padding_mode="border")[0, :, 0].T
         return out.cpu().numpy(), hit.cpu().numpy()
 
-    def change(self):
-        """log(picture / paint), soft, per pixel of the picture's square, and where it may be used. Lamps are left out."""
+    def change(self, lamps=True):
+        """log(picture / paint), soft, per pixel of the picture's square, and where it may be used. Lamps are left out
+        (lamps=False: it is known that there are none)."""
         shown, hit = self._shown()
         ok = hit & self.inside
-        for spot in glowing(self.rgb, self.inside):
+        for spot in glowing(self.rgb, self.inside) if lamps else []:
             ok &= ~ndimage.binary_dilation(spot, iterations=8)
         want, have = _linear(self.rgb), _linear(shown)
 
