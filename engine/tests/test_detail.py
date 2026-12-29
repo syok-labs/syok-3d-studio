@@ -179,6 +179,9 @@ def test_a_crack_is_closed_and_a_wide_unpainted_place_is_not():
     two = np.concatenate([pos, pos - [0, 0, .004]]).astype(np.float32), np.concatenate([normal, -normal])       # a thin cloth, its inside unpainted
     much = detail._cracks(*two, np.tile(own, (2, 1)), np.tile(new, (2, 1)), np.append(mix, 0 * mix))[1]
     assert much[:len(pos)][crack].min() > .9 and much[len(pos):].max() == 0
+    few = np.zeros_like(mix)
+    few[:5] = 1
+    assert detail._cracks(pos, normal, own, new, few)[1] is few                 # hardly anything painted: nothing to take paint from
     none = np.zeros_like(mix)
     assert detail._cracks(pos, normal, own, new, none)[1] is none
 

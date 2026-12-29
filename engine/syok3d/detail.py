@@ -294,6 +294,7 @@ def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: No
     facts["painted"] = round(float((mix > 0.5).mean()), 3)
     if facts["painted"] < 0.02:
         return data, facts
+    check()
     new, mix = _cracks(pos.cpu().numpy(), normal.cpu().numpy(), own, new, mix)
     out = np.zeros((n, n, 3), np.float32)
     out[used] = own * (1 - mix[:, None]) + new * mix[:, None]
@@ -319,7 +320,7 @@ def _cracks(pos, normal, own, new, mix):
     """Unpainted places with paint all around them, close by and facing about the same way -> (paint, how much of it). A wide unpainted
     place stays the model's own, right up to its edge."""
     bare, done = np.nonzero(mix < 0.5)[0], np.nonzero(mix > 0.9)[0]
-    if not len(bare) or not len(done):
+    if not len(bare) or len(done) < 12:
         return new, mix
     at = np.concatenate([pos, 0.03 * normal], 1)                                # so the two sides of a thin cloth are far apart
     some = np.random.default_rng(0).permutation(len(pos))[:60000]                # is it a crack? how much is painted around it
