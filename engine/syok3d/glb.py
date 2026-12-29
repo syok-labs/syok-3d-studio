@@ -123,6 +123,27 @@ def lighter(js, blob):
     return with_pictures(js, blob, new) if new else blob
 
 
+def _mend_normals(normals, pos, index):
+    """Makes every normal unit length, in place. One without a direction (zero or not a number: the exporter writes those where
+    triangles have no area) gets the direction of the faces around it, or straight up when they have none either."""
+    size = np.linalg.norm(normals, axis=1)
+    good = np.isfinite(size) & (size > 1e-6)
+    normals[good] /= size[good, None]
+    if good.all():
+        return
+    f = index.reshape(-1, 3).astype(np.int64)
+    f = f[(~good)[f].any(1)]
+    t = pos[f].astype(np.float64)
+    face = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    total = np.zeros((len(pos), 3))
+    for k in range(3):
+        np.add.at(total, f[:, k], face)
+    long = np.linalg.norm(total, axis=1)
+    flat = ~(long > 1e-30)
+    total[flat], long[flat] = (0, 1, 0), 1
+    normals[~good] = (total / long[:, None])[~good]
+
+
 def finish(data, turn=0, height_mm=None, note=None):
     """The exporter's GLB -> the delivered GLB and its facts. turn: 0/90/180/270 degrees about y."""
     if turn % 90:
@@ -137,6 +158,8 @@ def finish(data, turn=0, height_mm=None, note=None):
         if k in att:
             a = accessor(js, blob, att[k])
             a[:, :3] = a[:, :3] @ spin.T
+    if "NORMAL" in att:
+        _mend_normals(accessor(js, blob, att["NORMAL"]), pos, accessor(js, blob, prim["indices"]))
     lo, hi = pos.min(0), pos.max(0)
     size = hi - lo
     if not np.isfinite(size).all() or size.max() <= 0:

@@ -210,3 +210,31 @@ def test_cost():
     assert cost.usd(600, "L40S") == pytest.approx(600 * (0.000553 + 4 * 0.0000131 + 32 * 0.00000222), abs=1e-5)
     with pytest.raises(ValueError):
         cost.usd(1, "H9000")
+
+
+def test_a_few_normals_without_a_direction_do_not_throw_a_paid_model_away():
+    """A van was refused after five minutes of GPU time: the exporter had left some normals at zero."""
+    v, f = shapes.ball()
+    sound = plain_glb(v, f)
+    js, blob = glb.read(sound)
+    i = js["meshes"][0]["primitives"][0]["attributes"]["NORMAL"]
+    n = glb.accessor(js, blob, i)
+    right = n / np.linalg.norm(n, axis=1, keepdims=True)
+    hurt = np.arange(0, len(n), 5)
+    n[hurt[::3]], n[hurt[1::3]], n[hurt[2::3]] = 0, np.nan, right[hurt[2::3]] * .3
+    broken = glb.write(js, blob)
+    with pytest.raises(ValueError, match="unit length"):
+        glb.facts(broken)                                   # the check itself stays as strict as it was
+    for turn, spin in ((0, [1, 1, 1]), (180, [-1, 1, -1])):
+        out, _ = glb.finish(broken, turn)
+        js2, blob2 = glb.read(out)
+        got = glb.accessor(js2, blob2, js2["meshes"][0]["primitives"][0]["attributes"]["NORMAL"])
+        assert np.abs(np.linalg.norm(got, axis=1) - 1).max() < 1e-5
+        assert ((got * spin) * right).sum(1).min() > .8     # and they point where they should
+
+
+def test_a_normal_with_no_face_around_it_points_up():
+    v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [.5, .5, 0]], np.float32)
+    n = np.zeros((4, 3), np.float32)
+    glb._mend_normals(n, v, np.array([0, 1, 2, 3, 3, 3], np.uint32))
+    assert np.allclose(n, [[0, 0, 1]] * 3 + [[0, 1, 0]])
