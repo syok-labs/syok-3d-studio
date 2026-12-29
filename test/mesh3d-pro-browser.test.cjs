@@ -1009,7 +1009,7 @@ window.SyokMesh3D.onOpen();
       add("Old 3__pold3.glb", 5000, (await Sv.list()).find((r) => r.id === "pold3").size); add("Old 5__pold5.glb", 5000, 5); /* (5: from the same minutes but not the same file: the clocks differ, so it must not count) */ add("Old 4__pold4.glb", 500, 5);
       A.apiRaw = async (path, opts = {}) => {
         const u = new URL(path, "https://x.example"), d = /files\/(\w+)$/.exec(u.pathname);
-        if (opts.method === "PUT") { const name = u.searchParams.get("name"); C.puts.push(name); if (/__pold7\./.test(name)) return J({ error: "too_big", message: "too big" }, 413); if (C.before) { const x = C.before; C.before = null; await x(); } const f = add(name, Date.now() + C.n, opts.body.byteLength); if (C.during) { const x = C.during; C.during = null; await x(name); } return J({ file: f }, 201); }
+        if (opts.method === "PUT") { const name = u.searchParams.get("name"); C.puts.push(name); if (/__pold7\./.test(name)) return J({ error: "too_big", message: "too big" }, 413); if (C.before && /__pway\./.test(name) /* this very project, not another one whose upload comes first on a slow computer */) { const x = C.before; C.before = null; await x(); } const f = add(name, Date.now() + C.n, opts.body.byteLength); if (C.during) { const x = C.during; C.during = null; await x(name); } return J({ file: f }, 201); }
         if (opts.method === "DELETE") { C.files = C.files.filter((f) => f.id !== d[1]); return J({ ok: true }); }
         return J({ files: C.files.map((f) => ({ ...f })) });
       };
