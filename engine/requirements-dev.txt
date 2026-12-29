@@ -10,3 +10,4 @@ httpx==0.29.0
 pytest==9.2.0
 modal==1.7.1
 trimesh==5.2.6
+pytest-xdist==3.8.0
