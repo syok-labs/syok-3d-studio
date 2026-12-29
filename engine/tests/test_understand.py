@@ -214,6 +214,8 @@ def test_facts_are_cleaned():
     f = u.read_facts('Sure:\n```json\n{"name": "Mech <b>pig</b>", "parts": [{"name": "Leg", "count": 4}, {"name": "leg", "count": 3}, {"name": "tail", "count": true},'
                      ' {"name": "eye", "count": "2"}, {"name": "ear {x}", "count": 2}, 7], "unusual": "x", "glows": ["eyes", 3, "none"]}\n```')
     assert f == {"name": "Mech b pig b", "parts": [{"name": "leg", "count": 4}, {"name": "ear x", "count": 2}], "unusual": [], "glows": ["eyes"]}
+    for said, want in (("", None), (', "glows": "no"', None), (', "glows": []', []), (', "glows": ["none"]', [])):
+        assert u.read_facts('{"name": "pig"' + said + "}")["glows"] == want      # not said is not the same as nothing glows
 
 
 def test_boxes_are_read_and_the_same_place_counts_once():

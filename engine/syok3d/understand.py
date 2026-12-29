@@ -41,7 +41,8 @@ def word(x, most=40):
 
 
 def read_facts(text):
-    """The answer to FACTS -> {"name", "parts", "unusual", "glows"}, or None when it is not usable."""
+    """The answer to FACTS -> {"name", "parts", "unusual", "glows"}, or None when it is not usable. "glows" is None
+    when the answer did not say: that is not the same as [], nothing glows."""
     a, b = text.find("{"), text.rfind("}")
     try:
         d = json.loads(text[a:b + 1])
@@ -55,7 +56,8 @@ def read_facts(text):
         if name and isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 99 and name not in parts:
             parts[name] = n
     some = {k: [w for w in (word(x, 80) for x in d.get(k) if isinstance(x, str)) if w and w.lower() not in ("none", "no", "n a")][:8]
-            if isinstance(d.get(k), list) else [] for k in ("unusual", "glows")}
+            if isinstance(d.get(k), list) else None for k in ("unusual", "glows")}
+    some["unusual"] = some["unusual"] or []
     return {"name": word(d["name"]), "parts": [{"name": k, "count": n} for k, n in list(parts.items())[:8]], **some}
 
 
