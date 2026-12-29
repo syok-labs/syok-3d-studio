@@ -195,9 +195,9 @@ def detail(data, photo, camera, drawn, cameras=None, look=None, check=lambda: No
     first, views = None, []
     for name, picture in {"photo": photo, **drawn}.items():
         if name == "photo":
-            cam, weight = camera, 1.5
+            cam, weight = (cameras or {}).get(name) or camera, 1.5
         else:
-            cam, weight = (cameras or {}).get(name) or pm.where_from(first, picture, name, camera), 1.0
+            cam, weight = (cameras.get(name) if cameras else pm.where_from(first, picture, name, camera)), 1.0      # not in the list: refused
         if cam is None:
             continue
         s = pm._Scene(js, blob, picture, cam)
