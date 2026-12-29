@@ -66,7 +66,8 @@ function server3(req, res, url) {
   const parts = []; req.on("data", (d) => parts.push(d)); req.on("end", () => {
     const body = Buffer.concat(parts), p = url.pathname, m = req.method; W.calls.push(m + " " + p);
     const js = (x, c = 200) => { res.statusCode = c; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(x)); };
-    if (p === "/v1/community3d/" || p === "/v1/community3d") return js({ ok: true, open: W.open, founder: W.founder, categories: ["animals", "vehicles", "people", "toys", "home", "game"], terms: { version: W.version || 1, words: W.words || null } });
+    if (p === "/v1/community3d/" || p === "/v1/community3d") return js({ ok: true, open: W.open, founder: W.founder, categories: ["animals", "vehicles", "people", "toys", "home", "game"], terms: { version: W.version || 1, words: W.words || null }, theme: W.theme ? { title: W.theme.title } : null });
+    if (p === "/v1/community3d/theme") return W.theme === "down" ? js({ ok: false, message: "x" }, 500) : js({ ok: true, open: true, theme: { title: W.theme.title }, mine: { entry: W.theme.entry || null, can: [], takesEntries: W.theme.closed !== true } });
     if (p === "/v1/community3d/me" && m === "GET") return js({ ok: true, profile: W.me });
     if (p === "/v1/community3d/me" && m === "POST") { if (!W.auto) return js({ ok: false, error: "no_name", message: "No free name." }, 503); W.me = { id: "m1", name: "QuietHarbour482", about: "I make boats" }; return js({ ok: true, profile: W.me }); }
     if (p === "/v1/community3d/me") { const b = JSON.parse(body); if (/syok|admin/i.test(b.name)) return js({ ok: false, error: "reserved", message: "That name is reserved. Choose another." }, 400); W.meBody = b; W.me = { id: "m1", name: b.name, about: b.about || "" }; return js({ ok: true, profile: W.me }); }
@@ -78,7 +79,7 @@ function server3(req, res, url) {
       if (s) return js(s[1], s[0]);
       const rep = W.shareBody.replaces && W.mine.some((x) => x.id === W.shareBody.replaces && x.state === "returned"); if (rep) W.mine = W.mine.filter((x) => x.id !== W.shareBody.replaces);
       if (rep) W.mine.push({ id: "a".repeat(24), name: W.shareBody.name, sha256: W.sameFile ? W.sameFile : sha(W.putBytes), state: "pending" });
-      return js({ ok: true, id: "a".repeat(24), state: "pending", ...(rep ? { replaced: true } : {}) });
+      return js({ ok: true, id: "a".repeat(24), state: "pending", ...(rep ? { replaced: true } : {}), ...(W.shareBody.theme ? (W.themeNo ? { notEntered: W.themeNo } : { entered: W.theme.title }) : {}) });
     }
     const del = /^\/v1\/community3d\/m\/([a-z0-9]+)$/.exec(p); if (del && m === "DELETE") { if (W.delRefuse) return js({ ok: false, message: "Not yours." }, 403); W.mine = W.mine.filter((x) => x.id !== del[1]); return js({ ok: true }); }
     if (p === "/v1/store/files" && m === "PUT") { const f = { id: "f" + (W.files.length + 1), folder: url.searchParams.get("folder"), name: url.searchParams.get("name"), size: body.length, createdAt: Date.now(), url: "/nowhere" }; if (f.folder === "3D Studio shared") { W.putBytes = body; W.sharedPuts++; } else W.projectBytes = body; W.files.push(Object.assign(f, { bytes: body })); return js({ ok: true, file: { id: f.id } }); }
@@ -319,6 +320,17 @@ function server3(req, res, url) {
       await page.check("#m3shOwns"); await page.check("#m3shLicence"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone");
       assert.strictEqual(W.shareBody.replaces, OLD); assert.strictEqual(W.shareBody.engine, "syok"); assert.ok(!W.files.some((f) => f.id === "fold")); assert.strictEqual(shared().filter((f) => f.name.startsWith("Old fox__" + sha(W.putBytes).slice(0, 32))).length, 1);
       reset(); await show(); await page.waitForSelector("#m3shGo"); assert.strictEqual(await page.$("#m3shOld"), null, "sent once, then an ordinary share again");
+    });
+    await t("this week's theme: a free choice, ticked only after Join the theme, one entry at a time, and never in the way of sharing", async () => {
+      const BAD = "Sea <img src=x onerror=window.__bad=1> life", go = async () => { await page.check("#m3shOwns"); await page.check("#m3shLicence"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone"); }, again = async () => { reset(); await show(); await page.waitForSelector("#m3shGo"); };
+      W.mine = []; W.theme = { title: BAD }; await openAs("chair.glb"); await again(); assert.strictEqual(await page.isChecked("#m3shTheme"), false); assert.ok((await text()).includes("Enter this week's theme “" + BAD + "” (optional)")); assert.strictEqual(await page.evaluate(() => window.__bad), undefined);
+      await fill("Fish"); await go(); assert.ok(!("theme" in W.shareBody)); assert.strictEqual(await page.$("#m3shEntered"), null);
+      await page.evaluate(() => window.SyokMesh3DShare.joining()); await again(); assert.strictEqual(await page.isChecked("#m3shTheme"), true); if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "share-theme.png") });
+      await fill("Fish"); await go(); assert.strictEqual(W.shareBody.theme, true); assert.ok(/It is entered in this week's theme/.test(await page.textContent("#m3shEntered")));
+      await again(); assert.strictEqual(await page.isChecked("#m3shTheme"), false, "joined counts for one share"); await page.check("#m3shTheme"); W.themeNo = "This theme takes no more entries."; await fill("Fish"); await go(); assert.ok(/It was shared, but it is not in the theme\. This theme takes no more/.test(await page.textContent("#m3shEntered"))); W.themeNo = null;
+      W.theme = { title: "Sea life", entry: { id: OLD, name: "Old fox" } }; await page.evaluate(() => window.SyokMesh3DShare.joining()); await again(); assert.strictEqual(await page.isChecked("#m3shTheme"), false, "an entry is never swapped without a tick"); assert.ok(/instead of “Old fox”/.test(await text()));
+      for (const T of [{ title: "Sea life", closed: true }, "down", null]) { W.theme = T; await again(); assert.strictEqual(await page.$("#m3shTheme"), null); }
+      W.theme = { title: "Sea life", entry: { id: OLD, name: "Old fox" } }; await repair("returned"); reset(); await show(); await page.waitForSelector("#m3shKeeps"); assert.strictEqual(await page.$("#m3shTheme"), null); W.theme = null; W.mine = []; W.files = W.files.filter((f) => f.id !== "fold");
     });
     await t("a repair shared with the very same file keeps the copy in storage; a work that is no longer sent back is not replaced", async () => {
       await repair("returned"); W.sameFile = OLDSHA; reset(); await show(); await page.waitForSelector("#m3shOld"); await page.check("#m3shOwns"); await page.check("#m3shLicence"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone"); assert.ok(W.files.some((f) => f.id === "fold")); W.sameFile = null;
