@@ -323,7 +323,7 @@ class Counts(Eyes):
         if "try" in item:
             self.seen.append(item["try"]["try"])
         have = self.have(item["try"]["try"]) if "try" in item else self.have(0)
-        said = ([f"it has {have} x wheel, but should have {n}"] if have > n else []) + self.more
+        said = ([f"it has {have} x {facts['parts'][0]['name']}, but should have {n}"] if have > n else []) + self.more
         return {"ok": not said, "problems": said, "doubts": []}
 
 
@@ -340,6 +340,7 @@ def test_a_wheel_that_the_photo_hides_is_counted_once_two_tries_agree(go):
     (wheels(3, 2), lambda n: 4, ()),                                            # the photo already hid one of the three
     (wheels(3, 3), lambda n: 5, ()),                                            # two more is not one hidden
     (wheels(3, 3), lambda n: 4 + n, ()),                                        # the tries do not agree
+    ({"name": "stool", "parts": [{"name": "leg", "count": 3, "seen": 3}], "unusual": [], "glows": []}, lambda n: 4, ()),       # a stool may have three legs
     (wheels(1, 1), lambda n: 2, ()),                                            # a second head is a mistake
 ])
 def test_other_wrong_numbers_stay_wrong(go, facts, have, more):

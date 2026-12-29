@@ -24,6 +24,8 @@ class Late(Exception):
     """An optional step ran into the time kept for the model itself."""
 
 
+PAIRED = {w + s for w in ("wheel", "tire", "tyre", "arm", "eye", "ear", "wing", "paw") for s in ("", "s")}       # parts of which there is never an odd number
+
 class Hooks:
     """What the vision step can add. These defaults do nothing, and the run is then exactly version 1. Every hook may raise: the run
     goes on without it and says so. `run` is a Run: run.comfy (graphs go through run.comfy.run(graph, run.check)), run.check,
@@ -372,14 +374,15 @@ class Extra:
 
     def recount(self):
         """A photo of a tractor shows three of its wheels, and three was taken for the right number. When the photo shows every one that
-        was counted, the number is odd, and every try looked at has exactly one more, then the photo hid one: the tries are right."""
+        was counted, the number is odd, the part comes in pairs, and every try looked at has exactly one more, then the photo hid one: the
+        tries are right. Legs are left out: a stool may have three."""
         looked = [v for v in self.report["tries"].values() if not v["ok"]]
         if len(looked) < 2 or len(looked) < len(self.report["tries"]):
             return
         for p in self.facts["parts"]:
             n, name = p["count"], p["name"]
             said = f"it has {n + 1} x {name}, but should have {n}"
-            if n >= 3 and n % 2 and p.get("seen") == n and all(said in v["problems"] for v in looked):
+            if n >= 3 and n % 2 and PAIRED & set(name.lower().split()) and p.get("seen") == n and all(said in v["problems"] for v in looked):
                 p["count"] = n + 1
                 for v in looked:
                     v["problems"].remove(said)
@@ -431,7 +434,10 @@ class Extra:
         names = (self.report or {}).get("drawn") or []
         if not self.on or not names or not t.get("camera") or self.run.left() < 60:
             return data
-        (self.run.d / "unpainted.glb").write_bytes(data)
+        try:
+            (self.run.d / "unpainted.glb").write_bytes(data)
+        except OSError:
+            pass                                            # only for trying out changes of the paint
         from . import photo_match
 
         def go(check):

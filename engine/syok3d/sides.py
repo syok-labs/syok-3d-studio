@@ -96,7 +96,7 @@ def find(scene, picture, name, front, near=45.0, check=lambda: None):
     up, wide = (-8.0, 2.0, 12.0, 24.0), (8.0, 25.0, 42.0)
     cams = scoring._grid(turns, up, wide, s.dev)
     fit = scoring.overlap(views.masks(cams, scoring.COARSE, 6000), small)
-    order = torch.argsort(fit, descending=True)
+    order = torch.argsort(fit, descending=True, stable=True)
     first = {}                                                                  # the best lens for every direction and height
     for i in order.tolist():
         first.setdefault((round(float(cams[i, 0]) - asked, 1), float(cams[i, 1])), i)
@@ -128,7 +128,7 @@ def find(scene, picture, name, front, near=45.0, check=lambda: None):
         return (list(front) if name == "photo" else pm.where_from(scene, picture, name, front)), None
     for turn, tip in ((5.0, 4.0), (2.5, 2.0)):                                  # the drawing knows the direction better than the outline
         more = [[(cam[0] + t) % 360, cam[1] + u, cam[2]] for t, u in ((-turn, 0), (turn, 0), (0, -tip), (0, tip))]
-        now = rough(s, [cam, *more])
+        now = rough(s, [cam, *more], check)
         if max(now) > now[0]:
             best = more[int(np.argmax(now[1:]))]
             new = alike(seen_from(s, best))[0]
