@@ -68,14 +68,17 @@ function server3(req, res, url) {
     const js = (x, c = 200) => { res.statusCode = c; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(x)); };
     if (p === "/v1/community3d/" || p === "/v1/community3d") return js({ ok: true, open: W.open, founder: W.founder, categories: ["animals", "vehicles", "people", "toys", "home", "game"], terms: { version: W.version || 1, words: W.words || null } });
     if (p === "/v1/community3d/me" && m === "GET") return js({ ok: true, profile: W.me });
-    if (p === "/v1/community3d/me") { const b = JSON.parse(body); if (/syok|admin/i.test(b.name)) return js({ ok: false, error: "reserved", message: "That name is reserved. Choose another." }, 400); W.meBody = b; W.me = { id: "m1", name: b.name, about: "" }; return js({ ok: true, profile: W.me }); }
+    if (p === "/v1/community3d/me" && m === "POST") { if (!W.auto) return js({ ok: false, error: "no_name", message: "No free name." }, 503); W.me = { id: "m1", name: "QuietHarbour482", about: "I make boats" }; return js({ ok: true, profile: W.me }); }
+    if (p === "/v1/community3d/me") { const b = JSON.parse(body); if (/syok|admin/i.test(b.name)) return js({ ok: false, error: "reserved", message: "That name is reserved. Choose another." }, 400); W.meBody = b; W.me = { id: "m1", name: b.name, about: b.about || "" }; return js({ ok: true, profile: W.me }); }
     if (p === "/v1/community3d/mine") { if (W.listDown) return js({ ok: false, message: "Try later." }, 500); return js({ ok: true, items: W.mine }); }
     if (p === "/v1/community3d/share") {
       W.shareBody = JSON.parse(body); const s = W.share;
       if (s === "drop") return req.socket.destroy();
       if (s === "made-then-drop") { W.mine.push({ id: "c".repeat(24), name: W.shareBody.name, sha256: sha(W.putBytes), state: "pending" }); res.statusCode = 502; return res.end("<html>bad gateway</html>"); }
       if (s) return js(s[1], s[0]);
-      return js({ ok: true, id: "a".repeat(24), state: "pending" });
+      const rep = W.shareBody.replaces && W.mine.some((x) => x.id === W.shareBody.replaces && x.state === "returned"); if (rep) W.mine = W.mine.filter((x) => x.id !== W.shareBody.replaces);
+      if (rep) W.mine.push({ id: "a".repeat(24), name: W.shareBody.name, sha256: W.sameFile ? W.sameFile : sha(W.putBytes), state: "pending" });
+      return js({ ok: true, id: "a".repeat(24), state: "pending", ...(rep ? { replaced: true } : {}) });
     }
     const del = /^\/v1\/community3d\/m\/([a-z0-9]+)$/.exec(p); if (del && m === "DELETE") { if (W.delRefuse) return js({ ok: false, message: "Not yours." }, 403); W.mine = W.mine.filter((x) => x.id !== del[1]); return js({ ok: true }); }
     if (p === "/v1/store/files" && m === "PUT") { const f = { id: "f" + (W.files.length + 1), folder: url.searchParams.get("folder"), name: url.searchParams.get("name"), size: body.length, createdAt: Date.now(), url: "/nowhere" }; if (f.folder === "3D Studio shared") { W.putBytes = body; W.sharedPuts++; } else W.projectBytes = body; W.files.push(Object.assign(f, { bytes: body })); return js({ ok: true, file: { id: f.id } }); }
@@ -300,6 +303,37 @@ function server3(req, res, url) {
       await engineRun(async () => { await snap(); await page.fill("#m3enChange", "make it a blue fox"); }, () => openAs("chair.glb"));
       assert.strictEqual(await origin(), O); const b = await sendNow(); assert.strictEqual(b.parent, O); assert.strictEqual(b.engine, "syok");
     });
+    // ---------------------------------------------------------------- automatic username, and repairing a returned work
+    await t("no username yet: Syok gives one, shown as 'Shared as'; Change keeps the line about the person", async () => {
+      W.auto = true; W.me = null; await openAs("chair.glb"); await show(); await page.waitForSelector("#m3shAs"); assert.strictEqual(await page.textContent("#m3shAs"), "Shared as QuietHarbour482 Change"); assert.ok(!(await page.isVisible("#m3shWho")));
+      reset(); await fill("My chair"); await page.click("#m3shRename"); assert.ok(!(await page.isVisible("#m3shAs"))); assert.strictEqual(await page.inputValue("#m3shWho"), "QuietHarbour482"); await page.fill("#m3shWho", "Boat Bo"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone");
+      assert.deepStrictEqual(W.meBody, { name: "Boat Bo", about: "I make boats" }); assert.ok(!("replaces" in W.shareBody)); W.auto = false;
+    });
+    const OLD = "e".repeat(24), OLDSHA = "9".repeat(64), oldFile = { id: "fold", folder: "3D Studio shared", name: "Old fox__" + OLDSHA.slice(0, 32) + ".glb", size: 1, createdAt: 1 };
+    const repair = async (state) => { await page.evaluate(() => window.SyokMesh3DShare.close()); W.mine = [{ id: OLD, name: "Old fox", about: "A sly one", category: "animals", state, sha256: OLDSHA, fix: "Repair it." }]; W.files = W.files.filter((f) => f.id !== "fold").concat(oldFile); await openAs("gallery-model.glb"); await page.evaluate((id) => window.SyokMesh3DShare.repairing(window.SyokMesh3D.api().S, { id, engine: "trellis" }), OLD); };
+    await t("a repaired work: name, line and category are filled in, it replaces the old one, and the old copy leaves the person's storage", async () => {
+      await repair("returned"); assert.strictEqual(await src(), "trellis"); await engineRun(async () => { await snap(); await page.fill("#m3enChange", "Repair it."); }, () => openAs("chair.glb"));
+      reset(); await show(); await page.waitForSelector("#m3shOld"); assert.ok(/takes the place of “Old fox”/.test(await text()));
+      assert.deepStrictEqual(await page.evaluate(() => ["m3shName", "m3shAbout", "m3shCat"].map((i) => document.getElementById(i).value)), ["Old fox", "A sly one", "animals"]);
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "share-repair.png") });
+      await page.check("#m3shOwns"); await page.check("#m3shLicence"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone");
+      assert.strictEqual(W.shareBody.replaces, OLD); assert.strictEqual(W.shareBody.engine, "syok"); assert.ok(!W.files.some((f) => f.id === "fold")); assert.strictEqual(shared().filter((f) => f.name.startsWith("Old fox__" + sha(W.putBytes).slice(0, 32))).length, 1);
+      reset(); await show(); await page.waitForSelector("#m3shGo"); assert.strictEqual(await page.$("#m3shOld"), null, "sent once, then an ordinary share again");
+    });
+    await t("a repair shared with the very same file keeps the copy in storage; a work that is no longer sent back is not replaced", async () => {
+      await repair("returned"); W.sameFile = OLDSHA; reset(); await show(); await page.waitForSelector("#m3shOld"); await page.check("#m3shOwns"); await page.check("#m3shLicence"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone"); assert.ok(W.files.some((f) => f.id === "fold")); W.sameFile = null;
+      await repair("approved"); reset(); await show(); await page.waitForSelector("#m3shGo"); assert.strictEqual(await page.$("#m3shOld"), null); await fill("New fox"); await page.click("#m3shGo"); await page.waitForSelector("#m3shDone"); assert.ok(!("replaces" in W.shareBody)); assert.ok(W.files.some((f) => f.id === "fold"));
+      W.mine = []; W.files = W.files.filter((f) => f.id !== "fold");
+    });
+    await t("another file opened after Fix it for me is an ordinary share", async () => {
+      await repair("returned"); await openAs("chair.glb"); reset(); await show(); await page.waitForSelector("#m3shGo"); assert.strictEqual(await page.$("#m3shOld"), null); W.mine = []; W.files = W.files.filter((f) => f.id !== "fold");
+    });
+    await t("My shared models: only a work that can be repaired has Fix it for me", async () => {
+      const keep = W.mine; W.mine = [{ id: OLD, name: "Old fox", state: "returned", sha256: OLDSHA, fix: "Repair it." }, { id: "f".repeat(24), name: "Logo", state: "blocked", sha256: "8".repeat(64) }];
+      await page.evaluate(() => { window.SyokMesh3DShare.close(); window.__fixed = []; window.__fix = window.SyokMesh3DGallery.fix; window.SyokMesh3DGallery.fix = (i) => window.__fixed.push(i); window.SyokMesh3DShare.mine(); });
+      await page.waitForSelector("#m3Sh .it"); assert.strictEqual(await page.locator('#m3Sh .it button:has-text("Fix it for me")').count(), 1); await page.click('#m3Sh .it button:has-text("Fix it for me")');
+      assert.deepStrictEqual(await page.evaluate(() => { window.SyokMesh3DGallery.fix = window.__fix; return window.__fixed; }), [OLD]); assert.strictEqual(await page.$("#m3Sh .it"), null); W.mine = keep;
+    });
     await t("a model that may not be shared does not become shareable by a Remix", async () => {
       for (const [file, engine, ask] of [["tencent-hunyuan.glb", "hunyuan", ""], ["tripo.glb", "unknown", "tripo"]]) {
         await openAs(file); await engineRun(async () => { await snap(); await page.fill("#m3enChange", "make it blue"); });
@@ -321,7 +355,7 @@ function server3(req, res, url) {
       W.files = [{ id: "f1", folder: "3D Studio shared", name: "Dragon__" + "1".repeat(32) + ".glb" }, { id: "f2", folder: "3D Studio", name: "Dragon__" + "1".repeat(32) + ".glb" }, { id: "f3", folder: "3D Studio shared", name: "Twin__" + "2".repeat(32) + " (1).glb" }];
       W.mine = [["1", "pending", "<img src=x onerror=alert(1)>", "1"], ["2", "approved", "Twin A", "2"], ["3", "returned", "Twin B", "2"], ["4", "hidden", "Hid", "4"], ["5", "missing", "Gone", "5"]].map(([i, state, name, h]) => ({ id: i.repeat(24), name, state, sha256: h.repeat(64), stars: 2, remixes: 1, reason: state === "returned" ? "The back is open." : "" }));
       reset(); await page.evaluate(() => window.SyokMesh3DShare.mine()); await page.waitForSelector(".m3sh .it");
-      const all = await text(); for (const w of ["Waiting for review", "In the gallery · 2 stars · 1 remix", "Sent back", "Reason: The back is open.", "Hidden", "File missing"]) assert.ok(all.includes(w), w); assert.strictEqual(await page.$("#m3Sh .b img"), null);
+      const all = await text(); for (const w of ["Waiting for review", "In the gallery · 2 stars · 1 remix", "Needs a change", "Reason: The back is open.", "Hidden", "File missing"]) assert.ok(all.includes(w), w); assert.strictEqual(await page.$("#m3Sh .b img"), null);
     });
     const mineFiles = () => W.files.map((f) => f.id).filter((id) => ["f1", "f2", "f3"].includes(id)); // the Studio's own autosave may add its cloud copy meanwhile
     await t("Remove: a press and a confirm; Keep does nothing; then the card and the shared copy go, other files stay", async () => {
