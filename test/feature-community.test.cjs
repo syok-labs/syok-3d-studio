@@ -20,7 +20,7 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
     assert.deepStrictEqual(place(40, 30, 20), { size: [40, 30, 20], min: [55, 0, -10], name: "Wooden boat" }); // 5 mm beside the table (half of it is 50)
     assert.deepStrictEqual(place(2000, 1000, 500).size, [50, 25, 12.5]); assert.deepStrictEqual(place(1, 2, 1).size, [25, 50, 25]);
     const p = place(40, 30, 20, { name: "boat", height_mm: 60, x: 0, y: 50, z: 0 }); assert.deepStrictEqual(p, { size: [80, 60, 40], min: [-40, 50, -20], name: "boat" });
-    assert.deepStrictEqual(place(40, 30, 20, { turn: 90 }).size, [20, 30, 40]);
+    assert.deepStrictEqual(place(40, 30, 20, { turn: 90 }).size, [20, 30, 40]); assert.deepStrictEqual(place(40, 30, 20, { y: 50 }).min, [-20, 50, -10], "only a height: on top, not floating beside it"); assert.deepStrictEqual(place(40, 30, 20, { y: 0 }).min, [55, 0, -10]);
   });
   await t("pictures, colours and finish come along; the step survives being saved as text; names never collide; the original is untouched", () => {
     const p = boxPart("hull", 40, 30, 20); p.uv = new Float32Array((p.pos.length / 3) * 2).fill(0.5); p.map = PIC; p.maps = { normal: PIC }; p.normalScale = 0.7; p.rough = 0.25; const before = JSON.stringify([...p.pos]);

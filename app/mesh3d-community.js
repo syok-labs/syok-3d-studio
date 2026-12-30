@@ -88,6 +88,8 @@
       q.name = many ? (label + " " + (i + 1)).slice(0, 40) : label; return pack(q);
     });
     const op = { op: OP, name: label, from: who, parts }; for (const c of ["x", "y", "z"]) if (number(w[c])) op[c] = w[c];
+    // Told only how high ("on the table" often comes as just y): over the middle of the scene, never floating beside it.
+    if (cur && number(op.y) && op.y > cur.min[1] + 1e-6) { if (!number(op.x)) op.x = cur.center[0]; if (!number(op.z)) op.z = cur.center[2]; }
     return { op, height: box.size[1] * k, scaled: Math.abs(k - 1) > 1e-6 };
   }
   /** The shared works in a list of steps, each once, in order. */
