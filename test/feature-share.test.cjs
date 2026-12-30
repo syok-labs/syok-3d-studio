@@ -169,7 +169,7 @@ function server3(req, res, url) {
     };
     let page = await newPage(1280, 860);
     const newProject = () => page.evaluate(() => { window.SyokMesh3DPro._act("new"); });
-    const openAs = (name) => page.evaluate(async (name) => { const a = window.SyokMesh3D.api(), C = window.SyokMesh3DCore, g = C.boxGeom(40, 40, 40), glb = await a.toGlb({ parts: [C.newPart("my secret part", g.pos, g.idx, [0.8, 0.2, 0.2])] }); await a.openFile(new File([name.endsWith(".stl") ? C.toSTL({ parts: [C.newPart("p", g.pos, g.idx)] }) : glb], name), { open: false }); }, name);
+    const openAs = (name, shared) => page.evaluate(async ([name, shared]) => { const a = window.SyokMesh3D.api(), C = window.SyokMesh3DCore, g = C.boxGeom(40, 40, 40), glb = await a.toGlb({ parts: [C.newPart("my secret part", g.pos, g.idx, [0.8, 0.2, 0.2])] }); await a.openFile(new File([name.endsWith(".stl") ? C.toSTL({ parts: [C.newPart("p", g.pos, g.idx)] }) : glb], name), { open: false, ...(shared ? { shared } : {}) }); }, [name, shared]);
     const src = () => page.evaluate(() => window.SyokMesh3DShare.source(window.SyokMesh3D.api().S));
     const show = () => page.evaluate(() => { window.SyokMesh3DShare.close(); return window.SyokMesh3DShare.open(); });
     const text = () => page.textContent("#m3Sh .b");
@@ -396,7 +396,7 @@ function server3(req, res, url) {
         await page.click("#m3ShareGallery"); await page.waitForSelector("#m3Sh img"); await fits(); await shot("form");
         await page.evaluate(() => { const b = document.querySelector("#m3Sh .w"); b.scrollTop = b.scrollHeight; }); await shot("form-end");
         await page.click("#m3shMine"); await page.waitForSelector(".m3sh .it"); await fits(); await shot("mine");
-        await openAs("team.glb"); await page.evaluate(() => { const a = window.SyokMesh3D.api(); a.S.shared = { id: "x", version: 1 }; a.S.hist = window.SyokMesh3DCore.makeHistory({ parts: a.S.hist.base.parts.slice() }); }); await show(); await page.waitForSelector("#m3shAsk"); await fits(); await shot("source");
+        await openAs("team.glb", { id: "x", version: 1 }); /* the way a team model opens */ await show(); await page.waitForSelector("#m3shAsk"); await fits(); await shot("source");
       });
     }
     await t("no page error over the whole session", () => assert.deepStrictEqual(errors, []));
