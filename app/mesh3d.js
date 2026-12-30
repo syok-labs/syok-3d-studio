@@ -397,7 +397,7 @@ ${aiCheckHtml(ai)}</div>`;
     const model = await readFile(file);
     if (!opts.sheet) { S.alt = null; S.sheetId = null; }
     S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; S.origin = opts.origin || (opts.snap && opts.snap.origin) || null; /* the gallery model this was remixed from never follows to another file */ if (opts.snap && window.SyokMesh3DShare) window.SyokMesh3DShare.made(S, opts.snap); paintAlt();
-    if (window.SyokMesh3DShare && window.SyokMesh3DShare.settle) window.SyokMesh3DShare.settle(S).then(() => { const M = window.SyokMesh3DCommunity; if (M && M.paint) M.paint(); }).catch(() => {}); // what the file says about itself: also the shared models inside it
+    if (window.SyokMesh3DShare && window.SyokMesh3DShare.learnUses) window.SyokMesh3DShare.learnUses(S).then(() => { const M = window.SyokMesh3DCommunity; if (M && M.paint) M.paint(); }).catch(() => {}); // what the file says about itself: also the shared models inside it
     V.framed = false;
     setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}${model.notes ? " Note: " + model.notes.slice(0, 3).join(" ") + (model.notes.length > 3 ? ` (and ${model.notes.length - 3} more)` : "") : ""}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.

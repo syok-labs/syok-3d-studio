@@ -359,14 +359,23 @@
     }
     return x;
   }
+  /** Only the shared works a file names, read as soon as it opens. Where the model itself comes from is decided later, by settle(). */
+  const learned = new WeakMap();
+  function learnUses(S) {
+    if (!S || !S.hist) return Promise.resolve(); const base = S.hist.base, file = S.source; if (learned.has(base)) return learned.get(base);
+    const p = (async () => {
+      if (!file || !file.slice || !/\.glb$/i.test(file.name || "")) return; const head = new Uint8Array(await file.slice(0, 20).arrayBuffer()); if (head.length < 20) return;
+      const had = usesIn(await file.slice(0, 20 + u32(head, 12)).arrayBuffer()); if (had.length && !inside.has(base)) inside.set(base, had);
+    })().catch(() => {}); learned.set(base, p); return p;
+  }
   /** Also reads what the opened file says about itself (once). */
   async function settle(S) {
-    const x = record(S); if (!x) return null; const base = S.hist.base;
+    const x = record(S); if (!x) return null; await learnUses(S);
     if (x.file && !x.read) {
       x.read = (async () => {
         if (!/\.glb$/i.test(x.file.name || "")) return;
         const head = new Uint8Array(await x.file.slice(0, 20).arrayBuffer()); if (head.length < 20) return;
-        const json = await x.file.slice(0, 20 + u32(head, 12)).arrayBuffer(), had = usesIn(json), note = readStamp(json); if (had.length && !inside.has(base)) inside.set(base, had); if (!note) return;
+        const json = await x.file.slice(0, 20 + u32(head, 12)).arrayBuffer(), note = readStamp(json); if (!note) return;
         // the file's own note replaces the plain "your own file"; a source known by its name can only get stricter
         const c = x.engine === "own-file" ? note : combine({ engine: x.engine, ask: x.ask }, note); x.engine = c.engine; x.ask = c.ask;
       })().catch(() => {});
@@ -691,5 +700,5 @@
     look(); paintButton();
   }, 500);
 
-  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, baseUses, credited: async (glb, S) => { await settle(S); return creditGlb(glb, nowUses(S)); }, holds: (S, uses) => { const u = usesOf(uses); if (S.hist && u.length) inside.set(S.hist.base, u); }, settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
+  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, baseUses, learnUses, credited: async (glb, S) => { await learnUses(S); return creditGlb(glb, nowUses(S)); }, holds: (S, uses) => { const u = usesOf(uses); if (S.hist && u.length) inside.set(S.hist.base, u); }, settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
 })(typeof window !== "undefined" ? window : globalThis);
