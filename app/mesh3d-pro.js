@@ -103,7 +103,7 @@
     ["Edit", [["undo", "↶ Undo", "Ctrl+Z"], ["redo", "↷ Redo", "Ctrl+Y"], ["history", "🕘 Edit history…", ""], ["sep"], ["dup", "⧉ Duplicate selected part", ""], ["del", "🗑 Delete selected part", ""], ["floor", "⤓ Centre on the floor", ""], ["desel", "▢ Deselect", "Esc"]]],
     ["Add", [["lib:rounded_box", "▢ Rounded box", ""], ["lib:gear", "⚙️ Gear", ""], ["lib:bolt", "🔩 Bolt", ""], ["lib:nut", "⬡ Nut", ""], ["lib:thread", "🌀 Screw thread", ""], ["lib:text", "🔤 3D text", ""], ["lib:tube", "⭕ Pipe / ring", ""], ["lib:star", "★ Star", ""], ["lib:gnm", "👤 Human head (GNM)…", ""], ["sep"], ["tab:library", "➕ All shapes…", ""]]],
     ["Tools", [["tool:hole", "🕳 Hole / cut…", ""], ["tool:combine", "➕ Combine parts…", ""], ["tool:hollow", "🥚 Hollow out…", ""], ["tool:round", "🔘 Round edges…", ""], ["tool:split", "✂️ Split…", ""], ["tool:pattern", "🔁 Repeat copies…", ""], ["tool:sculpt", "🖌 Sculpt…", ""], ["tool:measure", "📏 Measure…", ""], ["sep"], ["tab:check", "✅ Print check…", ""]]],
-    ["Generate", [["tab:astra", "🤖 Ask Astra (AI director)…", ""], ["m3PhotosBtn", "📷 Photos → 3D…", ""], ["gen:tripo", "✨ Tripo AI…", ""], ["gen:trellis", "🧠 TRELLIS (free)…", ""], ["gen:tencent", "☁️ Tencent Hunyuan 3D…", ""]]],
+    ["Generate", [["words", "✏️ Start with words…", ""], ["tab:astra", "🤖 Ask Astra (AI director)…", ""], ["m3PhotosBtn", "📷 Photos → 3D…", ""], ["gen:tripo", "✨ Tripo AI…", ""], ["gen:trellis", "🧠 TRELLIS (free)…", ""], ["gen:tencent", "☁️ Tencent Hunyuan 3D…", ""]]],
     ["Export", [["x:glb", "⬇ GLB (web, AR)", ""], ["x:stl", "⬇ STL (3D print)", ""], ["x:3mf", "⬇ 3MF (modern slicers)", ""], ["x:obj", "⬇ OBJ", ""], ["x:ply", "⬇ PLY", ""], ["sep"], ["x:embed", "🌐 Interactive web page (.html)", ""], ["x:ar", "📱 View in AR…", ""], ["x:blender", "🅱️ Send to Blender (+script)", ""], ["sep"], ["x:shot", "📷 Screenshot (PNG)", ""], ["x:turn", "🎞 Turntable video", ""], ["x:render", "🖼 Studio render (PNG)", ""]]],
     ["View", [["v:wire", "◫ Wireframe", ""], ["v:grid", "▦ Grid", ""], ["v:spin", "⟳ Auto-spin", ""], ["v:cam", "🎯 Reset camera", ""], ["v:full", "⛶ Full screen", ""]]],
     ["Settings", []],
@@ -239,6 +239,7 @@
         case "floor": run([{ op: "center", floor: true }], "Centred on the floor."); break;
         case "desel": a.S.selected = null; if (a.S.hist) { a.rebuildScene(a.S.hist.model, false); a.render(); } break;
         case "new": newProject(); break;
+        case "words": if (window.SyokMesh3DWords) window.SyokMesh3DWords.open(); break;
         case "projects": if (window.SyokMesh3DSave && window.SyokMesh3DSave.openList) window.SyokMesh3DSave.openList(); else a.setNote("My projects is not available in this browser.", "err"); break;
         case "share": if (needModel()) a.share().catch((e) => a.setNote(e.message, "err")); break;
       }
@@ -281,7 +282,7 @@
     if (st.tab === "astra" && a.S.view === "edit" && window.SyokAstra) { window.SyokAstra.render(side, a); return true; }
     const m = a.S.hist ? a.S.hist.model : null; let h = "";
     if (!m) {
-      h = bx("Start here", `<p class="note" style="margin:0 0 8px">New to 3D? Pick one:</p><div class="m3p-grid"><button type="button" class="m3p-tile" data-act="new"><i>🆕</i>New project</button><button type="button" class="m3p-tile" id="m3pOpen"><i>📂</i>Open a file</button><button type="button" class="m3p-tile" data-act="m3PhotosBtn-go"><i>📷</i>From photos</button></div><p class="note">Drop a GLB, OBJ, STL or PLY file onto the 3D view, or make a model with AI from the Generate menu. Drop a picture of a character sheet (several views side by side) and the model is built for you.</p>`);
+      h = bx("Start here", `<p class="note" style="margin:0 0 8px">New to 3D? Pick one:</p><div class="m3p-grid"><button type="button" class="m3p-tile" data-act="words"><i>✏️</i>With words</button><button type="button" class="m3p-tile" data-act="new"><i>🆕</i>New project</button><button type="button" class="m3p-tile" id="m3pOpen"><i>📂</i>Open a file</button><button type="button" class="m3p-tile" data-act="m3PhotosBtn-go"><i>📷</i>From photos</button></div><p class="note">Drop a GLB, OBJ, STL or PLY file onto the 3D view, or make a model with AI from the Generate menu. Drop a picture of a character sheet (several views side by side) and the model is built for you.</p>`);
       side.innerHTML = h; $("m3pOpen")?.addEventListener("click", () => $("m3File")?.click()); side.querySelector('[data-act="m3PhotosBtn-go"]')?.addEventListener("click", () => go("generate")); side.querySelector('[data-act="new"]')?.addEventListener("click", newProject); return true;
     }
     const T = { edit: tabEdit, look: tabLook, tools: tabTools, library: tabLibrary, animate: tabAnimate, check: tabCheck, export: tabExport }[st.tab] || tabEdit;
@@ -617,6 +618,7 @@
 
   // ------------------------------------------------------------------ Generate tab: Tripo (your own Tripo key, called through your own Worker)
   Pro.afterPhotos = function (side, a) {
+    if (window.SyokMesh3DWords) { const w = document.createElement("div"); w.className = "box"; w.innerHTML = `<h3>✏️ Start with words</h3><p class="note" style="margin:0 0 6px">No photo? Say what you want, pick a picture, and turn it into 3D.</p><div class="m3-row"><button class="btn small" type="button" id="m3WordsBtn">Start with words</button></div>`; side.prepend(w); w.querySelector("button").addEventListener("click", () => window.SyokMesh3DWords.open()); }
     if (window.SyokMesh3DEngine) window.SyokMesh3DEngine.panel(side, a); // our own engine, on the person's own Modal account (mesh3d-engine.js)
     const key = (() => { try { return localStorage.getItem(TRIPO_KEY) || ""; } catch { return ""; } })();
     const box = document.createElement("div"); box.className = "box"; box.id = "m3pTripoBox";

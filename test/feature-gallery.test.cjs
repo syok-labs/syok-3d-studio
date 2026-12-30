@@ -258,9 +258,9 @@ async function serve(route) {
       reset(); await toModel(page, 1); answer = [true]; await page.click("#glOpen"); await page.waitForFunction(() => window.SyokMesh3D.api().S.name === "Little red fox", null, { timeout: 30000 });
       assert.deepStrictEqual((await state(page)).origin, { id: id(1), name: "Little red fox", maker: "Clay Maker" }); assert.strictEqual(count(/\/remix$/), 0); assert.ok(/keep the credit/.test(await page.textContent("#m3Msg")));
     });
-    await t("Make one: closes the gallery and shows the engine panel with this week's words", async () => {
-      await page.click("#glEntry"); await page.waitForSelector("#glMake"); await page.click("#glMake"); await page.waitForSelector("#m3enBox");
-      assert.strictEqual(await page.$("#m3Gallery"), null); assert.ok(/Sea life.*Make something that swims/.test(await page.textContent("#m3Msg")));
+    await t("Make one: closes the gallery and shows Start with words with this week's theme", async () => {
+      await page.click("#glEntry"); await page.waitForSelector("#glMake"); await page.click("#glMake"); await page.waitForSelector("#m3wTheme");
+      assert.strictEqual(await page.$("#m3Gallery"), null); assert.ok(/Sea life.*Make something that swims/.test(await page.textContent("#m3wTheme"))); await page.click("#m3wClose"); assert.strictEqual(await page.$("#m3Words"), null);
     });
 
     // ------------------------------------------------------------ keyboard, renderer, motion, phone
@@ -315,10 +315,10 @@ async function serve(route) {
     });
     await t("Join the theme from the Community page: the opening window is gone, the theme is shown, the share window will have it ticked; once, and not without a theme", async () => {
       const go = async (note, over) => { reset(over); W.other = []; const p = await start({ signedIn: true, splash: true }); await p.evaluate(([k, j]) => sessionStorage.setItem(k, JSON.stringify(j)), [JOBKEY, note]); await p.goto(URL0); return p; };
-      page = await go({ do: "theme", at: Date.now() }); await page.waitForFunction(() => /This week's theme is “Sea life”/.test(document.body.textContent), null, { timeout: 60000 });
+      page = await go({ do: "theme", at: Date.now() }); await page.waitForSelector("#m3wTheme", { timeout: 60000 }); assert.ok(/Sea life/.test(await page.textContent("#m3wTheme"))); assert.ok(await page.isVisible("#m3wText"));
       assert.strictEqual(await page.evaluate(() => { const s = document.getElementById("splash"); return !!s && !s.hidden && s.getClientRects().length > 0; }), false, "the opening window covers the Studio"); NOTPAID(); assert.strictEqual(await page.evaluate((k) => sessionStorage.getItem(k), JOBKEY), null);
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "community-theme.png") });
-      for (const [note, over] of [[{ do: "theme", at: Date.now() - 2 * 3600e3 }, {}], [{ do: "theme", at: Date.now() }, { theme: null }]]) { page = await go(note, over); await page.waitForSelector("#glEntry"); await page.waitForTimeout(300); assert.ok(!/This week's theme is/.test(await page.textContent("body"))); }
+      for (const [note, over] of [[{ do: "theme", at: Date.now() - 2 * 3600e3 }, {}], [{ do: "theme", at: Date.now() }, { theme: null }]]) { page = await go(note, over); await page.waitForSelector("#glEntry"); await page.waitForTimeout(300); assert.strictEqual(await page.$("#m3Words"), null); }
     });
     const FIX = "Repair it and keep everything else the same. What is wrong: The left back foot is missing.";
     const returned = (over) => card(1, Object.assign({ state: "returned", reason: "Parts are missing.", fix: FIX, engine: "syok", mine: true, remixedFrom: { id: id(2), note: "Old van by Lee" } }, over));

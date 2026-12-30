@@ -558,8 +558,9 @@
     } catch { return null; }
   }
   function makeOne(t) {
-    close(); showEngine(); const Sh = window.SyokMesh3DShare; if (Sh && Sh.joining) Sh.joining(); // the share window has "Enter this week's theme" ticked
-    const a = api(); a.setNote("This week's theme is “" + str(t.title) + "”. " + str(t.words) + " Make your model here, then share it.", "ok");
+    close(); const Sh = window.SyokMesh3DShare, W = window.SyokMesh3DWords; if (Sh && Sh.joining) Sh.joining(); // the share window has "Enter this week's theme" ticked
+    if (W) return W.open({ theme: t });
+    showEngine(); const a = api(); a.setNote("This week's theme is “" + str(t.title) + "”. " + str(t.words) + " Make your model here, then share it.", "ok");
     const box = $("m3enBox"); if (box) { unfold(box.querySelector("h3")); box.scrollIntoView({ block: "nearest" }); }
   }
 
