@@ -21,14 +21,15 @@ const done = () => { console.log(bad ? `feature-words: ${bad} of ${n + bad} chec
   const THREE_DIR = [process.env.THREE_DIR, path.join(root, "node_modules", "three")].filter(Boolean).find((d) => fs.existsSync(path.join(d, "build/three.module.js")));
   const server = http.createServer((q, r) => { let u = q.url.split("?")[0]; if (/^\/syok-3d-studio\/?$/.test(u)) u = "/syok-3d-studio/index.html"; const f = path.join(root, u); if (fs.existsSync(f) && fs.statSync(f).isFile()) { r.setHeader("Content-Type", f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8"); return r.end(fs.readFileSync(f)); } r.statusCode = 404; r.end(); });
   await new Promise((r) => server.listen(0, "127.0.0.1", r)); const URL0 = `http://127.0.0.1:${server.address().port}/syok-3d-studio`;
-  const S = {}; const reset = (o) => Object.assign(S, { calls: [], media: [], hf: [], joins: [], auth: [], free: 200, plan: true, pic: 200, quota: false, held: false, hfDown: 0, open: true, glb: null }, o);
+  const S = {}; const reset = (o) => Object.assign(S, { calls: [], media: [], hf: [], joins: [], auth: [], chat: [], freeChat: true, chatDown: false, cut: false, html: false, free: 200, plan: true, pic: 200, quota: false, held: false, hfDown: 0, open: true, glb: null }, o);
   let GLB = null, PNG = null, ctx = null; const errors = [];
   const js = (route, o, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
   const serve = async (route) => {
     const rq = route.request(), u = new URL(rq.url()), p = u.pathname; if (rq.method() === "OPTIONS") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" } }); S.calls.push(rq.method() + " " + p);
     if (p === "/v1/me") return js(route, { user: { id: "u1", email: "a@example.test" }, personalWorkerUrl: "https://mine.example.test", paid: true });
-    if (p === "/v1/keys/free-only") return S.free === 200 ? js(route, { ok: true, chat: true, pictures: S.plan }) : js(route, { error: "not_found" }, S.free);
-    if (p === "/v1/translate") return js(route, { ok: true, text: "a little cat" });
+    if (p === "/v1/keys/free-only") return S.free === 200 ? js(route, { ok: true, chat: S.freeChat, pictures: S.plan }) : js(route, { error: "not_found" }, S.free);
+    if (p === "/v1/translate") return js(route, { ok: true, text: "PAID" });
+    if (p === "/v1/chat") { S.chat.push([rq.headers(), rq.postDataJSON()]); return S.chatDown ? js(route, { error: "no_free", message: "none" }, 503) : js(route, { text: "a little cat", provider: "x" }); }
     if (p === "/v1/media") { S.media.push(rq.postDataJSON()); const s = typeof S.pic === "function" ? S.pic(S.media.length) : S.pic; if (S.slow) await new Promise((r) => setTimeout(r, S.slow)); return s === 200 ? js(route, { url: "data:image/png;base64," + PNG }) : js(route, { error: "no_free_maker", message: "No free picture maker is available right now. Nothing was charged." }, s); }
     if (p === "/v1/mesh/own/health") return js(route, { ok: true, models: { photo: "ready", understand: "ready" }, limits: { usd_per_run_at_most: 0.7047, change: 300 } });
     if (p.startsWith("/v1/community3d")) return js(route, { ok: true, open: S.open, founder: false, count: 0, rows: { trending: [], new: [], featured: [] }, month: null, theme: null, terms: { version: 2, words: null } });
@@ -39,11 +40,13 @@ const done = () => { console.log(bad ? `feature-words: ${bad} of ${n + bad} chec
     S.hf.push(rq.method() + " " + p); S.auth.push(rq.headers().authorization); if (S.hfDown) return route.fulfill({ status: S.hfDown, headers: H, body: "down" });
     if (p === "/config") return js(route, { dependencies: [{ id: 4, api_name: "preprocess_image" }, { id: 9, api_name: "generate_glb" }, { id: 1, api_name: false }] });
     if (p === "/gradio_api/upload") return js(route, ["/tmp/gradio/x/picture.png"]);
+    if (p === "/gradio_api/queue/join" && S.html) return route.fulfill({ status: 200, contentType: "text/html", headers: H, body: "<html>busy</html>" });
     if (p === "/gradio_api/queue/join") { S.joins.push(rq.postDataJSON()); return js(route, { event_id: "e" + S.joins.length }); }
     if (p === "/gradio_api/queue/data") {
       const j = S.joins.at(-1), id = "e" + S.joins.length, L = [{ msg: "estimation", event_id: "other", rank: 77 }, { msg: "estimation", event_id: id, rank: 2 }, { msg: "process_starts", event_id: id }];
       if (j.fn_index === 9 && S.held) { await new Promise((r) => setTimeout(r, 4000)); }
       L.push(j.fn_index === 9 && S.quota ? { msg: "process_completed", event_id: id, success: false, title: "ZeroGPU quota exceeded", output: { error: "You have exceeded your ZeroGPU runs limit. <img src=x onerror=window.__bad=1>" } } : { msg: "process_completed", event_id: id, success: true, output: { data: [{ path: j.fn_index === 4 ? "/tmp/cut.png" : "/tmp/m.glb" }] } });
+      if (S.cut) L.pop();
       return route.fulfill({ status: 200, contentType: "text/event-stream", headers: H, body: L.map((x) => "data: " + JSON.stringify(x) + "\n\n").join("") }).catch(() => {});
     }
     if (p === "/gradio_api/file=/tmp/m.glb") return route.fulfill({ status: 200, contentType: "model/gltf-binary", headers: H, body: GLB });
@@ -105,7 +108,21 @@ const done = () => { console.log(bad ? `feature-words: ${bad} of ${n + bad} chec
       reset({ pic: (i) => (i === 1 ? 503 : 200) }); await p.click("#m3wDraw"); await p.waitForSelector("#m3wFree"); assert.strictEqual(await p.$("#m3wPic1"), null);
       await p.fill("#m3wText", " "); await p.click("#m3wDraw"); assert.ok(/Type what you want/.test(await msg(p)));
     });
-    await t("words in Chinese are put into English for the picture maker; the model keeps the person's own words", async () => { reset(); p = await start(); await open(p); await draw(p, "一只小猫"); assert.ok(/a little cat/.test(S.media[0].prompt)); await p.click("#m3wPic0"); await p.click("#m3wFree"); await p.waitForSelector("#m3wLook", { timeout: 30000 }); assert.strictEqual(await p.evaluate(() => window.SyokMesh3D.api().S.name), "一只小猫"); });
+    await t("words in Chinese are put into English for the picture maker; the model keeps the person's own words", async () => { reset(); p = await start(); await open(p); await draw(p, "一只小猫"); assert.ok(/a little cat/.test(S.media[0].prompt));
+      const [h, b] = S.chat[0]; assert.strictEqual(S.chat.length, 1); assert.deepStrictEqual([h["x-syok-mode"], h["x-syok-ceiling"], h["x-syok-skills"], b.privateChat], ["free", "free", "off", true], "only a free AI may be asked"); assert.ok(!S.calls.some((c) => /translate/.test(c)), "the translate route can use a paid key"); await p.click("#m3wPic0"); await p.click("#m3wFree"); await p.waitForSelector("#m3wLook", { timeout: 30000 }); assert.strictEqual(await p.evaluate(() => window.SyokMesh3D.api().S.name), "一只小猫"); });
+    await t("no free AI to translate, or an address that does not promise it: the words go as they are, and nothing else is asked", async () => {
+      reset({ chatDown: true }); p = await start(); await open(p); await draw(p, "一只小猫"); assert.ok(/一只小猫/.test(S.media[0].prompt)); reset({ freeChat: false }); p = await start(); await open(p); await draw(p, "一只小猫"); assert.strictEqual(S.chat.length, 0); assert.ok(!S.calls.some((c) => /translate/.test(c)));
+      reset(); p = await start(); await open(p); await draw(p, "a café cat 🐱"); assert.strictEqual(S.chat.length, 0);
+    });
+    await t("a cut connection and a web page instead of an answer: plain sentences; Stop while the old work is being saved opens nothing; photos are not replaced without asking", async () => {
+      for (const [o, re] of [[{ cut: true }, /connection was cut/], [{ html: true }, /could not be read/]]) { reset(o); p = await start(); await open(p); await draw(p, "a boat"); await p.click("#m3wPic0"); await p.click("#m3wFree"); await p.waitForFunction(() => document.getElementById("m3wMsg").className === "err"); assert.ok(re.test(await msg(p)), await msg(p)); }
+      reset(); p = await start(); await p.evaluate(() => { window.SyokMesh3DPro._act("new"); const s = window.SyokMesh3DSave, f = s.flush; s.flush = async () => { window.__saving = true; await new Promise((r) => setTimeout(r, 1500)); return f(); }; }); await open(p); await draw(p, "a boat"); await p.click("#m3wPic0"); await p.click("#m3wFree"); await p.waitForFunction(() => window.__saving); await p.click("#m3wStop"); await p.waitForFunction(() => /Stopped/.test(document.getElementById("m3wMsg").textContent)); assert.strictEqual(await p.evaluate(() => window.SyokMesh3D.api().S.name), "New project");
+      await p.evaluate(() => { const c = document.createElement("canvas"); c.width = c.height = 8; window.SyokMesh3D.api().S.photos = { left: { canvas: c, url: c.toDataURL() } }; window.confirm = () => { window.__asked = true; return false; }; }); await p.click("#m3wEngine"); assert.deepStrictEqual(await p.evaluate(() => [window.__asked, Object.keys(window.SyokMesh3D.api().S.photos)]), [true, ["left"]]); assert.ok(await p.$("#m3Words"));
+    });
+    await t("keyboard: after Draw the focus is on Stop, then on the first picture, and at the end on Share; the status line is the same element all the time", async () => {
+      reset({ slow: 700 }); p = await start(); await open(p); await p.evaluate(() => { window.__m = document.getElementById("m3wMsg"); }); await p.fill("#m3wText", "a boat"); await p.press("#m3wText", "Enter"); await p.waitForSelector("#m3wStop"); const at = () => p.evaluate(() => document.activeElement.id); assert.strictEqual(await at(), "m3wStop"); await p.waitForSelector("#m3wPic0"); await p.waitForFunction(() => !document.querySelector("#m3wStop")); assert.strictEqual(await at(), "m3wPic0");
+      await p.keyboard.press("Enter"); assert.strictEqual(await at(), "m3wPic0"); await p.focus("#m3wFree"); await p.keyboard.press("Enter"); await p.waitForSelector("#m3wShare", { timeout: 30000 }); assert.strictEqual(await at(), "m3wShare"); assert.ok(await p.evaluate(() => window.__m === document.getElementById("m3wMsg")));
+    });
     await t("signed out: one button to sign in, which comes back to the theme; nothing is asked", async () => {
       reset(); p = await start({ signedIn: false }); S.calls.length = 0; await open(p, THEME); assert.strictEqual(await p.$("#m3wText"), null); assert.ok(/^\/app\/\?return=%2Fsyok-3d-studio/.test(await p.getAttribute("#m3wSign", "href"))); await p.evaluate(() => { document.getElementById("m3wSign").addEventListener("click", (e) => e.preventDefault()); }); await p.click("#m3wSign");
       assert.strictEqual(await p.evaluate(() => JSON.parse(sessionStorage.getItem("syok.communityJob")).do), "theme"); assert.ok(!S.calls.some((c) => /media|free-only/.test(c)));
