@@ -384,6 +384,8 @@
     };
     const remix = button("Remix", () => openIt(true), "go big", { id: "glRemix" });
     const studio = button("Open in Studio", () => openIt(false), "", { id: "glOpen" });
+    // Only while a model is open: this one goes beside it, as one step that Undo takes back.
+    const Com = window.SyokMesh3DCommunity, adds = Com && Com.place && api().S.hist ? button("Add to my model", async () => { close(); await Com.place(c); }, "", { id: "glAdd", title: "Puts it beside the model you have open" }) : null;
 
     const copy = async (text, done) => {
       try { await navigator.clipboard.writeText(text); say(done, "ok"); }
@@ -412,7 +414,7 @@
       str(c.about) ? el("p", { id: "glAbout", text: c.about }) : null,
       c.remixedFrom && str(c.remixedFrom.note) ? el("p", { id: "glFrom" }, document.createTextNode("Remixed from "), ID.test(str(c.remixedFrom.id)) ? el("button", { type: "button", class: "gl-link", text: c.remixedFrom.note, onclick: () => go({ page: "model", id: c.remixedFrom.id }) }) : el("span", { text: c.remixedFrom.note })) : null,
       el("div", { class: "gl-acts" }, remix),
-      el("div", { class: "gl-acts" }, studio, star, button("Copy link", () => copy(SITE + c.id, "Link copied."), "", { id: "glLink" }), report),
+      el("div", { class: "gl-acts" }, studio, adds, star, button("Copy link", () => copy(SITE + c.id, "Link copied."), "", { id: "glLink" }), report),
       offer, msg,
       el("p", {}, document.createTextNode("Licence: "), el("a", { href: CC, target: "_blank", rel: "license noopener", text: "CC BY 4.0" }), document.createTextNode(". You may use and change it if you credit the maker.")),
       el("div", { class: "gl-credit", id: "glCredit", text: str(c.credit) }),
@@ -538,6 +540,7 @@
         // It is the same work again, not a remix of itself: the credit it already owed stays, and the share window knows what it replaces.
         const from = c.remixedFrom; a.S.origin = from && ID.test(str(from.id)) ? { id: from.id, name: str(from.note), maker: "" } : null;
         const Sh = window.SyokMesh3DShare; if (Sh && Sh.repairing) Sh.repairing(a.S, { id: c.id, engine: str(c.engine) });
+        if (Sh && Sh.holds) Sh.holds(a.S, (Array.isArray(c.uses) ? c.uses : []).map((x) => { const n = str(x && x.note), i = n.lastIndexOf(" by "); return { id: str(x && x.id), name: i > 0 ? n.slice(0, i) : n, maker: i > 0 ? n.slice(i + 4) : "" }; })); // and the shared works already inside it
         if (c.engine === "modeled") await toWords(c, words); else await toEngine(c, "", words, true);
       } else { post("/m/" + c.id + "/remix").catch(() => {}); await toEngine(c, str(c.maker && c.maker.name) || "Unknown maker", words); }
     } catch (e) { a.setNote(e.message, "err"); }
@@ -605,7 +608,9 @@
     }
   }
 
-  window.SyokMesh3DGallery = { open, close, refresh, first, fix: (id) => { if (!ID.test(str(id))) return; close(); return begin({ do: "fix", id }); }, _st: st };
+  /** For mesh3d-words.js: a work opens as the project on screen, asked first when something is open. */
+  async function openCard(c) { const buf = await fetchFile(c); if (!(await openInStudio(c, buf))) return false; api().setNote("Opened “" + str(c.name) + "” by " + (str(c.maker && c.maker.name) || "Unknown maker") + ". If you share it, keep the credit: " + str(c.credit), "ok"); return true; }
+  window.SyokMesh3DGallery = { open, close, refresh, first, allowed, json, post, fetchFile, signedIn, picture, openCard, fix: (id) => { if (!ID.test(str(id))) return; close(); return begin({ do: "fix", id }); }, _st: st };
 
   // ask the server once, after the Studio is on screen
   (function wait() {

@@ -22,7 +22,7 @@
   const HF_OFF = "Free Spaces are turned off (Settings → Advanced settings). Turn them on there, or add your own Space, to use this.";
   const SHEET = "sheet-mesh";
   // The Pro engine (holes, shape library, new menus…) loads after this file; everything below works without it too.
-  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-engine.js", "mesh3d-words.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js", "mesh3d-gallery.js", "mesh3d-share.js", "mesh3d-review.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
+  (function loadPro() { const files = ["mesh3d-pro-core.js", "mesh3d-gnm-core.js", "mesh3d-ext.js", "mesh3d-maps.js", "mesh3d-printready.js", "mesh3d-editmode.js", "mesh3d-rig.js", "mesh3d-reduce.js", "mesh3d-autoremesh.js", "mesh3d-splitpins.js", "mesh3d-gamepack.js", "mesh3d-lithophane.js", "mesh3d-svg3d.js", "mesh3d-printcost.js", "mesh3d-multicolor3mf.js", "mesh3d-explodedview.js", "mesh3d-restyle.js", "mesh3d-texturelab.js", "mesh3d-glbcompress.js", "mesh3d-agenttools.js", "mesh3d-normalbake.js", "mesh3d-usdz.js", "mesh3d-fbx.js", "mesh3d-uv.js", "mesh3d-repair.js", "mesh3d-xatlas.js", "mesh3d-unirig.js", "mesh3d-motion.js", "mesh3d-render.js", "mesh3d-settings.js", "mesh3d-engine.js", "mesh3d-words.js", "mesh3d-community.js", "mesh3d-pro.js", "mesh3d-gnm.js", "mesh3d-astra.js", "mesh3d-save.js", "mesh3d-gallery.js", "mesh3d-share.js", "mesh3d-review.js"]; let i = 0; const next = () => { if (i >= files.length) return; const s = document.createElement("script"); s.src = "/app/" + files[i++]; s.onload = next; s.onerror = next; document.head.appendChild(s); }; next(); })();
   const MAX_SHARE_BYTES = 12 * 1024 * 1024;
   let App = {};
   let T = null; // three.js namespace + addons, loaded on first use
@@ -285,7 +285,7 @@
 <div class="m3-prompt"><textarea id="m3Prompt" placeholder="${m ? "e.g. make it 150 mm tall · lengthen the handle by 20 mm · colour the top red" : "Open a file first"}" ${m ? "" : "disabled"}></textarea><button class="btn small" type="button" id="m3Go" ${m ? "" : "disabled"}>Apply</button></div>
 <div class="m3-log" id="m3Log">${S.log.map((l) => `<div class="${l.role === "u" ? "u" : "a"}">${l.role === "u" ? "🗣 " : ""}${esc(l.text)}</div>`).join("")}</div>
 <div class="m3-row" style="margin-top:6px"><button class="btn secondary small" type="button" id="m3Undo" ${S.hist && S.hist.ops.length ? "" : "disabled"}>↶ Undo</button><button class="btn secondary small" type="button" id="m3Redo" ${S.hist && S.hist.undone.length ? "" : "disabled"}>↷ Redo</button><button class="btn secondary small" type="button" id="m3Reset" ${S.hist && S.hist.ops.length ? "" : "disabled"}>Reset</button><span class="m3-chip" title="Edits so far">${S.hist ? S.hist.ops.length : 0} edits</span></div>
-<p class="note" style="margin-top:6px">Sizes are exact millimetres. If the file came in the wrong size, say e.g. “the total height is 120 mm”.</p></div>`;
+<p class="note" style="margin-top:6px">Sizes are exact millimetres. If the file came in the wrong size, say e.g. “the total height is 120 mm”.</p><div id="m3Shared"></div></div>`;
     h += aiBarHtml();
     h += `<div class="box"><h3>Save & share</h3><div class="m3-row">
 <button class="btn small" type="button" id="m3Glb" ${m ? "" : "disabled"}>⬇ GLB</button><button class="btn small" type="button" id="m3Stl" ${m ? "" : "disabled"}>⬇ STL (3D print)</button><button class="btn secondary small" type="button" id="m3Obj" ${m ? "" : "disabled"}>⬇ OBJ</button></div>
@@ -295,7 +295,7 @@
     side.querySelectorAll("[data-part]").forEach((el) => el.addEventListener("click", () => { S.selected = S.selected === el.dataset.part ? null : el.dataset.part; rebuildScene(S.hist.model, false); render(); }));
     $("m3Go")?.addEventListener("click", () => runPrompt().catch((e) => setNote(e.message, "err")));
     $("m3Prompt")?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runPrompt().catch((err) => setNote(err.message, "err")); } });
-    bindAi(side);
+    bindAi(side); if (window.SyokMesh3DCommunity && window.SyokMesh3DCommunity.paint) window.SyokMesh3DCommunity.paint();
     $("m3Undo")?.addEventListener("click", () => { if (refuseInBefore()) return; afterEdit(undoStep()); });
     $("m3Redo")?.addEventListener("click", () => { if (refuseInBefore()) return; afterEdit(redoStep()); });
     $("m3Reset")?.addEventListener("click", () => { if (refuseInBefore()) return; S.hist.reset(); S.log.push({ role: "a", text: "Back to the original file." }); afterEdit(""); });
@@ -397,6 +397,7 @@ ${aiCheckHtml(ai)}</div>`;
     const model = await readFile(file);
     if (!opts.sheet) { S.alt = null; S.sheetId = null; }
     S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; S.origin = opts.origin || (opts.snap && opts.snap.origin) || null; /* the gallery model this was remixed from never follows to another file */ if (opts.snap && window.SyokMesh3DShare) window.SyokMesh3DShare.made(S, opts.snap); paintAlt();
+    if (window.SyokMesh3DShare && window.SyokMesh3DShare.learnUses) window.SyokMesh3DShare.learnUses(S).then(() => { const M = window.SyokMesh3DCommunity; if (M && M.paint) M.paint(); }).catch(() => {}); // what the file says about itself: also the shared models inside it
     V.framed = false;
     setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}${model.notes ? " Note: " + model.notes.slice(0, 3).join(" ") + (model.notes.length > 3 ? ` (and ${model.notes.length - 3} more)` : "") : ""}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
@@ -428,9 +429,11 @@ ${aiCheckHtml(ai)}</div>`;
     if (refuseInBefore()) return; // the text stays in the box
     S.ai = null; S.busy = true; ta.value = ""; S.log.push({ role: "u", text }); renderSide(); setNote("Thinking… (a free AI can take up to a minute)", "");
     try {
-      let roundNote = "", aiNew = null; const sys = C.systemPrompt(S.hist.model, S.selected);
+      let roundNote = "", aiNew = null; const Com = window.SyokMesh3DCommunity, sys = C.systemPrompt(S.hist.model, S.selected) + (Com && Com.hint ? Com.hint() : "");
+      // "add a wooden boat": things other people shared are fetched and become ordinary steps before anything is checked (mesh3d-community.js)
+      let shared = null; const withShared = async (r) => { if (!Com || !Com.resolve) return r; shared = null; const h = S.hist, x = await Com.resolve(r, h.model, (t) => setNote(t, "")); if (S.hist !== h) throw new Error("Another model was opened meanwhile, so this edit was not made. Please ask again."); if (x && x.added) shared = x; return x; };
       let reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }]);
-      let parsed = C.parseReply(reply);
+      let parsed = await withShared(C.parseReply(reply));
       // Checking a cut means making it: wait for the engine that will make it for real before checking (a joined pattern checked
       // on the built-in cutter while the engine was still loading was refused as "too detailed").
       const engineFirst = async (r) => { if (!(r && Array.isArray(r.ops) && r.ops.some(isCut))) return; const h = S.hist; await cuttingEngine(); if (S.hist !== h) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again.");
@@ -441,15 +444,17 @@ ${aiCheckHtml(ai)}</div>`;
       };
       await engineFirst(parsed);
       let errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
+      if (errs.length && shared && shared.missed.length) { parsed.ops = []; errs = []; } // the rest needed the thing nobody shared: say that, and change nothing
       if (errs.length) { // one retry with the exact problems
         reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }, { role: "assistant", content: reply }, { role: "user", content: "That JSON was not valid: " + errs.join("; ") + ". Reply again with ONLY the corrected JSON object." }]);
-        parsed = C.parseReply(reply); await engineFirst(parsed); errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
+        parsed = await withShared(C.parseReply(reply)); await engineFirst(parsed); errs = parsed ? C.validateOps(parsed.ops, S.hist.model) : ["reply was not JSON"];
       }
       if (!parsed) throw new Error("The AI did not answer with an edit list (it said: “" + String(reply).replace(/\s+/g, " ").slice(0, 140) + "…”). Try simpler words, e.g. “make it 20% bigger”.");
       if (errs.length) throw new Error("Could not do that: " + errs[0].replace(/^#\d+: /, ""));
       if (parsed.ops.length) { const mine = S.hist; if (parsed.ops.some(isCut)) await cuttingEngine(); if (S.hist !== mine) throw new Error("The model was changed while the cutting engine was loading, so this edit was not made. Please ask again."); const P0 = window.SyokMesh3DPro; if (P0 && P0.takeRoundNotice) P0.takeRoundNotice(); const bm = S.hist.model; aiNew = { before: bm, size: parsed.ops.length, parts: bm.parts.length, dims: boxText(bm) }; S.hist.applyGroup(C.stampNew(parsed.ops)); aiMarks.set(S.hist.model, parsed.ops.length); roundNote = P0 && P0.takeRoundNotice && parsed.ops.some((o) => o && o.op === "round_edges") ? P0.takeRoundNotice() : ""; }
+      if (shared) { const some = parsed.ops.length > 0; Com.placed(some ? shared.added : []); parsed.say = [some && parsed.say, some && shared.added.length && Com.thanks(shared.added), ...shared.missed].filter(Boolean).join(" ") || parsed.say; }
       S.log.push({ role: "a", text: (parsed.say || (parsed.ops.length ? "Done." : "No change.")) + (parsed.ops.length ? ` (${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"})` : "") });
-      setNote(parsed.ops.length ? "✓ Applied — " + C.sizeLine(S.hist.model) + (roundNote ? ". " + roundNote : "") : "", parsed.ops.length ? "ok" : "");
+      setNote(parsed.ops.length ? "✓ Applied — " + C.sizeLine(S.hist.model) + (roundNote ? ". " + roundNote : "") + (shared && shared.added.length ? ". " + Com.thanks(shared.added) : "") : shared && shared.missed.length ? shared.missed.join(" ") : "", parsed.ops.length ? "ok" : "");
       afterEdit("");
       if (aiNew) { const m = S.hist.model; S.ai = { hist: S.hist, before: aiNew.before, after: m, size: aiNew.size, parts: [aiNew.parts, m.parts.length], dims: [aiNew.dims, boxText(m)], showing: "after", check: null }; }
     } finally { S.busy = false; renderSide(); }
@@ -499,7 +504,10 @@ ${aiCheckHtml(ai)}</div>`;
   async function share() {
     const r = await needRoom(); if (!S.hist) return;
     if (refuseInBefore()) return;
-    if (S.shared) { // a new version = the op log on the same base file (tiny)
+    // A placed community model holds its whole shape, far more than the room's list of edits may hold: then the model goes as it is on screen.
+    const heavy = S.hist.ops.some((o) => o && o.op === "add_shared"), mine = S.hist;
+    if (S.shared && heavy) { if (!confirm("A model from the community is placed in this one, so it can not be saved as a new version. Share it with the team as a new model instead?")) { setNote("Not saved.", ""); return; } }
+    else if (S.shared) { // a new version = the op log on the same base file (tiny)
       // Opened with edits left out? Then what is on screen is not the whole saved version, and saving it would drop those edits from the newest version for everyone.
       if (S.replay && S.replay.left && !confirm(`${S.replay.left} saved edit${S.replay.left === 1 ? "" : "s"} of this model could not be replayed when it was opened and ${S.replay.left === 1 ? "is" : "are"} not in what you see. A new version saved now will not contain ${S.replay.left === 1 ? "it" : "them"} (older versions keep ${S.replay.left === 1 ? "it" : "them"}). Save anyway?`)) { setNote("Not saved.", ""); return; }
       const note = prompt("What changed in this version? (optional)", "") ?? "";
@@ -511,9 +519,9 @@ ${aiCheckHtml(ai)}</div>`;
     setNote("Packing the file…", "");
     // The file that goes to the team must be the one the edit list starts from. S.source is that file only for a model opened
     // from a file; a project started in the studio (New project, Astra) has no file, so its starting model is packed as a GLB.
-    const fromFile = !!(S.source && S.source.arrayBuffer && MESH_EXT.test(S.source.name || ""));
+    const fromFile = !heavy && !!(S.source && S.source.arrayBuffer && MESH_EXT.test(S.source.name || ""));
     const packGlb = window.SyokMesh3DPro && window.SyokMesh3DPro.glb ? (m) => window.SyokMesh3DPro.glb(api(), m) : toGlb; // the Pro packer keeps picture textures
-    const bytes = fromFile ? await S.source.arrayBuffer() : await packGlb(S.hist.base);
+    const bytes = fromFile ? await S.source.arrayBuffer() : await packGlb(heavy ? mine.model : S.hist.base);
     if (bytes.byteLength > MAX_SHARE_BYTES) throw new Error("That file is over 12 MB — too big to share in the room. Export a lighter GLB first.");
     const fname = fromFile ? S.source.name : (S.name || "model").replace(/[^\w .()\-]/g, "_") + ".glb";
     const mime = /\.obj$/i.test(fname) ? "text/plain" : /\.stl$/i.test(fname) ? "model/stl" : /\.ply$/i.test(fname) ? "application/x-ply" : "model/gltf-binary";
@@ -522,8 +530,12 @@ ${aiCheckHtml(ai)}</div>`;
     if (c.status !== 200) throw new Error((c.body && c.body.message) || "Could not start the upload.");
     const id = c.body.model.id;
     for (let i = 0; i < chunks; i++) { setNote(`Uploading… ${Math.round(((i + 1) / chunks) * 100)}%`, ""); const u = await r.call("PUT", `/models/${id}/chunk/${i}`, { b64: data.slice(i * CH, (i + 1) * CH) }); if (u.status !== 200) throw new Error((u.body && u.body.message) || "Upload failed."); }
-    const done = await r.call("POST", `/models/${id}/commit`, { ops: S.hist.ops });
+    const done = await r.call("POST", `/models/${id}/commit`, { ops: heavy ? [] : S.hist.ops });
     if (done.status !== 200) throw new Error((done.body && done.body.message) || "Could not finish the upload.");
+    if (heavy && S.hist === mine) { // from here on, later versions build on the file the team has
+      const Sh = window.SyokMesh3DShare, was = Sh && Sh.info(S), now = mine.ops.length; S.hist = C.makeHistory(mine.model); S.ai = null;
+      if (was) Sh.restored(S, { source: was.engine, ask: was.ask, origin: was.origin, uses: was.uses }); if (now) S.log.push({ role: "a", text: "Shared with the team as one model. Undo starts from here." });
+    }
     S.shared = { id, version: done.body.model.versions.length };
     try { await r.call("POST", "/chat", { text: `🧊 Shared a 3D model: “${S.name}” — open it in 3D Studio: #3d:${id}` }); } catch { /* chat is a courtesy */ }
     setNote(`✓ Shared with the team as “${S.name}”.`, "ok"); render();

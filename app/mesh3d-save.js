@@ -136,7 +136,7 @@
       const SH = window.SyokMesh3DShare; if (SH) await SH.settle(S); // where the model comes from is kept with the project
       let glb = await a.toGlb(hist.model, true); if (S.hist !== hist) return false; // another file was opened while exporting
       const from = SH ? SH.info(S) : null; if (from) glb = SH.stamp(glb, from); // inside the file too: the cloud copy is only the file
-      const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb }; if (from) Object.assign(rec, { source: from.engine, ask: from.ask, origin: from.origin });
+      const rec = { id: idOf(hist), name: S.name || "Untitled", fileName: S.fileName || "project.glb", savedAt: Date.now(), parts: hist.model.parts.length, size: glb.byteLength, glb }; if (from) Object.assign(rec, { source: from.engine, ask: from.ask, origin: from.origin }, from.uses ? { uses: from.uses } : {});
       await putRoom(rec); lastPrint = print; status = "saved"; cloudRec = rec;
       changed("local");
       return true;
