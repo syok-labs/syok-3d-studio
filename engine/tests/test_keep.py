@@ -39,7 +39,25 @@ def test_one_paint_that_became_several_is_damage():
     assert keep.split(own, painted(p)) > keep.SPLIT
 
 
-def test_the_first_paint_that_holds_together_is_kept():
+def checked():
+    """A shirt: squares all over, on the red half and on the cream half."""
+    p = picture()
+    y, x = np.mgrid[:256, :256] // 6
+    return (p * np.where((x + y) % 2, 1, 0.35)[..., None]).clip(0, 255)
+
+
+def test_a_plain_model_keeps_its_own_paint():
+    own, new = painted(picture()), painted(picture(red=(200, 60, 20)))
+    data, facts = keep.choose(own, {"sharp": new, "colours": new})
+    assert data is own and facts["kept"] == "own" and facts["split"] == {} and facts["drawing"][1] < keep.DRAWN[1]
+    own = painted(checked())
+    assert all(x >= least for x, least in zip(keep.drawing(own), keep.DRAWN))
+    data, facts = keep.choose(own, {"sharp": own, "colours": new})
+    assert facts["kept"] == "sharp"
+
+
+def test_the_first_paint_that_holds_together_is_kept(monkeypatch):
+    monkeypatch.setattr(keep, "drawing", lambda own: (1.0, 1.0))
     bad = picture()
     bad[60:140, 30:90] = (120, 110, 40)
     own, bad, good = painted(picture()), painted(bad), painted(picture(red=(200, 60, 20)))

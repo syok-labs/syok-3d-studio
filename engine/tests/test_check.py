@@ -248,6 +248,8 @@ def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model
         asked.append(sorted(drawn))
         lit.append(lamps)
         return data, {"done": True, "seen": 0.6, "views": [], "cameras": {"back": [180, 0, 30]}}
+    from syok3d import keep
+    monkeypatch.setattr(keep, "drawing", lambda own: (1.0, 1.0))                # a richly drawn model
     monkeypatch.setattr(photo_match, "paint", paint)
     monkeypatch.setattr(detail, "detail", lambda data, photo, camera, drawn, cameras, check, lamps: (lit.append(lamps), fine.append((sorted(drawn), cameras)), (data, {"done": True}))[2])
     _, s, _ = go(Eyes(views=lambda v: v != "left"), tries="4")
@@ -255,7 +257,6 @@ def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model
     assert fine == [(["back", "back_left", "right"], {"back": [180, 0, 30]})] and s["inspector"]["fine"]["done"]      # with the cameras already found
     assert lit == [bool(s["inspector"]["facts"]["glows"])] * 2                 # nothing glows: a bright thing is not kept out as a lamp
     assert s["inspector"]["paint"]["kept"] == "sharp" and s["warnings"] == []
-    from syok3d import keep
     with monkeypatch.context() as m:
         m.setattr(keep, "split", lambda own, new: 1.0)                         # the new paint did harm: the model's own is kept
         _, s, _ = go(Eyes(), tries="4")
