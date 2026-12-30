@@ -74,7 +74,10 @@
     return out;
   }
   const originOf = (o) => (o && typeof o.id === "string" && /^[a-z0-9]{20,40}$/.test(o.id) ? { id: o.id, name: String(o.name || "").slice(0, 80), maker: String((o.maker && o.maker.name) || o.maker || "").slice(0, 40) } : null);
-  const clean1 = (x) => (x && ENGINES.includes(x.engine) ? { engine: x.engine, ask: PLANS.includes(x.ask) ? x.ask : "", origin: originOf(x.origin) } : null);
+  /** The shared works inside a project: [{ id, name, maker }], each once (mesh3d-community.js adds them). */
+  const usesOf = (v) => { const out = new Map(); for (const x of Array.isArray(v) ? v.slice(0, 200) : []) { const f = originOf(x); if (f && !out.has(f.id)) out.set(f.id, f); } return [...out.values()]; };
+  const withUses = (o, v) => { const u = usesOf(v); if (u.length) o.uses = u; return o; };
+  const clean1 = (x) => (x && ENGINES.includes(x.engine) ? withUses({ engine: x.engine, ask: PLANS.includes(x.ask) ? x.ask : "", origin: originOf(x.origin) }, x.uses) : null);
   /** A saved project carries its source inside the file too, so the cloud copy (a file and nothing else) keeps it. clean() removes it again. */
   function stamp(glb, info) {
     try {
@@ -83,6 +86,12 @@
       return buildGlb(json, bin).buffer;
     } catch { return glb; } // (saving the model matters more than the note about it)
   }
+  /** A file that leaves the Studio names the makers of the shared works inside it (CC BY asks for that); opened here again, it still knows them. */
+  function creditGlb(glb, uses) {
+    const u = usesOf(uses); if (!u.length) return glb;
+    try { const { json, bin } = parseGlb(glb); json.asset = Object.assign({ version: "2.0" }, json.asset); json.asset.copyright = "Contains " + u.map((x) => "\"" + (x.name || "a shared model") + "\" by " + (x.maker || "a maker")).join(", ") + ". CC BY 4.0, https://creativecommons.org/licenses/by/4.0/"; json.asset.extras = Object.assign({}, json.asset.extras, { syok3dUses: u }); return buildGlb(json, bin).buffer; } catch { return glb; }
+  }
+  const usesIn = (glb) => { try { const e = (parseGlb(glb).json.asset || {}).extras || {}; return usesOf([...((e.syok3d || {}).uses || []), ...(e.syok3dUses || [])]); } catch { return []; } };
   /** The note in a GLB's description part, or what its "generator" line says. Null when the file says nothing. */
   function readStamp(glb) {
     try { const a = parseGlb(glb).json.asset || {}; return clean1(a.extras && a.extras.syok3d) || fromWords(a.generator); } catch { return null; }
@@ -321,7 +330,7 @@
     return buildGlb(J, all);
   }
 
-  const pure = { ENGINES, SHAREABLE, CATEGORIES, MAX_FILE, MAX_TRIS, combine, detect, stamp, readStamp, clean, cleanImage, turnOf, upright, triangles };
+  const pure = { ENGINES, SHAREABLE, CATEGORIES, MAX_FILE, MAX_TRIS, combine, detect, stamp, readStamp, creditGlb, usesIn, clean, cleanImage, turnOf, upright, triangles };
   if (typeof module !== "undefined" && module.exports) module.exports = pure;
   if (typeof document === "undefined") return;
 
@@ -330,7 +339,9 @@
   // Kept by the model the project started from: it stays the same through edits, Undo, Reset and "remove this step".
   // S.origin (the gallery model this project was remixed from) is set afresh by openFile, the gallery and restored(); only a project
   // that starts without a file (New project, Astra's assembly) has to be cleared here.
-  const infos = new WeakMap(), byFile = new WeakMap();
+  const infos = new WeakMap(), byFile = new WeakMap(), inside = new WeakMap(); // inside: the shared works that were already in the model a project started from
+  const baseUses = (base) => inside.get(base) || [];
+  const nowUses = (S) => { const M = root.SyokMesh3DCommunity; return S.hist ? (M && M.uses ? M.uses(S) : baseUses(S.hist.base)) : []; };
   let fromAstra = 0;
   function record(S) {
     if (!S || !S.hist) return null;
@@ -350,12 +361,12 @@
   }
   /** Also reads what the opened file says about itself (once). */
   async function settle(S) {
-    const x = record(S); if (!x) return null;
+    const x = record(S); if (!x) return null; const base = S.hist.base;
     if (x.file && !x.read) {
       x.read = (async () => {
         if (!/\.glb$/i.test(x.file.name || "")) return;
         const head = new Uint8Array(await x.file.slice(0, 20).arrayBuffer()); if (head.length < 20) return;
-        const json = await x.file.slice(0, 20 + u32(head, 12)).arrayBuffer(), note = readStamp(json); if (!note) return;
+        const json = await x.file.slice(0, 20 + u32(head, 12)).arrayBuffer(), had = usesIn(json), note = readStamp(json); if (had.length && !inside.has(base)) inside.set(base, had); if (!note) return;
         // the file's own note replaces the plain "your own file"; a source known by its name can only get stricter
         const c = x.engine === "own-file" ? note : combine({ engine: x.engine, ask: x.ask }, note); x.engine = c.engine; x.ask = c.ask;
       })().catch(() => {});
@@ -363,7 +374,7 @@
     await x.read; return x;
   }
   const source = (S) => { const x = record(S || (api() && api().S)); return x ? x.engine : "unknown"; };
-  const info = (S) => { const x = record(S); return x ? Object.assign({ engine: x.engine, ask: x.ask, origin: originOf(S.origin) }, x.fixes ? { fixes: x.fixes } : {}) : null; };
+  const info = (S) => { const x = record(S); return x ? Object.assign(withUses({ engine: x.engine, ask: x.ask, origin: originOf(S.origin) }, nowUses(S)), x.fixes ? { fixes: x.fixes } : {}) : null; };
   /** "Fix it for me": this project is a repair of the person's own shared work (id). A plain file also gets back the engine its card names. */
   function repairing(S, w) {
     const x = record(S); if (!x || !w || !/^[a-z0-9]{20,40}$/.test(w.id || "")) return;
@@ -375,12 +386,14 @@
     const x = record(S), from = clean1(snap); if (!x || !from) return;
     if (/^[a-z0-9]{20,40}$/.test(snap.fixes || "")) x.fixes = snap.fixes; // made again from the work that is being repaired
     if (rank(from) > 1) { x.engine = from.engine; x.ask = from.ask; }
+    if (from.uses) inside.set(S.hist.base, from.uses); // made again from a picture of it: still built on their work
   }
   /** mesh3d-save.js calls this after it has opened a saved project again. */
   function restored(S, rec) {
     if (!S || !S.hist) return;
-    const note = clean1({ engine: rec.source, ask: rec.ask, origin: rec.origin }) || (rec.glb && readStamp(rec.glb)) || { engine: "unknown", ask: "", origin: null };
+    const note = clean1({ engine: rec.source, ask: rec.ask, origin: rec.origin, uses: rec.uses }) || (rec.glb && readStamp(rec.glb)) || { engine: "unknown", ask: "", origin: null };
     infos.set(S.hist.base, { engine: note.engine, ask: note.ask, file: null }); S.origin = note.origin || null;
+    const u = usesOf([...(note.uses || []), ...(rec.glb ? usesIn(rec.glb) : [])]); if (u.length) inside.set(S.hist.base, u);
   }
 
   // Astra's "Open in studio" shows one part it had Tripo build, under the part's own name: noted from the press.
@@ -581,6 +594,10 @@
     if (c.picture) body.append(el("img", { src: c.picture, alt: "Your model" }));
     body.append(line(c.tris.toLocaleString("en-US") + " triangles, " + c.mb + " MB. A cleaned copy is shared: part names, notes and camera data are left out.", "dim"));
     const from = originOf(a.S.origin); if (from) body.append(line("Remixed from “" + (from.name || "a gallery model") + "”" + (from.maker ? " by " + from.maker : "") + ". The credit goes with your model.", "dim", "m3shFromModel"));
+    const M = root.SyokMesh3DCommunity; for (const x of nowUses(a.S)) {
+      const p = line("“" + (x.name || "A shared model") + "” by " + (x.maker || "a maker") + " is inside your model. The credit goes with it. ", "dim"); p.dataset.use = x.id;
+      if (M && M.drop) p.append(button("It is not in it any more", () => { M.drop(x.id); p.remove(); name.focus(); })); body.append(p);
+    }
     if (c.old) body.append(line("This takes the place of “" + c.old.name + "”, which was sent back.", "", "m3shOld"));
     body.append(nameL, aboutL, el("label", { for: "m3shCat", text: "Category" }, category), as, whoL, themeL || (keeps ? line("It keeps its place in this week's theme “" + T.title + "”.", "dim", "m3shKeeps") : ""), ownL, licL, safeL, say0("remove", "") ? line(words.remove, "dim", "m3shRemoveWords") : "",
       line("Three AI judges look first, then Syok's review. You will see the result in My shared models.", "dim"), el("div", { class: "r" }, share, button("Cancel", close, false, "m3shNo")), msg);
@@ -603,7 +620,7 @@
         say("Sending the card to Syok…");
         const origin = from; let sent = null;
         try {
-          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, c.old ? { replaces: c.old.id } : {}, enters && enters.checked ? { theme: true } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
+          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, nowUses(a.S).length ? { uses: nowUses(a.S).map((x) => x.id) } : {}, c.old ? { replaces: c.old.id } : {}, enters && enters.checked ? { theme: true } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
           keep = true;
         } catch (e) {
           if (e.told) throw e; // a clear "no" from the server
@@ -674,5 +691,5 @@
     look(); paintButton();
   }, 500);
 
-  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
+  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, baseUses, credited: (glb, S) => creditGlb(glb, nowUses(S)), settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
 })(typeof window !== "undefined" ? window : globalThis);

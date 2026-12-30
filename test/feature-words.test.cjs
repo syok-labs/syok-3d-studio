@@ -21,7 +21,7 @@ const done = () => { console.log(bad ? `feature-words: ${bad} of ${n + bad} chec
   const THREE_DIR = [process.env.THREE_DIR, path.join(root, "node_modules", "three")].filter(Boolean).find((d) => fs.existsSync(path.join(d, "build/three.module.js")));
   const server = http.createServer((q, r) => { let u = q.url.split("?")[0]; if (/^\/syok-3d-studio\/?$/.test(u)) u = "/syok-3d-studio/index.html"; const f = path.join(root, u); if (fs.existsSync(f) && fs.statSync(f).isFile()) { r.setHeader("Content-Type", f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8"); return r.end(fs.readFileSync(f)); } r.statusCode = 404; r.end(); });
   await new Promise((r) => server.listen(0, "127.0.0.1", r)); const URL0 = `http://127.0.0.1:${server.address().port}/syok-3d-studio`;
-  const S = {}; const reset = (o) => Object.assign(S, { calls: [], media: [], hf: [], joins: [], auth: [], chat: [], freeChat: true, chatDown: false, cut: false, html: false, free: 200, plan: true, pic: 200, quota: false, held: false, hfDown: 0, open: true, glb: null }, o);
+  const S = {}; const reset = (o) => Object.assign(S, { calls: [], media: [], hf: [], joins: [], auth: [], chat: [], freeChat: true, chatDown: false, cut: false, html: false, free: 200, plan: true, pic: 200, quota: false, held: false, hfDown: 0, open: true, glb: null, finds: [], ready: [], findDown: false, findWait: 0 }, o);
   let GLB = null, PNG = null, ctx = null; const errors = [];
   const js = (route, o, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
   const serve = async (route) => {
@@ -32,6 +32,9 @@ const done = () => { console.log(bad ? `feature-words: ${bad} of ${n + bad} chec
     if (p === "/v1/chat") { S.chat.push([rq.headers(), rq.postDataJSON()]); return S.chatDown ? js(route, { error: "no_free", message: "none" }, 503) : js(route, { text: "a little cat", provider: "x" }); }
     if (p === "/v1/media") { S.media.push(rq.postDataJSON()); const s = typeof S.pic === "function" ? S.pic(S.media.length) : S.pic; if (S.slow) await new Promise((r) => setTimeout(r, S.slow)); return s === 200 ? js(route, { url: "data:image/png;base64," + PNG }) : js(route, { error: "no_free_maker", message: "No free picture maker is available right now. Nothing was charged." }, s); }
     if (p === "/v1/mesh/own/health") return js(route, { ok: true, models: { photo: "ready", understand: "ready" }, limits: { usd_per_run_at_most: 0.7047, change: 300 } });
+    if (p === "/v1/community3d/find") { S.finds.push(u.searchParams.get("q")); if (S.findWait) await new Promise((r) => setTimeout(r, S.findWait)); return S.findDown ? js(route, { ok: false, message: "busy" }, 429) : js(route, { ok: true, open: true, items: S.ready }); }
+    if (/^\/v1\/community3d\/m\/[a-z0-9]+\/picture/.test(p)) return route.fulfill({ status: 200, contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: Buffer.from(PNG, "base64") });
+    if (/^\/v1\/community3d\/m\/[a-z0-9]+\/file$/.test(p)) return route.fulfill({ status: 200, contentType: "model/gltf-binary", headers: { "access-control-allow-origin": "*" }, body: GLB });
     if (p.startsWith("/v1/community3d")) return js(route, { ok: true, open: S.open, founder: false, count: 0, rows: { trending: [], new: [], featured: [] }, month: null, theme: null, terms: { version: 2, words: null } });
     return js(route, { ok: true });
   };
@@ -134,6 +137,17 @@ const done = () => { console.log(bad ? `feature-words: ${bad} of ${n + bad} chec
       reset(); p = await start({ viewport: { width: 360, height: 700 } }); await open(p, THEME); await shot(p, "words-phone-1"); await draw(p, "a mushroom house for a mouse"); await p.click("#m3wPic0"); await p.waitForTimeout(200); await shot(p, "words-phone-2");
       const r = await p.evaluate(() => { const d = document.getElementById("m3Words"), b = d.getBoundingClientRect(); return { over: d.scrollWidth - d.clientWidth, left: b.left, right: innerWidth - b.right, h: b.height, small: [...d.querySelectorAll("button,a")].filter((x) => x.getBoundingClientRect().height < 34).length }; }); assert.ok(r.over <= 0 && r.left >= 0 && r.right >= 0 && r.h <= 700 && r.small === 0, JSON.stringify(r)); assert.ok(await p.isVisible("#m3wFree"));
       S.quota = true; await p.click("#m3wFree"); await p.waitForFunction(() => /used up/.test(document.getElementById("m3wMsg").textContent)); const y = await p.evaluate(() => { const r = document.getElementById("m3wMsg").getBoundingClientRect(); return [r.top, r.bottom]; }); assert.ok(y[0] >= 0 && y[1] <= 700, "the reason is out of sight: " + y);
+    });
+    await t("ready now: work other people shared that really fits is offered beside the pictures; one press opens it with its credit", async () => {
+      const w = (n, o) => ({ id: ("w" + n).padEnd(24, "a"), name: "Space cat", maker: { name: "Clay <b>x</b>", id: "k1" }, credit: "Space cat by Clay", picture: "/v1/community3d/m/" + ("w" + n).padEnd(24, "a") + "/picture/0", sha256: require("crypto").createHash("sha256").update(GLB).digest("hex"), match: "good", ...o });
+      reset({ ready: [w(1), w(2, { name: "Moon", match: "close" })] }); p = await start(); await open(p); await draw(p, "a space cat"); await p.waitForSelector("#m3wFound button"); assert.deepStrictEqual(S.finds, ["a space cat"]); assert.strictEqual((await p.$$("#m3wFound button")).length, 1); assert.ok((await p.textContent("#m3wFound")).includes("by Clay <b>x</b>")); assert.strictEqual(S.media.length, 2); await shot(p, "words-ready");
+      await p.click("#m3wFound button"); await p.waitForFunction(() => !document.querySelector("#m3Words"), null, { timeout: 20000 }); const o = await p.evaluate(() => { const x = window.SyokMesh3D.api().S; return [x.name, x.origin && x.origin.id]; }); assert.deepStrictEqual(o, ["Space cat", w(1).id]); assert.strictEqual(spent().length, 0);
+    });
+    await t("ready now: not for a theme, not when the community is closed or busy, and a slow answer never holds up the pictures", async () => {
+      reset({ ready: [{ id: "w".repeat(24), name: "Cat", maker: { name: "A" }, match: "good" }] }); p = await start(); await open(p, THEME); await draw(p, "a cat"); await p.waitForTimeout(300); assert.deepStrictEqual(S.finds, []); assert.strictEqual(await p.$("#m3wFound"), null);
+      reset({ open: false }); p = await start(); await open(p); await draw(p, "a cat"); assert.deepStrictEqual(S.finds, []);
+      reset({ findDown: true }); p = await start(); await open(p); await draw(p, "a cat"); assert.strictEqual(await p.$("#m3wFound"), null); assert.ok(/Tap the one you like/.test(await msg(p)));
+      reset({ findWait: 6000 }); p = await start(); await open(p); const at = Date.now(); await draw(p, "a cat"); assert.ok(Date.now() - at < 5000);
     });
     await t("no error was thrown on the page", () => assert.deepStrictEqual(errors, []));
   } finally { await br.close(); server.close(); }
