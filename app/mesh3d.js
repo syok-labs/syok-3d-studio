@@ -397,6 +397,7 @@ ${aiCheckHtml(ai)}</div>`;
     const model = await readFile(file);
     if (!opts.sheet) { S.alt = null; S.sheetId = null; }
     S.hist = C.makeHistory(model); S.name = (file.name || "model").replace(MESH_EXT, ""); S.fileName = file.name || "model.glb"; S.selected = null; S.log = []; S.shared = opts.shared || null; S.view = "edit"; S.source = file; S.origin = opts.origin || (opts.snap && opts.snap.origin) || null; /* the gallery model this was remixed from never follows to another file */ if (opts.snap && window.SyokMesh3DShare) window.SyokMesh3DShare.made(S, opts.snap); paintAlt();
+    if (window.SyokMesh3DShare && window.SyokMesh3DShare.settle) window.SyokMesh3DShare.settle(S).then(() => { const M = window.SyokMesh3DCommunity; if (M && M.paint) M.paint(); }).catch(() => {}); // what the file says about itself: also the shared models inside it
     V.framed = false;
     setNote(`Opened: ${model.parts.length} part${model.parts.length === 1 ? "" : "s"}, ${C.sizeLine(model)}. ${model.parts.length === 1 ? "One part only — name regions like “the top 30%”, or tap to select." : "Tap a part, or name it in your prompt."}${model.notes ? " Note: " + model.notes.slice(0, 3).join(" ") + (model.notes.length > 3 ? ` (and ${model.notes.length - 3} more)` : "") : ""}`, "ok");
     // Saved edits are replayed one at a time, and one that no longer applies is left out — it used to throw every edit away.
@@ -430,7 +431,7 @@ ${aiCheckHtml(ai)}</div>`;
     try {
       let roundNote = "", aiNew = null; const Com = window.SyokMesh3DCommunity, sys = C.systemPrompt(S.hist.model, S.selected) + (Com && Com.hint ? Com.hint() : "");
       // "add a wooden boat": things other people shared are fetched and become ordinary steps before anything is checked (mesh3d-community.js)
-      let shared = null; const withShared = async (r) => { if (!Com || !Com.resolve) return r; const h = S.hist, x = await Com.resolve(r, h.model, (t) => setNote(t, "")); if (S.hist !== h) throw new Error("Another model was opened meanwhile, so this edit was not made. Please ask again."); if (x && x.added) shared = x; return x; };
+      let shared = null; const withShared = async (r) => { if (!Com || !Com.resolve) return r; shared = null; const h = S.hist, x = await Com.resolve(r, h.model, (t) => setNote(t, "")); if (S.hist !== h) throw new Error("Another model was opened meanwhile, so this edit was not made. Please ask again."); if (x && x.added) shared = x; return x; };
       let reply = await ask([{ role: "system", content: sys }, { role: "user", content: text }]);
       let parsed = await withShared(C.parseReply(reply));
       // Checking a cut means making it: wait for the engine that will make it for real before checking (a joined pattern checked
@@ -503,7 +504,10 @@ ${aiCheckHtml(ai)}</div>`;
   async function share() {
     const r = await needRoom(); if (!S.hist) return;
     if (refuseInBefore()) return;
-    if (S.shared) { // a new version = the op log on the same base file (tiny)
+    // A placed community model holds its whole shape, far more than the room's list of edits may hold: then the model goes as it is on screen.
+    const heavy = S.hist.ops.some((o) => o && o.op === "add_shared"), mine = S.hist;
+    if (S.shared && heavy) { if (!confirm("A model from the community is placed in this one, so it can not be saved as a new version. Share it with the team as a new model instead?")) { setNote("Not saved.", ""); return; } }
+    else if (S.shared) { // a new version = the op log on the same base file (tiny)
       // Opened with edits left out? Then what is on screen is not the whole saved version, and saving it would drop those edits from the newest version for everyone.
       if (S.replay && S.replay.left && !confirm(`${S.replay.left} saved edit${S.replay.left === 1 ? "" : "s"} of this model could not be replayed when it was opened and ${S.replay.left === 1 ? "is" : "are"} not in what you see. A new version saved now will not contain ${S.replay.left === 1 ? "it" : "them"} (older versions keep ${S.replay.left === 1 ? "it" : "them"}). Save anyway?`)) { setNote("Not saved.", ""); return; }
       const note = prompt("What changed in this version? (optional)", "") ?? "";
@@ -515,9 +519,9 @@ ${aiCheckHtml(ai)}</div>`;
     setNote("Packing the file…", "");
     // The file that goes to the team must be the one the edit list starts from. S.source is that file only for a model opened
     // from a file; a project started in the studio (New project, Astra) has no file, so its starting model is packed as a GLB.
-    const fromFile = !!(S.source && S.source.arrayBuffer && MESH_EXT.test(S.source.name || ""));
+    const fromFile = !heavy && !!(S.source && S.source.arrayBuffer && MESH_EXT.test(S.source.name || ""));
     const packGlb = window.SyokMesh3DPro && window.SyokMesh3DPro.glb ? (m) => window.SyokMesh3DPro.glb(api(), m) : toGlb; // the Pro packer keeps picture textures
-    const bytes = fromFile ? await S.source.arrayBuffer() : await packGlb(S.hist.base);
+    const bytes = fromFile ? await S.source.arrayBuffer() : await packGlb(heavy ? mine.model : S.hist.base);
     if (bytes.byteLength > MAX_SHARE_BYTES) throw new Error("That file is over 12 MB — too big to share in the room. Export a lighter GLB first.");
     const fname = fromFile ? S.source.name : (S.name || "model").replace(/[^\w .()\-]/g, "_") + ".glb";
     const mime = /\.obj$/i.test(fname) ? "text/plain" : /\.stl$/i.test(fname) ? "model/stl" : /\.ply$/i.test(fname) ? "application/x-ply" : "model/gltf-binary";
@@ -526,8 +530,12 @@ ${aiCheckHtml(ai)}</div>`;
     if (c.status !== 200) throw new Error((c.body && c.body.message) || "Could not start the upload.");
     const id = c.body.model.id;
     for (let i = 0; i < chunks; i++) { setNote(`Uploading… ${Math.round(((i + 1) / chunks) * 100)}%`, ""); const u = await r.call("PUT", `/models/${id}/chunk/${i}`, { b64: data.slice(i * CH, (i + 1) * CH) }); if (u.status !== 200) throw new Error((u.body && u.body.message) || "Upload failed."); }
-    const done = await r.call("POST", `/models/${id}/commit`, { ops: S.hist.ops });
+    const done = await r.call("POST", `/models/${id}/commit`, { ops: heavy ? [] : S.hist.ops });
     if (done.status !== 200) throw new Error((done.body && done.body.message) || "Could not finish the upload.");
+    if (heavy && S.hist === mine) { // from here on, later versions build on the file the team has
+      const Sh = window.SyokMesh3DShare, was = Sh && Sh.info(S), now = mine.ops.length; S.hist = C.makeHistory(mine.model); S.ai = null;
+      if (was) Sh.restored(S, { source: was.engine, ask: was.ask, origin: was.origin, uses: was.uses }); if (now) S.log.push({ role: "a", text: "Shared with the team as one model. Undo starts from here." });
+    }
     S.shared = { id, version: done.body.model.versions.length };
     try { await r.call("POST", "/chat", { text: `🧊 Shared a 3D model: “${S.name}” — open it in 3D Studio: #3d:${id}` }); } catch { /* chat is a courtesy */ }
     setNote(`✓ Shared with the team as “${S.name}”.`, "ok"); render();

@@ -43,7 +43,7 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
   const THREE_DIR = [process.env.THREE_DIR, path.join(root, "node_modules", "three")].filter(Boolean).find((d) => fs.existsSync(path.join(d, "build/three.module.js")));
   const server = http.createServer((q, r) => { let u = q.url.split("?")[0]; if (/^\/syok-3d-studio\/?$/.test(u)) u = "/syok-3d-studio/index.html"; const f = path.join(root, u); if (fs.existsSync(f) && fs.statSync(f).isFile()) { r.setHeader("Content-Type", f.endsWith(".wasm") ? "application/wasm" : f.endsWith(".css") ? "text/css" : f.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8"); return r.end(fs.readFileSync(f)); } r.statusCode = 404; r.end(); });
   await new Promise((r) => server.listen(0, "127.0.0.1", r)); const URL0 = `http://127.0.0.1:${server.address().port}/syok-3d-studio`;
-  const W = {}, reset = (o) => Object.assign(W, { calls: [], chat: [], shareBody: null, open: true, items: [], ai: [], file: null, findDown: false, held: 0 }, o); let GLB = null, PNG = null, ctx = null; const errors = [];
+  const W = {}, reset = (o) => Object.assign(W, { calls: [], chat: [], shareBody: null, open: true, items: [], myWork: null, ai: [], file: null, findDown: false, held: 0 }, o); let GLB = null, PNG = null, ctx = null; const errors = [];
   const serve = async (route) => {
     const rq = route.request(), u = new URL(rq.url()), p = u.pathname, m = rq.method(), H = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*", "access-control-expose-headers": "*" };
     const js = (o, status = 200) => route.fulfill({ status, contentType: "application/json", headers: H, body: JSON.stringify(o) });
@@ -55,7 +55,7 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
     if (rest === "/") return js(W.open ? { ok: true, open: true, founder: false, categories: ["toys"], rows: { trending: [], new: [], featured: [] }, month: null, theme: null, terms: { version: 2, words: null } } : { ok: true, open: false, founder: false });
     if (rest === "/find") { if (W.held) await new Promise((r) => setTimeout(r, W.held)); return W.findDown ? js({ ok: false, message: "Too many requests. Wait a minute and try again." }, 429) : js({ ok: true, open: true, items: W.items }); }
     if (rest === "/me") return js({ ok: true, profile: { name: "RedFox7", about: "" } });
-    if (rest === "/mine") return js({ ok: true, items: [] });
+    if (rest === "/mine") return js({ ok: true, items: W.myWork || [] });
     if (rest === "/share") { W.shareBody = rq.postDataJSON(); return js({ ok: true, id: id(77), state: "pending" }); }
     if (/\/picture\/\d$/.test(rest)) return route.fulfill({ status: 200, headers: H, contentType: "image/png", body: PNG });
     if (/\/file$/.test(rest)) return route.fulfill({ status: 200, headers: H, contentType: "model/gltf-binary", body: W.file || GLB });
@@ -81,7 +81,7 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
 
     await t("closed gallery: the AI is told nothing, nothing is asked, and its other edits work as before", async () => {
       reset({ open: false, ai: [{ ops: [{ op: "color", target: { part: "table" }, hex: "#ff0000" }], say: "Red." }] }); p = await start(); await project(p); await say(p, "make it red");
-      assert.ok(!JSON.stringify(W.chat[0]).includes("find_shared")); assert.strictEqual(count(/find/), 0); const s = await state(p); assert.deepStrictEqual(s.ops, ["color"]); assert.strictEqual(await p.textContent("#m3Shared"), "");
+      assert.ok(!/find_shared|add_shared/.test(JSON.stringify(W.chat[0]))); assert.strictEqual(count(/find/), 0); const s = await state(p); assert.deepStrictEqual(s.ops, ["color"]); assert.strictEqual(await p.textContent("#m3Shared"), "");
     });
     await t("add a wooden boat: found, checked, placed where the AI said, one undo step, credited, and its use counted once", async () => {
       reset({ ai: [ASK], items: [boat(1), boat(2, { name: "Old " + BAD + " boat", maker: { name: BAD, id: "m2" } }), boat(3, { name: "Harbour", match: "close" })] }); p = await start(); await project(p); await say(p, "add a wooden boat on the table");
@@ -97,6 +97,12 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
     });
     await t("later steps in the same answer may use the new part, all as one undo step", async () => {
       reset({ ai: [{ ops: [...ASK.ops, { op: "color", target: { part: "boat" }, hex: "#00ff00" }], say: "A green boat." }], items: [boat(1)] }); await project(p); await say(p, "add a green boat"); const s = await state(p); assert.deepStrictEqual(s.ops, ["add_shared", "color"]); assert.strictEqual(s.groups, 1);
+    });
+    await t("an AI can not make up a work: its own add_shared is left out; and a thing from a refused first answer is not said to be added", async () => {
+      const fake = { op: "add_shared", from: { id: id(8), name: "Famous statue", maker: "Somebody" }, name: "s", parts: M.stepFor({ parts: [boxPart("x", 9, 9, 9)] }, card(8), {}, null).op.parts };
+      reset({ ai: [{ ops: [fake], say: "Statue." }], items: [boat(1)] }); await project(p); await say(p, "add a statue"); let s = await state(p); assert.deepStrictEqual([s.ops, s.uses], [[], []]);
+      reset({ ai: [{ ops: [...ASK.ops, { op: "color", target: { part: "nothing here" }, hex: "#00ff00" }], say: "Boat." }, { ops: [{ op: "color", target: { part: "table" }, hex: "#00ff00" }], say: "Green table." }], items: [boat(1), boat(2)] }); await project(p); await say(p, "a boat, and make it green"); s = await state(p);
+      assert.deepStrictEqual(s.ops, ["color"]); assert.ok(!/Wooden boat/.test(s.log.at(-1)), s.log.at(-1)); assert.strictEqual(count(/\/use$/), 0); assert.strictEqual(await p.textContent("#m3Shared"), "");
     });
     await t("nothing really fits: nothing is placed, the closest ones are offered as buttons, a press adds one", async () => {
       reset({ ai: [{ ops: [...ASK.ops, { op: "color", target: { part: "boat" }, hex: "#00ff00" }], say: "Added." }], items: [boat(3, { name: "Harbour", match: "close" })] }); await project(p); await say(p, "add a wooden boat"); let s = await state(p);
@@ -122,7 +128,7 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
       const recs = await p.evaluate(async () => { const S = window.SyokMesh3DSave, l = await S.list(); return l.length; }); assert.ok(recs >= 1);
       const file = await p.evaluate(async () => { const a = window.SyokMesh3D.api(), b = new Uint8Array(await window.SyokMesh3DPro.glb(a, a.S.hist.model)); let s = ""; for (const x of b) s += String.fromCharCode(x); return btoa(s); });
       assert.ok(/Contains \\"Wooden boat\\" by CalmOtter42/.test(Buffer.from(file, "base64").toString("latin1"))); await project(p); assert.deepStrictEqual((await state(p)).uses, []);
-      await p.evaluate(async (f) => { const a = window.SyokMesh3D.api(); await a.openFile(new File([Uint8Array.from(atob(f), (c) => c.charCodeAt(0))], "mine.glb"), { open: false }); await window.SyokMesh3DShare.settle(a.S); a.render(); }, file); assert.deepStrictEqual((await state(p)).uses, ["Wooden boat/CalmOtter42"]);
+      await p.evaluate(async (f) => { const a = window.SyokMesh3D.api(); await a.openFile(new File([Uint8Array.from(atob(f), (c) => c.charCodeAt(0))], "mine.glb"), { open: false }); const b = new Uint8Array(await window.SyokMesh3DPro.glb(a, a.S.hist.model)); let s = ""; for (const x of b) s += String.fromCharCode(x); if (!s.includes("Contains")) throw new Error("downloaded again at once, the credit was gone"); a.render(); }, file); await p.waitForFunction(() => /CalmOtter42/.test(document.getElementById("m3Shared").textContent)); assert.deepStrictEqual((await state(p)).uses, ["Wooden boat/CalmOtter42"]);
       await p.evaluate(() => window.SyokMesh3DShare.open()); await p.waitForSelector("#m3shGo", { timeout: 30000 }); assert.ok(/“Wooden boat” by CalmOtter42 is inside your model/.test(await p.textContent(`[data-use="${id(1)}"]`))); await shot(p, "community-share");
       await p.fill("#m3shName", "Harbour scene"); await p.selectOption("#m3shCat", "toys"); await p.check("#m3shOwns"); await p.check("#m3shLicence"); await p.click("#m3shGo"); await p.waitForSelector("#m3shDone", { timeout: 30000 }); assert.deepStrictEqual(W.shareBody.uses, [id(1)]); await p.evaluate(() => window.SyokMesh3DShare.close());
     });
@@ -131,6 +137,16 @@ const card = (k, over) => Object.assign({ id: id(k), name: "Wooden boat", about:
       await p.click("#m3Restore button"); await p.waitForFunction(() => window.SyokMesh3D.api().S.hist, null, { timeout: 20000 }); await p.waitForFunction(() => window.SyokMesh3DCommunity.uses().length === 1, null, { timeout: 10000 });
       await p.evaluate(() => window.SyokMesh3DShare.open()); await p.waitForSelector(`[data-use="${id(1)}"] button`, { timeout: 30000 }); await p.click(`[data-use="${id(1)}"] button`); assert.deepStrictEqual((await state(p)).uses, []); await p.evaluate(() => window.SyokMesh3DShare.close());
       await p.evaluate((c) => window.SyokMesh3DCommunity.place(c), boat(1)); assert.strictEqual((await state(p)).uses.length, 1, "added again, credited again");
+    });
+    await t("Fix it for me: the repaired work still knows the shared works inside it, and sends them with what it replaces", async () => {
+      const old = boat(50, { name: "My harbour", state: "returned", reason: "x", fix: "Repair this.", engine: "modeled", uses: [{ id: id(1), note: "Row by row by Ann" }, { id: "", note: "Gone by Bob" }] }); reset({ myWork: [old], items: [boat(1)] }); p = await start(); await p.evaluate((i) => window.SyokMesh3DGallery.fix(i), id(50));
+      await p.waitForFunction(() => /Ready to repair/.test(document.body.textContent), null, { timeout: 30000 }); assert.deepStrictEqual((await state(p)).uses, ["Row by row/Ann"]);
+      await p.evaluate(() => window.SyokMesh3DShare.open()); await p.waitForSelector("#m3shGo", { timeout: 30000 }); await p.check("#m3shOwns"); await p.check("#m3shLicence"); await p.click("#m3shGo"); await p.waitForSelector("#m3shDone", { timeout: 30000 }); assert.deepStrictEqual([W.shareBody.uses, W.shareBody.replaces], [[id(1)], id(50)]); await p.evaluate(() => window.SyokMesh3DShare.close());
+    });
+    await t("shared with the team: the model goes as it is on screen, with no list of edits; a new version is offered as a new model", async () => {
+      reset({ items: [boat(1)] }); await project(p); await p.evaluate((c) => window.SyokMesh3DCommunity.place(c), boat(1)); const r = await p.evaluate(async () => { const sent = []; window.SyokTeam = { room: () => ({ ready: () => true, call: async (m, path, b) => { sent.push([m, path, b && b.ops]); return { status: 200, body: { model: { id: "t1", versions: [1] }, version: { v: 2 } } }; } }) }; const a = window.SyokMesh3D.api(); await a.share(); const S = a.S, first = [S.hist.ops.length, S.hist.model.parts.length, S.shared && S.shared.id, window.SyokMesh3DCommunity.uses().length]; return [sent.filter((x) => /commit/.test(x[1])), first]; });
+      assert.deepStrictEqual(r, [[["POST", "/models/t1/commit", []]], [0, 2, "t1", 1]]);
+      const again = await p.evaluate(async (c) => { const sent = []; window.SyokTeam = { room: () => ({ ready: () => true, call: async (m, path) => { sent.push(path); return { status: 200, body: { model: { id: "t2", versions: [1] }, version: { v: 2 } } }; } }) }; await window.SyokMesh3DCommunity.place(c); await window.SyokMesh3D.api().share(); return [sent.some((x) => /versions/.test(x)), window.SyokMesh3D.api().S.shared.id]; }, boat(1)); assert.deepStrictEqual(again, [false, "t2"]);
     });
     await t("Add to my model on the gallery's page: only while a model is open", async () => {
       reset({ items: [boat(1)] }); await project(p); await p.evaluate((i) => window.SyokMesh3DGallery.open(i), id(1)); await p.waitForSelector("#glAdd", { timeout: 20000 }); await p.click("#glAdd"); await p.waitForFunction(() => window.SyokMesh3D.api().S.hist.ops.length === 1); assert.strictEqual(await p.$("#m3Gallery"), null);

@@ -561,7 +561,7 @@
       const mesh = new t.Mesh(g, mat); mesh.name = p.name; mesh.userData.syokName = p.name; scene.add(mesh); // exact name in the file's "extras" (three.js changes spaces in `name` to underscores on loading)
     }
     const out = await new Promise((res, rej) => new t.GLTFExporter().parse(scene, res, rej, { binary: true }));
-    const glb = out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer; const Mv = window.SyokMesh3DMotion, Sh = window.SyokMesh3DShare, done = Mv ? (forSave ? await Mv.keepRig(glb, model) : await Mv.toGlb(glb, model)) : glb; return !forSave && Sh && Sh.credited ? Sh.credited(done, a.S) : done; // shared models inside: their credit goes into a downloaded file; skeleton and movements (mesh3d-motion.js) go in last
+    const glb = out instanceof ArrayBuffer ? (Maps ? Maps.patchGlb(out, model.parts, pics) : out) : new TextEncoder().encode(JSON.stringify(out)).buffer; const Mv = window.SyokMesh3DMotion, Sh = window.SyokMesh3DShare, done = Mv ? (forSave ? await Mv.keepRig(glb, model) : await Mv.toGlb(glb, model)) : glb; return !forSave && Sh && Sh.credited ? await Sh.credited(done, a.S) : done; // shared models inside: their credit goes into a downloaded file; skeleton and movements (mesh3d-motion.js) go in last
   }
   const b64 = (buf) => { const u = new Uint8Array(buf); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
   async function exportAs(kind) {
@@ -641,9 +641,9 @@
   async function tripoJson(r) { const j = await r.json().catch(() => ({})); if (!r.ok || (j && typeof j.code === "number" && j.code !== 0)) { const msg = j.message || j.suggestion || (j.error && (j.error.message || j.error)) || "Tripo step failed (" + r.status + ")."; const e = new Error(r.status === 401 || r.status === 403 || j.code === 1002 ? "Tripo did not accept that key. Check it at platform.tripo3d.ai." : r.status === 404 ? "Your personal Worker is still updating (about 4 minutes after a new version). Sign in again and retry." : String(msg)); e.code = j.code; throw e; } return j; }
   async function tripoCheck(a) { const k = tripoKeyNow(), call = tripoCall(a, k); tripoSay("Checking your key…"); const j = await tripoJson(await call("balance")); const d = j.data || {}; tripoSay(`✓ Key works. Credits left: ${d.balance ?? "?"}${d.frozen ? ` (${d.frozen} reserved)` : ""}.`); }
   async function tripoMake(a) {
-    const k = tripoKeyNow(), call = tripoCall(a, k), side = $("m3Side"); const prompt = (($("m3pTprompt") || {}).value || "").trim(); st.tripoPrompt = prompt; let body;
+    const k = tripoKeyNow(), call = tripoCall(a, k), side = $("m3Side"); const prompt = (($("m3pTprompt") || {}).value || "").trim(); st.tripoPrompt = prompt; let body, snap = null;
     if (prompt) body = { type: "text_to_model", prompt: prompt.slice(0, 300) };
-    else { const p = a.S.photos.front || Object.values(a.S.photos)[0]; if (!p) throw new Error("Type a short description, or add a photo above first."); st.tripoBusy = true; tripoSay("Uploading your photo…"); a.renderPhotos(side); const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("file", blob, "photo.png"); const up = await tripoJson(await call("upload", { method: "POST", body: fd })); const tok = (up.data && (up.data.image_token || up.data.file_token)) || ""; if (!tok) throw new Error("Tripo did not accept the photo upload."); body = { type: "image_to_model", file: { type: "png", file_token: tok } }; }
+    else { const p = a.S.photos.front || Object.values(a.S.photos)[0]; if (!p) throw new Error("Type a short description, or add a photo above first."); st.tripoBusy = true; tripoSay("Uploading your photo…"); snap = p.snap || null; /* a picture of the model on screen: its credit goes to the result */ a.renderPhotos(side); const blob = await new Promise((res) => p.canvas.toBlob(res, "image/png")); const fd = new FormData(); fd.append("file", blob, "photo.png"); const up = await tripoJson(await call("upload", { method: "POST", body: fd })); const tok = (up.data && (up.data.image_token || up.data.file_token)) || ""; if (!tok) throw new Error("Tripo did not accept the photo upload."); body = { type: "image_to_model", file: { type: "png", file_token: tok } }; }
     st.tripoBusy = true; tripoSay("Sending to Tripo…"); a.renderPhotos(side);
     const sub = await tripoJson(await call("task", { method: "POST", json: body })), id = sub.data && sub.data.task_id; if (!id) throw new Error("Tripo did not return a job number.");
     const t0 = Date.now(); let out = null;
@@ -657,7 +657,7 @@
     const url = out.pbr_model || out.model || out.base_model; if (!url) throw new Error("Tripo finished but sent no model file.");
     tripoSay("Downloading the model…"); const r = await call("file?u=" + encodeURIComponent(url)); if (!r.ok) throw new Error("Could not download the model (" + r.status + ").");
     const buf = await r.arrayBuffer(); st.tripoBusy = false; tripoSay("");
-    await a.openFile(new File([buf], "tripo.glb", { type: "model/gltf-binary" }), { open: false }); a.S.name = "Tripo model"; a.S.view = "edit"; st.tab = "edit"; a.render();
+    await a.openFile(new File([buf], "tripo.glb", { type: "model/gltf-binary" }), { open: false, snap }); a.S.name = "Tripo model"; a.S.view = "edit"; st.tab = "edit"; a.render();
     a.setNote("✓ Tripo model ready, with its texture. AI guesses the shape, not the size — type the real height in Exact size so measurements are exact.", "ok");
   }
 

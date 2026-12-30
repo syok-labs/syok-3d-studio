@@ -187,7 +187,7 @@
   function registerOp(name, spec, fn, targeted) { OPS[name] = spec; EXT[name] = fn; if (targeted) TARGETED.add(name); }
   function validateOp(op, model) {
     if (!op || typeof op !== "object" || typeof op.op !== "string") return "each operation needs an `op` name";
-    const spec = OPS[op.op]; if (!spec) return `unknown op "${op.op}" (use: ${Object.keys(OPS).join(", ")})`;
+    const spec = OPS[op.op]; if (!spec) return `unknown op "${op.op}" (use: ${Object.keys(OPS).filter((k) => !OPS[k].hidden).join(", ")})`;
     for (const [k, kind] of Object.entries(spec.args)) {
       const req = kind.endsWith("!"), base = kind.replace("!", ""), v = op[k];
       if (v === undefined || v === null) { if (req) return `${op.op} needs \`${k}\``; continue; }
@@ -373,7 +373,7 @@
     return { size_mm: box ? box.size.map((v) => round(v)) : [0, 0, 0], bottom_y_mm: box ? round(box.min[1]) : 0, top_y_mm: box ? round(box.max[1]) : 0, parts };
   }
   function sizeLine(model) { const b = modelBox(model); return b ? `${round(b.size[0])} × ${round(b.size[1])} × ${round(b.size[2])} mm (W × H × D)` : "empty"; }
-  function schemaText() { return Object.entries(OPS).map(([k, s]) => `- ${k}${TARGETED.has(k) ? " [target]" : ""}: ${s.doc} Args: ${Object.entries(s.args).map(([a, t]) => a + (t.endsWith("!") ? " (required)" : "")).join(", ") || "none"}`).join("\n"); }
+  function schemaText() { return Object.entries(OPS).filter(([, s]) => !s.hidden).map(([k, s]) => `- ${k}${TARGETED.has(k) ? " [target]" : ""}: ${s.doc} Args: ${Object.entries(s.args).map(([a, t]) => a + (t.endsWith("!") ? " (required)" : "")).join(", ") || "none"}`).join("\n"); }
   function systemPrompt(model, selected) {
     return `You turn a request into exact edit operations for a 3D model. Reply with ONLY one JSON object: {"ops":[...],"say":"one short plain-English sentence of what you did"}. No markdown, no code fences.
 Units are millimetres. Axes: x = width (left −, right +), y = height (down −, up +), z = depth (back −, front +).

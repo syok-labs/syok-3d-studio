@@ -620,7 +620,7 @@
         say("Sending the card to Syok…");
         const origin = from; let sent = null;
         try {
-          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, nowUses(a.S).length ? { uses: nowUses(a.S).map((x) => x.id) } : {}, c.old ? { replaces: c.old.id } : {}, enters && enters.checked ? { theme: true } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
+          sent = await http(API + "/share", json("POST", Object.assign({ fileId }, card, { engine: c.x.engine }, origin ? { parent: origin.id } : {}, nowUses(a.S).length || c.old ? { uses: nowUses(a.S).map((x) => x.id) } : {}, c.old ? { replaces: c.old.id } : {}, enters && enters.checked ? { theme: true } : {}, { consent: { version: Number.isInteger(terms.version) ? terms.version : CONSENT_VERSION, owns: true, licence: true, safety: safety.checked } })));
           keep = true;
         } catch (e) {
           if (e.told) throw e; // a clear "no" from the server
@@ -691,5 +691,5 @@
     look(); paintButton();
   }, 500);
 
-  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, baseUses, credited: (glb, S) => creditGlb(glb, nowUses(S)), settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
+  root.SyokMesh3DShare = Object.assign({}, pure, { open: () => open(), mine: () => mine(), close, source, info, baseUses, credited: async (glb, S) => { await settle(S); return creditGlb(glb, nowUses(S)); }, holds: (S, uses) => { const u = usesOf(uses); if (S.hist && u.length) inside.set(S.hist.base, u); }, settle, restored, made, repairing, joining, refresh: () => { paintButton(); return look(true); } /* asks the server again now, e.g. after the gallery is opened */ });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -540,6 +540,7 @@
         // It is the same work again, not a remix of itself: the credit it already owed stays, and the share window knows what it replaces.
         const from = c.remixedFrom; a.S.origin = from && ID.test(str(from.id)) ? { id: from.id, name: str(from.note), maker: "" } : null;
         const Sh = window.SyokMesh3DShare; if (Sh && Sh.repairing) Sh.repairing(a.S, { id: c.id, engine: str(c.engine) });
+        if (Sh && Sh.holds) Sh.holds(a.S, (Array.isArray(c.uses) ? c.uses : []).map((x) => { const n = str(x && x.note), i = n.lastIndexOf(" by "); return { id: str(x && x.id), name: i > 0 ? n.slice(0, i) : n, maker: i > 0 ? n.slice(i + 4) : "" }; })); // and the shared works already inside it
         if (c.engine === "modeled") await toWords(c, words); else await toEngine(c, "", words, true);
       } else { post("/m/" + c.id + "/remix").catch(() => {}); await toEngine(c, str(c.maker && c.maker.name) || "Unknown maker", words); }
     } catch (e) { a.setNote(e.message, "err"); }
