@@ -254,6 +254,15 @@ def test_colours_are_matched_only_with_drawn_sides_and_a_failure_keeps_the_model
     assert asked == [["back", "back_left", "right"]] and s["inspector"]["paint"]["done"]
     assert fine == [(["back", "back_left", "right"], {"back": [180, 0, 30]})] and s["inspector"]["fine"]["done"]      # with the cameras already found
     assert lit == [bool(s["inspector"]["facts"]["glows"])] * 2                 # nothing glows: a bright thing is not kept out as a lamp
+    assert s["inspector"]["paint"]["kept"] == "sharp" and s["warnings"] == []
+    from syok3d import keep
+    with monkeypatch.context() as m:
+        m.setattr(keep, "split", lambda own, new: 1.0)                         # the new paint did harm: the model's own is kept
+        _, s, _ = go(Eyes(), tries="4")
+        assert s["inspector"]["paint"]["kept"] == "own" and s["warnings"] == [] and asked.pop()
+        m.setattr(keep, "split", lambda own, new: 1 / 0)
+        state, s, _ = go(Eyes(), tries="4")
+        assert state == "done" and "kept" not in s["inspector"]["paint"] and any("own" in w for w in s["warnings"]) and asked.pop()
     _, s, _ = go(Eyes(views=lambda v: False), tries="4")
     assert len(asked) == 1
     monkeypatch.setattr(detail, "detail", lambda *a, **k: 1 / 0)

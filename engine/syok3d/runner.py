@@ -447,7 +447,15 @@ class Extra:
         if not ok:
             return data
         self.report["paint"] = out[1]
-        return self.fine(out[0], t, names)
+        if not out[1]["done"]:
+            return data
+        from . import keep
+        sharp = self.fine(out[0], t, names)
+        best, ok = self.attempt("Comparing the new paint with the model's own", lambda _: keep.choose(data, {"sharp": sharp, "colours": out[0]}), 20)
+        if not ok:
+            return sharp
+        out[1].update(best[1])
+        return best[0]
 
     def fine(self, data, t, names):
         """The sharp paint of the photo and the drawn sides, once the colours are right."""
