@@ -166,6 +166,33 @@ def test_pictures_get_lighter_and_the_normal_map_stays_exact():
     assert glb.finish(out)[0] == glb.finish(glb.finish(out)[0])[0]                     # a second pass does not squeeze again
 
 
+@pytest.mark.parametrize("side", [256, 2048])
+def test_a_picture_full_of_detail_is_still_written(side):
+    """A tree with thousands of leaves (run 53302119434): Pillow's packed JPEG needs more room than it takes for itself and gives up."""
+    import io
+
+    from PIL import Image
+    rough = np.random.default_rng(1).integers(0, 256, (side, side, 3), dtype=np.uint8)
+    with pytest.raises(OSError):  # when this stops failing, Pillow is repaired and the second way in glb.jpeg can go
+        Image.fromarray(rough).save(io.BytesIO(), "JPEG", quality=95, subsampling=0, optimize=True)
+    data = glb.jpeg(Image.fromarray(rough), limit=10 ** 9)
+    back = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).astype(int)
+    assert back.shape == rough.shape
+    assert np.abs(back - rough).mean() < 6  # the best quality is kept: nothing washed out
+
+
+def test_an_ordinary_picture_is_still_packed():
+    """The plain way is only the second choice, so files do not get bigger."""
+    import io
+
+    from PIL import Image
+    y, x = np.mgrid[0:512, 0:512]
+    im = Image.fromarray(np.stack([x // 2, y // 2, (x + y) // 4], -1).astype(np.uint8))
+    packed = io.BytesIO()
+    im.save(packed, "JPEG", quality=95, subsampling=0, optimize=True)
+    assert glb.jpeg(im) == packed.getvalue()
+
+
 def test_an_oversized_normal_map_is_packed_tighter_then_made_a_jpeg(monkeypatch):
     data, pics = dressed()
     tight = len(opened(data, 2)[0].tobytes())
