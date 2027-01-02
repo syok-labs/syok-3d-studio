@@ -72,7 +72,7 @@ function server(req, res, rest) {
     if (p === "/review/open") { const on = JSON.parse(body).on; if (on && W.openRefuse) return js({ ok: false, message: W.openRefuse }, 409); W.open = on; W.settings.push(["open", on]); return js({ ok: true, on, open: on, message: on ? "The gallery is open." : "The gallery is closed." }); }
     if (/^\/review\/(feature|month|theme|awards)$/.test(p) && req.method === "POST") { const b = JSON.parse(body); W.settings.push([seg[1], b]); if (seg[1] === "awards") W.awarded = b.id; return js({ ok: true }); }
     if (p === "/review/awards") return js({ ok: true, year: Number(new URLSearchParams(qs).get("year")), categories: { animals: { candidates: [card("cand", "Candidate fox", { stars: 4 })], confirmed: W.awarded }, toys: { candidates: [], confirmed: null } } });
-    if (p === "/review/exam/one") { const b = JSON.parse(body); if (b.label === "explode") return js({ ok: false, message: "A candidate timed out." }, 500); W.exam.push(b); W.examTable = { ...W.examTable, examples: W.exam.length }; return js({ ok: true }); }
+    if (p === "/review/exam/one") { const b = JSON.parse(body); if (b.camera !== 2) return js({ ok: false, message: "old page" }, 409); if (b.label === "explode") return js({ ok: false, message: "A candidate timed out." }, 500); W.exam.push(b); W.examTable = { ...W.examTable, examples: W.exam.length }; return js({ ok: true }); }
     if (p === "/review/exam") return js(W.examTable);
     if (p === "/review/starter-pictures") return W.picsFail ? js({ ok: false, message: W.picsFail }, 500) : js({ ok: true, model: "stand-in", neurons: { picture: 109, check: 41 }, left: W.left, items: W.pics });
     if (p === "/review/starter-picture" && req.method === "POST") {
@@ -144,9 +144,12 @@ function server(req, res, rest) {
     }, list);
     const eight = (b64) => page.evaluate(async (b64) => window.SyokMesh3DReview.eightPictures(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))), b64);
     await t("eight pictures: named sides, 640×640, under 300 KB, grey background, not blank, whole model in view, all different", async () => {
-      shots = await eight(GOOD.toString("base64")); assert.deepStrictEqual(shots.map((s) => s.side), R.SIDES); const m = await measure(shots);
+      shots = await eight(GOOD.toString("base64")); assert.deepStrictEqual(shots.map((s) => s.side), R.SIDES.map((s, n) => s + ({ 1: ", from below", 5: ", from below", 3: ", from above", 7: ", from above" }[n] || ""))); const m = await measure(shots);
       for (const x of m) { assert.ok(x.w === 640 && x.h === 640 && x.bytes < 300 * 1024 && x.part > 0.05 && x.part < 0.85 && x.edge === 0, JSON.stringify(x)); assert.ok(x.corner.every((v) => v > 195 && v < 235), "light grey: " + x.corner); }
       assert.strictEqual(new Set(shots.map((s) => s.b64)).size, 8); return Math.max(...m.map((x) => x.bytes)) + " bytes at most";
+    });
+    await t("two pictures look from below, so a leg in the middle can not hide", async () => {
+      assert.strictEqual(R.CAMERA, 2); assert.deepStrictEqual(R.HEIGHT.map((h, n) => (h < 0 ? n : -1)).filter((n) => n >= 0), [1, 5]); assert.ok(R.HEIGHT.filter((h) => h < 0).every((h) => h <= -40));
     });
     await t("the same file gives the same pictures", async () => { assert.deepStrictEqual((await eight(GOOD.toString("base64"))).map((s) => sha(s.b64)), shots.map((s) => sha(s.b64))); });
     await t("a picture that is too big is saved at a lower quality, and refused when even that is too big", async () => {

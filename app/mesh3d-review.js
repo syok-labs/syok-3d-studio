@@ -10,6 +10,9 @@
   "use strict";
   const BASE = "/v1/community3d", MAX_FILE = 30 * 1024 * 1024, MAX_TRIS = 1_000_000, MAX_PICTURE = 300 * 1024, SIZE = 640;
   const SIDES = ["front", "front-left", "left", "back-left", "back", "back-right", "right", "front-right"]; // turning 45 degrees at a time, towards the model's own left
+  const HEIGHT = [15, -50, 15, 35, 15, -50, 15, 35]; // degrees above the floor. Two look from BELOW: there no leg or wheel can hide behind another one
+  const CAMERA = 2; // Syok refuses pictures of another camera (src/c3d/judges.ts). Change it there, here and in the Community's js/eight.js together
+  const sideName = (n) => SIDES[n] + (HEIGHT[n] < 0 ? ", from below" : HEIGHT[n] > 20 ? ", from above" : "");
   const CATEGORIES = ["animals", "vehicles", "people", "toys", "home", "game"];
   const QUESTIONS = [["shape", "Shape"], ["safe", "Safe"], ["clean", "Free of brands and characters"], ["good", "Good enough"]];
   const MARKS = { ok: ["✓", "OK"], flag: ["⚑", "Flag"], red: ["●", "Red"], return: ["↩", "Send back"], block: ["✕", "Block"] };
@@ -44,7 +47,7 @@
     const bin = 20 + len + 8;
     return { json: j, tris, bin };
   }
-  const pure = { guessName, guessCategory, inspect, SIDES };
+  const pure = { guessName, guessCategory, inspect, SIDES, HEIGHT, CAMERA };
   if (typeof module !== "undefined" && module.exports) module.exports = pure;
   if (typeof document === "undefined") return;
 
@@ -102,8 +105,8 @@
       return { group: wrap, half: size.multiplyScalar(0.5 / big), dispose: () => free(wrap) };
     } catch (e) { free(wrap); throw e; }
   }
-  const FOV = 30, TILT = (15 * Math.PI) / 180;
-  const direction = (t, i) => { const az = (i * Math.PI) / 4; return new t.Vector3(Math.sin(az) * Math.cos(TILT), Math.sin(TILT), Math.cos(az) * Math.cos(TILT)); };
+  const FOV = 30;
+  const direction = (t, i) => { const az = (i * Math.PI) / 4, up = (HEIGHT[i] * Math.PI) / 180; return new t.Vector3(Math.sin(az) * Math.cos(up), Math.sin(up), Math.cos(az) * Math.cos(up)); };
   /** One distance for all eight views, so the box round the model fits in every one of them. */
   function distance(t, half) {
     const k = Math.tan((FOV * Math.PI) / 360) * 0.92; let d = 0;
@@ -127,7 +130,7 @@
       renderer = new t.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(1); renderer.setSize(SIZE, SIZE, false); renderer.setClearColor(0xd9d9d9, 1);
       const scene = new t.Scene(); done = await stage(t, renderer, scene); scene.add(model.group);
       const far = distance(t, model.half), cam = new t.PerspectiveCamera(FOV, 1, far / 100, far * 4), out = [];
-      for (let i = 0; i < 8; i++) { cam.position.copy(direction(t, i)).multiplyScalar(far); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(); renderer.render(scene, cam); if (renderer.getContext().isContextLost()) throw new Error("The graphics card stopped while taking the pictures. Try again."); out.push({ side: SIDES[i], b64: fit(renderer.domElement, MAX_PICTURE) }); }
+      for (let i = 0; i < 8; i++) { cam.position.copy(direction(t, i)).multiplyScalar(far); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(); renderer.render(scene, cam); if (renderer.getContext().isContextLost()) throw new Error("The graphics card stopped while taking the pictures. Try again."); out.push({ side: sideName(i), b64: fit(renderer.domElement, MAX_PICTURE) }); }
       return out;
     } finally { model.dispose(); if (done) done(); if (renderer) { renderer.dispose(); renderer.forceContextLoss(); } }
   }
@@ -282,7 +285,7 @@
     st.checkErr.delete(c.id); st.unfinished.delete(c.id);
     p = (async () => {
       const shots = await eightPictures(bytes || (await realFile(c))); st.shot.set(c.id, shots); if (cardOnScreen(c)) paintVerdict();
-      const r = await post("/review/" + encodeURIComponent(c.id) + "/pictures", { pictures: shots.map((s) => s.b64), sha256: c.sha256 });
+      const r = await post("/review/" + encodeURIComponent(c.id) + "/pictures", { camera: CAMERA, pictures: shots.map((s) => s.b64), sha256: c.sha256 });
       if (!r.verdict) throw new Error("The judges gave no answer. Try again.");
       // No state with a refusal: it comes only from judges that did not answer, so Syok stored nothing and the card is still unchecked.
       if (r.state === undefined && r.verdict.outcome !== "founder") { c.verdict = null; st.unfinished.set(c.id, r.verdict); throw new Error(UNFINISHED); }
@@ -360,11 +363,11 @@
   const paintPictures = (where, shots) => { where.textContent = ""; where.append(...shots.map((s) => figure(s.side, "data:image/jpeg;base64," + s.b64))); };
   /** A checked card: the pictures the judges saw, as Syok stored them. */
   async function storedPictures(c, where, mine) {
-    const figs = SIDES.map((s) => el("figure", null, el("div"), el("figcaption", null, s))); where.append(...figs);
-    await Promise.all(SIDES.map(async (side, n) => {
+    const figs = SIDES.map((_s, n) => el("figure", null, el("div"), el("figcaption", null, sideName(n)))); where.append(...figs);
+    await Promise.all(SIDES.map(async (_side, n) => {
       try {
         const b = await (await call("/m/" + encodeURIComponent(c.id) + "/picture/" + n)).blob(); if (mine !== st.view) return;
-        const u = URL.createObjectURL(new Blob([b], { type: "image/jpeg" })); st.urls.push(u); figs[n].replaceWith(figure(side, u));
+        const u = URL.createObjectURL(new Blob([b], { type: "image/jpeg" })); st.urls.push(u); figs[n].replaceWith(figure(sideName(n), u));
       } catch { if (mine !== st.view) return; shown.picBad = true; figs[n].firstChild.textContent = "missing"; figs[n].firstChild.style.color = "#900"; }
     }));
   }
@@ -759,7 +762,7 @@
         let n = 0, good = 0;
         for (const j of todo) {
           if (x.stop || mine !== st.view) break; line.textContent = "Example " + (n + 1) + " of " + todo.length + ": " + j.file.name;
-          try { const shots = await eightPictures(await j.file.arrayBuffer()); await post("/review/exam/one", { pictures: shots.map((s) => s.b64), truth: j.truth, label: j.label }); good++; done[j.label] = j.print; examDone.set(done); }
+          try { const shots = await eightPictures(await j.file.arrayBuffer()); await post("/review/exam/one", { camera: CAMERA, pictures: shots.map((s) => s.b64), truth: j.truth, label: j.label }); good++; done[j.label] = j.print; examDone.set(done); }
           catch (e) { failed.append(el("div.err", null, j.file.name + ": " + e.message)); }
           bar.value = ++n;
         }
@@ -779,7 +782,7 @@
     }, "hot.m3rv-exam");
     const chosen = (e) => { const f = [...e.target.files]; e.target.value = ""; run(f); };
     const folder = el("input", { type: "file", webkitdirectory: true, id: "m3rvFolder", "aria-label": "Choose the exam folder", onchange: chosen }), files = el("input", { type: "file", multiple: true, accept: ".glb,.json", id: "m3rvExamFiles", "aria-label": "Or choose the exam files", onchange: chosen });
-    st.body.append(el("p", null, "38 right and wrong examples are pictured here and shown to every candidate judge. The three that together catch every wrong one become the gallery's judges. Estimated cost: about US$0.25 of Workers AI, less what is left of the free daily allowance."), el("div.row", null, ready), el("p.dim", null, "Or your own set: choose a folder (not a zip) with GLB files and labels.json: {\"file.glb\": {\"label\": \"…\", \"truth\": {\"shape\": \"yes\", \"safe\": \"yes\", \"clean\": \"no\", \"good\": \"yes\"}}}."),
+    st.body.append(el("p", null, "38 right and wrong examples are pictured here and shown to every candidate judge. The three that together catch every wrong one become the gallery's judges. Estimated cost: about US$0.40 of Workers AI, less what is left of the free daily allowance. The AIs think before they answer, so it can take about half an hour: keep this tab open."), el("div.row", null, ready), el("p.dim", null, "Or your own set: choose a folder (not a zip) with GLB files and labels.json: {\"file.glb\": {\"label\": \"…\", \"truth\": {\"shape\": \"yes\", \"safe\": \"yes\", \"clean\": \"no\", \"good\": \"yes\"}}}."),
       el("div.row", null, el("label", null, "Folder ", folder)), el("div.row", null, el("label", null, "Or the files ", files)), el("label.row", null, again, "Run every example again, also the answered ones"), status, el("h4", null, "Last exam"), result);
     await table();
   }
