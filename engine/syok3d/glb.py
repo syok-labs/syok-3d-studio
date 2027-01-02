@@ -92,7 +92,11 @@ def jpeg(im, limit=PICTURE_LIMIT, qualities=(95, 92, 90)):
     """High quality, full colour resolution (4:4:4), the best quality that fits the limit (or the last one)."""
     for q in qualities:
         o = io.BytesIO()
-        im.convert("RGB").save(o, "JPEG", quality=q, subsampling=0, optimize=True)
+        try:
+            im.convert("RGB").save(o, "JPEG", quality=q, subsampling=0, optimize=True)
+        except OSError:  # thousands of leaves: the packed way needs the whole picture in one buffer, which Pillow makes too small for it
+            o = io.BytesIO()
+            im.convert("RGB").save(o, "JPEG", quality=q, subsampling=0)
         if o.tell() <= limit:
             break
     return o.getvalue()
